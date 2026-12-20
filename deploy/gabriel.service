@@ -1,0 +1,20 @@
+[Unit]
+Description=Gabriel - private local AI agent for Raspberry Pi
+After=network-online.target ollama.service
+Wants=network-online.target ollama.service
+
+[Service]
+Type=simple
+User=<USER>
+Group=<USER>
+WorkingDirectory=/home/<USER>/homelab/gabriel
+EnvironmentFile=-/home/<USER>/homelab/gabriel/.env
+ExecStart=/usr/bin/python3 -u /home/<USER>/homelab/gabriel/server.py
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+Nice=-2
+MemoryHigh=200M
+
+[Install]
+WantedBy=multi-user.target
