@@ -18,6 +18,14 @@
 - **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file access is path-jailed (uploads only into the USB roots, the notes root is read-only); every tool is behind a permission toggle.
 - **One place per job:** a four-tab PWA (Chat, Files, System, Memory) plus a Settings gear, designed for the iPhone first, with Home Screen install, safe-area insets, and dark mode. Every app and action has exactly one way to reach it.
 
+## What's new in v2.3.0 (Chat threads, attachments, Save to Knowledge, full Drive sync)
+
+- **Multiple chat threads + chat search:** a **Chats** button in the Chat header opens a sheet listing every conversation (newest first, with message count and last-message preview). From there you can start **+ New Chat**, switch threads, **Rename** inline, or **Delete** (with a confirm). **Search chats…** searches messages across all threads and jumps straight to the matching message. Existing history is migrated into a **Main Chat** thread. A "New Chat" thread is auto-titled from its first message. Chat, streaming, clear, and Retry are all scoped to the current thread, so threads never share context.
+- **Photo & file uploads in Chat:** a paperclip button (44x44) next to the composer attaches photos, PDF, Word (.docx), and text/code files; images can also be pasted or dropped in. Large photos are resized in the browser (max 1280 px, JPEG 0.82) before upload. Attachments show as removable preview chips, and sent photos stay visible inline in the chat (tap to view full size). With Turbo Brain on, photos go to the cloud model as OpenAI-compatible `image_url` parts; on the local text-only model, Gabriel says photos need Turbo Brain. Documents are converted to text (UTF-8 text/code, `pdftotext` for PDF, stdlib `zipfile` for .docx) so both Turbo and local models can read them. Uploads are capped at 15 MB, limited to known types, stored under random ids, and served with `nosniff`.
+- **Save to Knowledge:** every Gabriel reply has a **Save** button next to Copy that stores the reply in the FTS5 knowledge base as a note (title taken from its first heading or line). **Memory -> Knowledge** gets **+ Upload File** for .txt, .md, .pdf, .docx, .csv and .json; the file is copied to `USB files/GabrielKB/` and indexed right away.
+- **Full Google Drive sync:** `scripts/sync_lore_rclone.sh` now copies your whole Google Drive (`gdrive:`) into `USB files/GoogleDrive/` (shown in Files -> USB Files), exporting Google Docs/Sheets/Slides as docx/csv/pdf, skipping OS junk and files over 50 MB, and never deleting local copies. The knowledge re-index picks up `GoogleDrive/` and `GabrielKB/` (including .csv, plus .json in those folders). One-time setup: `rclone config` with a remote named `gdrive` (type drive, read-only scope).
+- API: `GET/POST /api/conversations`, `PATCH/DELETE /api/conversations/{id}`, `GET /api/history?conversation_id=`, `GET /api/chat/search?q=`, `POST /api/chat/upload`, `GET /api/uploads/{id}`, `POST /api/knowledge/upload`, `POST /api/knowledge/save-reply`. Still 4 bottom tabs + Settings gear.
+
 ## What's new in v2.2.1 (UI polish + everyday QoL)
 
 - **Copy everywhere:** a one-tap **Copy** button under every message (yours and Gabriel's) with a "Copied" checkmark, plus the existing code-block Copy button, now with an icon and a friendly language label (e.g. "Python", "Bash"). Copying uses the Clipboard API and falls back to `execCommand` where it isn't available. Memory cards get a small copy icon, file rows get a copy-path button, and the note/log sheet gets **Copy**.
@@ -117,6 +125,13 @@ flowchart LR
 | POST | `/api/routines/{id}/run` | Run a routine now and return its summary |
 | POST | `/api/ntfy/test` | Send a test push to the configured ntfy topic |
 | POST | `/api/turbo/test` | Check the optional cloud API settings |
+| GET / POST | `/api/conversations` | List chat threads / create a thread |
+| PATCH / DELETE | `/api/conversations/{id}` | Rename / delete a thread (and its messages) |
+| GET | `/api/chat/search?q=` | Search messages across all threads |
+| POST | `/api/chat/upload` | Upload a chat attachment (multipart or base64 JSON, max 15 MB) |
+| GET | `/api/uploads/{id}` | Fetch a stored chat attachment |
+| POST | `/api/knowledge/upload` | Upload a document into the knowledge base |
+| POST | `/api/knowledge/save-reply` | Save an assistant reply to the knowledge base |
 
 See `server.py` for the full route table (vitals, containers, logs, restarts, memory edits, settings updates).
 
@@ -154,6 +169,7 @@ sudo tailscale serve --bg --https=8889 http://127.0.0.1:8888 # optional second U
 
 ## Changelog
 
+- **v2.3.0** - Multiple chat threads + cross-thread chat search, photo/file attachments in Chat (Gemini vision on Turbo, text extraction for both engines), Save to Knowledge on replies, knowledge-base file upload, full Google Drive sync + indexing.
 - **v2.2.1** - UI polish + QoL: copy buttons on messages/code/memories/files/notes, auto-growing composer, Stop, Retry, Edit/reuse, scroll-to-latest, engine pill toggle, scrollable tables, desktop shortcuts.
 - **v2.2.0** - Skills/playbooks + router + save_skill, Fabric starter pack importer, Auto-RAG context pre-fetch, Gemini free tier as default Turbo preset, Memory **Memories | Knowledge | Skills**.
 - **v2.1.0** - Standalone Bundle: local routines + scheduler, free ntfy push alerts, optional OpenAI-compatible Turbo Brain with automatic local fallback, handoff knowledge notes, System **Status | Routines** toggle, Local/Turbo pill.

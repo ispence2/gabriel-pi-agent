@@ -1,10 +1,10 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.2.1";
+  var APP_VERSION = "2.3.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
-  var state = { tab: "chat", busy: false, ctrl: null, settings: null, meta: null, bodyTimer: null, memories: [], logsFor: null };
+  var state = { tab: "chat", busy: false, ctrl: null, settings: null, meta: null, bodyTimer: null, memories: [], logsFor: null, conv: null, convTitle: "", attachments: [], threadsOpen: false };
 
   // ---------- utils
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -155,6 +155,8 @@
   var ICON_COPY = svg('<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>');
   var ICON_CHECK = svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>');
   var ICON_RETRY = svg('<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>');
+  var ICON_SAVE = svg('<path d="M6 3.5h12v17l-6-4-6 4z"/>');
+  var ICON_DOC = svg('<path d="M6 2.5h8l4 4V21.5H6z"/><path d="M14 2.5v4h4M9 12h6M9 16h6"/>');
   var ICON_EDIT = svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>');
   function flashCopied(b, label) {
     if (!b) return;
@@ -249,7 +251,13 @@
     var b = document.createElement("div");
     b.className = "bubble";
     row.appendChild(b);
-    if (m.role === "user") { b.textContent = m.content; }
+    var atts = m.attachments || [];
+    if (atts.length) {
+      var aw = document.createElement("div");
+      aw.className = "msg-atts"; aw.innerHTML = attsHtml(atts);
+      if (m.role === "user") row.insertBefore(aw, b); else b.appendChild(aw);
+    }
+    if (m.role === "user") { b.textContent = m.content; if (!m.content && atts.length) b.classList.add("hidden"); }
     else {
       var tools = m.tools_used || [];
       var head = document.createElement("div");
@@ -278,7 +286,8 @@
     a.className = "msg-acts";
     a.innerHTML = '<button type="button" class="msg-act" data-act="copy" aria-label="Copy message">' + ICON_COPY + "<span>Copy</span></button>" +
       (role === "user" ? '<button type="button" class="msg-act" data-act="edit" aria-label="Edit and reuse message">' + ICON_EDIT + "<span>Edit</span></button>"
-                       : '<button type="button" class="msg-act" data-act="retry" aria-label="Regenerate reply">' + ICON_RETRY + "<span>Retry</span></button>");
+                       : '<button type="button" class="msg-act" data-act="save" aria-label="Save reply to Knowledge">' + ICON_SAVE + "<span>Save</span></button>" +
+                         '<button type="button" class="msg-act" data-act="retry" aria-label="Regenerate reply">' + ICON_RETRY + "<span>Retry</span></button>");
     return a;
   }
   function rawOf(row) {
@@ -295,6 +304,8 @@
       // only when that reply is the very last message, so Retry never drops a newer unanswered question
       if (retry) retry.classList.toggle("hidden", r !== lastA || r !== rows[rows.length - 1] || state.busy || r.classList.contains("streaming"));
       var empty = !rawOf(r).trim();
+      var sv = r.querySelector('[data-act="save"]');
+      if (sv) sv.classList.toggle("hidden", empty || r.classList.contains("streaming"));
       var cp = r.querySelector('[data-act="copy"]');
       if (cp) cp.classList.toggle("hidden", empty);
       r.classList.toggle("no-acts", empty && (!retry || retry.classList.contains("hidden")));
@@ -314,17 +325,28 @@
     } else if (act === "edit") {
       fillComposer(rawOf(row));
       toast("Message loaded — edit it and send");
+    } else if (act === "save") {
+      if (b.disabled) return;
+      b.disabled = true;
+      var body = row.dataset.id ? { message_id: Number(row.dataset.id) } : { content: rawOf(row) };
+      api("/api/knowledge/save-reply", { method: "POST", body: body }).then(function (j) {
+        b.classList.add("saved");
+        toast(j.duplicate ? "Already in Knowledge" : "Saved to Knowledge");
+        setTimeout(function () { b.classList.remove("saved"); }, 1800);
+      }).catch(function (e) { toast("Couldn't save: " + e.message); }).then(function () { b.disabled = false; });
     } else if (act === "retry") {
       if (state.busy) return;
       var prev = row.previousElementSibling;
       while (prev && !prev.classList.contains("user")) prev = prev.previousElementSibling;
       if (!prev) return toast("Nothing to retry");
       var text = rawOf(prev);
+      var patts = $$(".msg-att-img, .msg-att-doc", prev).map(function (x) { return x.dataset.att; }).filter(Boolean);
       b.disabled = true;
-      api("/api/history/drop-last-turn", { method: "POST", body: {} }).then(function (j) {
-        if (j.content) text = j.content;
+      api("/api/history/drop-last-turn", { method: "POST", body: { conversation_id: state.conv } }).then(function (j) {
+        if (j.content || (j.attachments && j.attachments.length)) text = j.content;
+        if (j.attachments && j.attachments.length) patts = j.attachments;
         return loadHistory();
-      }).then(function () { send(text); }).catch(function (e) { b.disabled = false; toast("Retry failed: " + e.message); });
+      }).then(function () { send(text, patts); }).catch(function (e) { b.disabled = false; toast("Retry failed: " + e.message); });
     }
   }
   function fmtTime(s) {
@@ -332,13 +354,24 @@
     if (isNaN(d)) return s;
     return d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   }
-  function loadHistory() {
-    return api("/api/history?limit=150").then(function (j) {
+  function loadHistory(convId, focusId) {
+    var qs = "/api/history?limit=200" + (convId ? "&conversation_id=" + encodeURIComponent(convId) : (state.conv ? "&conversation_id=" + state.conv : ""));
+    return api(qs).then(function (j) {
+      if (j.conversation) { state.conv = j.conversation.id; state.convTitle = j.conversation.title; }
+      try { if (state.conv) localStorage.setItem("gabriel.conv", String(state.conv)); } catch (e) {}
       msgs.innerHTML = "";
       j.messages.forEach(addMessage);
       $("#chatEmpty").classList.toggle("hidden", j.messages.length > 0);
+      updateThreadLabel();
       scrollChat(true);
-    }).catch(function (e) { toast(e.message); });
+      if (focusId) {
+        var row = msgs.querySelector('.msg[data-id="' + focusId + '"]');
+        if (row) { row.scrollIntoView({ block: "center" }); row.classList.add("flash"); setTimeout(function () { row.classList.remove("flash"); }, 1700); }
+      }
+    }).catch(function (e) {
+      if (convId && /not found/.test(e.message)) { state.conv = null; return loadHistory(); }
+      toast(e.message);
+    });
   }
   var input = $("#input"), sendBtn = $("#sendBtn");
   function autosize() {
@@ -366,13 +399,16 @@
     refreshMsgActions();
   }
   function stop() { if (state.ctrl) state.ctrl.abort(); }
-  function send(text) {
+  function send(text, retryAtts) {
+    var atts = retryAtts ? retryAtts.map(function (id) { return { id: id }; }) : state.attachments.filter(function (a) { return a.id && !a.error; });
+    if (state.attachments.some(function (a) { return a.uploading; }) && !retryAtts) return toast("Still uploading — one moment");
     text = (text || input.value).trim();
-    if (!text || state.busy) return;
+    if ((!text && !atts.length) || state.busy) return;
     input.value = ""; autosize();
-    if (!text || text === input.value) {}
+    var shownAtts = retryAtts ? [] : state.attachments.filter(function (a) { return a.id && !a.error; });
+    if (!retryAtts) { state.attachments = []; renderAttachTray(); }
     $("#chatEmpty").classList.add("hidden");
-    addMessage({ role: "user", content: text });
+    addMessage({ role: "user", content: text, attachments: shownAtts });
     var row = addMessage({ role: "assistant", content: "" });
     row.classList.add("streaming");
     refreshMsgActions();
@@ -384,7 +420,7 @@
     function render() { pending = false; row._raw = acc; body.innerHTML = md(acc) || (finished ? "" : '<div class="typing"><i></i><i></i><i></i></div>'); scrollChat(); }
     function queue() { if (!pending) { pending = true; requestAnimationFrame(render); } }
     var ctrl = new AbortController(); state.ctrl = ctrl;
-    fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text }), signal: ctrl.signal })
+    fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, conversation_id: state.conv, attachments: atts.map(function (a) { return a.id; }) }), signal: ctrl.signal })
       .then(function (r) {
         if (!r.ok || !r.body) throw new Error("HTTP " + r.status);
         var reader = r.body.getReader(), dec = new TextDecoder(), buf = "";
@@ -396,6 +432,12 @@
             parts.forEach(function (p) {
               if (p.indexOf("data: ") !== 0) return;
               var ev; try { ev = JSON.parse(p.slice(6)); } catch (e) { return; }
+              if (ev.type === "start") {
+                if (ev.conversation_id) state.conv = ev.conversation_id;
+                if (ev.title) { state.convTitle = ev.title; updateThreadLabel(); }
+              } else if (ev.type === "done") {
+                if (ev.id) row.dataset.id = ev.id;
+              }
               if (ev.type === "thinking") {
                 if (!pill) { pill = document.createElement("div"); pill.className = "pill"; head.appendChild(pill); }
                 pill.innerHTML = ICON_BOLT + (toolCount ? "Thinking (step " + ev.round + ")…" : "Thinking…");
@@ -432,6 +474,7 @@
         render(); setBusy(false); state.ctrl = null;
         row.classList.remove("streaming");
         if (!acc.trim() && !head.children.length) row.remove();
+        if (!retryAtts) loadHistory();   // sync ids + saved attachment chips
         refreshMsgActions();
         loadHealth();
         if (!stick) updateJump();
@@ -444,12 +487,7 @@
       '<div class="ctx-full">' + esc(text) + "</div>";
     return d;
   }
-  $("#newChatBtn").addEventListener("click", function () {
-    if (state.busy) return;
-    if (!msgs.children.length) return toast("Chat is already clear");
-    if (!confirm("Start a new chat? This clears the saved conversation (memories stay).")) return;
-    api("/api/history/clear", { method: "POST", body: {} }).then(function () { msgs.innerHTML = ""; $("#chatEmpty").classList.remove("hidden"); toast("New chat started"); });
-  });
+  $("#newChatBtn").addEventListener("click", function () { openThreads(); });
 
   // ---------- shared icons & helpers
   var APP_ICONS = {
@@ -831,8 +869,8 @@
   }
   $("#warmBtn").addEventListener("click", function (e) { warm(e.currentTarget); });
   $("#clearHistBtn").addEventListener("click", function () {
-    if (!confirm("Clear all chat history? Memories and settings stay.")) return;
-    api("/api/history/clear", { method: "POST", body: {} }).then(function (j) { msgs.innerHTML = ""; $("#chatEmpty").classList.remove("hidden"); toast("Cleared " + j.cleared + " messages"); });
+    if (!confirm("Clear this chat" + (state.convTitle ? " (“" + state.convTitle + "”)" : "") + "? Other chats, memories and settings stay.")) return;
+    api("/api/history/clear", { method: "POST", body: { conversation_id: state.conv } }).then(function (j) { msgs.innerHTML = ""; $("#chatEmpty").classList.remove("hidden"); toast("Cleared " + j.cleared + " messages"); });
   });
 
 
@@ -1165,6 +1203,8 @@
   // ---------- v2.2.1: desktop keyboard shortcuts
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
+      if (!$("#lightbox").classList.contains("hidden")) { $("#lightbox").classList.add("hidden"); return; }
+      if (state.threadsOpen) { closeThreads(); return; }
       if (!$("#sheet").classList.contains("hidden")) { closeSheet(); return; }
       if (state.tab === "settings") { setTab(state.prevTab || "chat"); return; }
       return;
@@ -1201,10 +1241,262 @@
   })();
   document.body.classList.toggle("on-chat", state.tab === "chat");
 
+
+
+  // ======================= v2.3.0: chat threads + search, attachments, KB upload =======================
+  var ICON_X = svg('<path d="M6 6l12 12M18 6 6 18"/>');
+  var ICON_PENCIL = svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>');
+  var ICON_TRASH = svg('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>');
+  var ATT_MAX = 4, ATT_MAX_BYTES = 15 * 1024 * 1024;
+  var ATT_EXT_RE = /\.(txt|md|pdf|docx|csv|json|log|py|js|html|css|sh|ya?ml|xml|ini|conf)$/i;
+
+  function hsize2(n) {
+    if (n == null) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+  function attsHtml(atts) {
+    return (atts || []).map(function (a) {
+      if (a.kind === "image") return '<button type="button" class="msg-att-img" data-att="' + esc(a.id) + '" data-full="' + esc(a.url) + '" aria-label="Open photo ' + esc(a.name) + '"><img src="' + esc(a.url) + '" alt="' + esc(a.name) + '" loading="lazy"></button>';
+      return '<a class="msg-att-doc" data-att="' + esc(a.id) + '" href="' + esc(a.url) + '" target="_blank" rel="noopener">' + ICON_DOC + "<span>" + esc(a.name) + "</span><small>" + esc(hsize2(a.size)) + "</small></a>";
+    }).join("");
+  }
+  function updateThreadLabel() {
+    var t = $("#viewTitle");
+    if (state.tab === "chat" && state.convTitle && state.convTitle !== "Main Chat") t.textContent = state.convTitle;
+    else if (state.tab === "chat") t.textContent = "Gabriel";
+    $("#newChatBtn").setAttribute("title", "Chats" + (state.convTitle ? " · " + state.convTitle : ""));
+  }
+  var _setTabOrig = setTab;
+  setTab = function (t) { _setTabOrig(t); if (state.tab === "chat") updateThreadLabel(); };
+
+  // ---------- attachments tray
+  function renderAttachTray() {
+    var tray = $("#attachTray");
+    tray.innerHTML = state.attachments.map(function (a, i) {
+      var thumb = a.kind === "image" && a.localUrl ? '<img src="' + esc(a.localUrl) + '" alt="">' : '<span class="att-ico">' + ICON_DOC + "</span>";
+      var sub = a.uploading ? "Uploading…" : a.error ? esc(a.error) : hsize2(a.size) + (a.kind === "text" && a.chars ? " · " + a.chars.toLocaleString() + " chars" : "");
+      return '<div class="att-chip' + (a.uploading ? " uploading" : "") + (a.error ? " error" : "") + '">' + thumb +
+        '<div class="att-meta"><div class="att-name">' + esc(a.name) + '</div><div class="att-sub">' + sub + "</div></div>" +
+        '<button type="button" class="att-x" data-i="' + i + '" aria-label="Remove ' + esc(a.name) + '">' + ICON_X + "</button></div>";
+    }).join("");
+    tray.classList.toggle("hidden", !state.attachments.length);
+    $("#attachBtn").classList.toggle("on", !!state.attachments.length);
+  }
+  $("#attachTray").addEventListener("click", function (e) {
+    var b = e.target.closest(".att-x"); if (!b) return;
+    var a = state.attachments.splice(Number(b.dataset.i), 1)[0];
+    if (a && a.localUrl) try { URL.revokeObjectURL(a.localUrl); } catch (x) {}
+    renderAttachTray();
+  });
+  $("#attachBtn").addEventListener("click", function () { $("#chatFileInput").click(); });
+  $("#chatFileInput").addEventListener("change", function (e) {
+    addFiles(e.target.files); e.target.value = "";
+  });
+  input.addEventListener("paste", function (e) {
+    var items = (e.clipboardData && e.clipboardData.files) || [];
+    var imgs = Array.prototype.filter.call(items, function (f) { return /^image\//.test(f.type); });
+    if (imgs.length) { e.preventDefault(); addFiles(imgs); }
+  });
+  (function () {   // drag & drop onto the chat (desktop)
+    var v = $("#view-chat");
+    ["dragenter", "dragover"].forEach(function (n) { v.addEventListener(n, function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0) e.preventDefault(); }); });
+    v.addEventListener("drop", function (e) { if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
+  })();
+
+  function compressImage(file) {
+    // Resize large photos (iPhone shots are 3-12 MB) to max 1280px, JPEG q0.82. Falls back to the original if undecodable.
+    return new Promise(function (resolve) {
+      if (!/^image\//.test(file.type) && !/\.(heic|heif)$/i.test(file.name || "")) return resolve(file);
+      if (file.type === "image/gif") return resolve(file);
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        try {
+          var w = img.naturalWidth, h = img.naturalHeight, max = 1280, scale = Math.min(1, max / Math.max(w, h));
+          if (scale === 1 && file.size < 900 * 1024 && /image\/(jpeg|png|webp)/.test(file.type)) { URL.revokeObjectURL(url); return resolve(file); }
+          var c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(h * scale));
+          var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+          c.toBlob(function (blob) {
+            URL.revokeObjectURL(url);
+            if (!blob) return resolve(file);
+            var name = (file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg";
+            resolve(new File([blob], name, { type: "image/jpeg" }));
+          }, "image/jpeg", 0.82);
+        } catch (err) { URL.revokeObjectURL(url); resolve(file); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    });
+  }
+  function uploadBlob(url, file) {
+    var fd = new FormData();
+    fd.append("file", file, file.name || "upload");
+    return fetch(url, { method: "POST", body: fd }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || ("HTTP " + r.status)); return j; });
+    });
+  }
+  function addFiles(list) {
+    var files = Array.prototype.slice.call(list || []);
+    files.forEach(function (f) {
+      if (state.attachments.length >= ATT_MAX) return toast("Up to " + ATT_MAX + " attachments per message");
+      var isImg = /^image\//.test(f.type) || /\.(heic|heif|png|jpe?g|webp|gif)$/i.test(f.name || "");
+      if (!isImg && !ATT_EXT_RE.test(f.name || "")) return toast("Can't attach " + (f.name || "that file") + " — use photos, PDF, Word or text files");
+      if (f.size > 40 * 1024 * 1024) return toast(f.name + " is too large (max 15 MB)");
+      var a = { name: f.name || (isImg ? "photo.jpg" : "file"), kind: isImg ? "image" : "text", size: f.size, uploading: true };
+      if (isImg) try { a.localUrl = URL.createObjectURL(f); } catch (x) {}
+      state.attachments.push(a);
+      renderAttachTray();
+      (isImg ? compressImage(f) : Promise.resolve(f)).then(function (out) {
+        if (out.size > ATT_MAX_BYTES) throw new Error("too large (max 15 MB)");
+        return uploadBlob("/api/chat/upload", out);
+      }).then(function (j) {
+        a.id = j.id; a.kind = j.kind; a.size = j.size; a.url = j.url; a.chars = j.chars; a.name = j.name; a.uploading = false;
+        if (j.note) toast(j.name + ": " + j.note);
+        renderAttachTray();
+      }).catch(function (e) { a.uploading = false; a.error = e.message; renderAttachTray(); toast("Upload failed: " + e.message); });
+    });
+  }
+  msgs.addEventListener("click", function (e) {
+    var b = e.target.closest(".msg-att-img"); if (!b) return;
+    $("#lightboxImg").src = b.dataset.full; $("#lightbox").classList.remove("hidden");
+  });
+  $("#lightbox").addEventListener("click", function () { $("#lightbox").classList.add("hidden"); });
+
+  // ---------- threads drawer
+  var thr = { list: [], editing: null, confirmDel: null, timer: null, query: "" };
+  function openThreads() {
+    state.threadsOpen = true;
+    $("#threadsSheet").classList.add("open"); $("#threadsSheet").setAttribute("aria-hidden", "false");
+    $("#threadsBackdrop").classList.remove("hidden");
+    thr.editing = null; thr.confirmDel = null;
+    loadThreads();
+  }
+  function closeThreads() {
+    state.threadsOpen = false;
+    $("#threadsSheet").classList.remove("open"); $("#threadsSheet").setAttribute("aria-hidden", "true");
+    $("#threadsBackdrop").classList.add("hidden");
+  }
+  $("#threadsClose").addEventListener("click", closeThreads);
+  $("#threadsBackdrop").addEventListener("click", closeThreads);
+  function loadThreads() {
+    return api("/api/conversations").then(function (j) {
+      thr.list = j.conversations || [];
+      $("#threadsSub").textContent = thr.list.length + (thr.list.length === 1 ? " chat" : " chats");
+      if (!thr.query) renderThreads();
+    }).catch(function (e) { toast(e.message); });
+  }
+  function renderThreads() {
+    var body = $("#threadsBody");
+    if (!thr.list.length) { body.innerHTML = '<div class="thr-empty">No chats yet.</div>'; return; }
+    body.innerHTML = thr.list.map(function (c) {
+      var meta = (c.message_count ? c.message_count + " message" + (c.message_count === 1 ? "" : "s") + " · " : "Empty · ") + fmtTime(c.updated_at);
+      if (thr.editing === c.id) {
+        return '<div class="thr" data-id="' + c.id + '"><div class="thr-edit"><input type="text" maxlength="80" value="' + esc(c.title) + '" aria-label="Chat title">' +
+          '<button class="btn small gold" data-tact="save">Save</button><button class="btn small ghost" data-tact="cancel">Cancel</button></div></div>';
+      }
+      var right = thr.confirmDel === c.id
+        ? '<div class="thr-confirm"><span>Delete?</span><button class="btn small danger" data-tact="del-yes">Delete</button><button class="btn small ghost" data-tact="cancel">No</button></div>'
+        : '<button class="thr-btn" data-tact="rename" aria-label="Rename ' + esc(c.title) + '">' + ICON_PENCIL + '</button><button class="thr-btn" data-tact="del" aria-label="Delete ' + esc(c.title) + '">' + ICON_TRASH + "</button>";
+      return '<div class="thr' + (c.id === state.conv ? " on" : "") + '" data-id="' + c.id + '"><button class="thr-main" data-tact="open"><div class="thr-title">' + esc(c.title) +
+        '</div><div class="thr-prev">' + esc(c.preview || meta) + (c.preview ? " · " + esc(meta) : "") + "</div></button>" + right + "</div>";
+    }).join("");
+    var inp = $(".thr-edit input", body);
+    if (inp) { inp.focus(); inp.select(); inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); renameThread(Number(inp.closest(".thr").dataset.id), inp.value); } }); }
+  }
+  function switchThread(id, focusId) {
+    if (state.busy) return toast("Wait for the current reply to finish");
+    closeThreads();
+    if (state.tab !== "chat") setTab("chat");
+    return loadHistory(id, focusId);
+  }
+  function renameThread(id, title) {
+    api("/api/conversations/" + id, { method: "PATCH", body: { title: title } }).then(function (j) {
+      thr.editing = null;
+      if (id === state.conv) { state.convTitle = j.conversation.title; updateThreadLabel(); }
+      toast("Chat renamed"); loadThreads();
+    }).catch(function (e) { toast(e.message); });
+  }
+  $("#threadNewBtn").addEventListener("click", function () {
+    if (state.busy) return toast("Wait for the current reply to finish");
+    api("/api/conversations", { method: "POST", body: {} }).then(function (j) {
+      $("#chatSearch").value = ""; thr.query = "";
+      switchThread(j.conversation.id);
+      toast("New chat started");
+    }).catch(function (e) { toast(e.message); });
+  });
+  $("#threadsBody").addEventListener("click", function (e) {
+    var sr = e.target.closest(".sr-item");
+    if (sr) return switchThread(Number(sr.dataset.conv), Number(sr.dataset.msg));
+    var b = e.target.closest("[data-tact]"); if (!b) return;
+    var row = b.closest(".thr"), id = Number(row.dataset.id), act = b.dataset.tact;
+    if (act === "open") switchThread(id);
+    else if (act === "rename") { thr.editing = id; thr.confirmDel = null; renderThreads(); }
+    else if (act === "del") { thr.confirmDel = id; thr.editing = null; renderThreads(); }
+    else if (act === "cancel") { thr.editing = null; thr.confirmDel = null; renderThreads(); }
+    else if (act === "save") renameThread(id, $(".thr-edit input", row).value);
+    else if (act === "del-yes") {
+      api("/api/conversations/" + id, { method: "DELETE" }).then(function (j) {
+        thr.confirmDel = null;
+        toast("Chat deleted");
+        if (id === state.conv) { state.conv = null; loadHistory(j.current && j.current.id); }
+        loadThreads();
+      }).catch(function (e2) { toast(e2.message); });
+    }
+  });
+  function highlight(text, q) {
+    var h = esc(text);
+    if (!q) return h;
+    var eq = esc(q).replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+    try { return h.replace(new RegExp("(" + eq + ")", "ig"), "<mark>$1</mark>"); } catch (e) { return h; }
+  }
+  $("#chatSearch").addEventListener("input", function (e) {
+    var q = e.target.value.trim();
+    thr.query = q;
+    clearTimeout(thr.timer);
+    if (!q) return renderThreads();
+    thr.timer = setTimeout(function () {
+      api("/api/chat/search?q=" + encodeURIComponent(q)).then(function (j) {
+        if (thr.query !== q) return;
+        var res = j.results || [];
+        $("#threadsBody").innerHTML = res.length ? res.map(function (r) {
+          return '<button class="sr-item" data-conv="' + r.conversation_id + '" data-msg="' + r.message_id + '"><div class="sr-top"><b>' + highlight(r.title, q) + "</b><span>" +
+            (r.role === "user" ? "You" : "Gabriel") + " · " + esc(fmtTime(r.created_at)) + '</span></div><div class="sr-snip">' + highlight(r.snippet, q) + "</div></button>";
+        }).join("") : '<div class="thr-empty">No messages match “' + esc(q) + "”.</div>";
+      }).catch(function (e2) { toast(e2.message); });
+    }, 200);
+  });
+
+  // ---------- Memory > Knowledge: upload files straight into the KB
+  $("#kbUploadBtn").addEventListener("click", function () { $("#kbFileInput").click(); });
+  $("#kbFileInput").addEventListener("change", function (e) {
+    var files = Array.prototype.slice.call(e.target.files || []); e.target.value = "";
+    if (!files.length) return;
+    var btn = $("#kbUploadBtn"), ok = 0, errs = [];
+    btn.disabled = true; btn.textContent = "Uploading…";
+    var chain = Promise.resolve();
+    files.forEach(function (f) {
+      chain = chain.then(function () {
+        if (f.size > ATT_MAX_BYTES) throw new Error(f.name + " is too large (max 15 MB)");
+        $("#kbStatus").textContent = "Uploading " + f.name + "…";
+        return uploadBlob("/api/knowledge/upload", f).then(function () { ok++; }, function (er) { errs.push(f.name + ": " + er.message); });
+      }).catch(function (er) { errs.push(er.message); });
+    });
+    chain.then(function () {
+      btn.disabled = false; btn.innerHTML = svg('<path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 20h16"/>') + "+ Upload File";
+      $("#kbStatus").textContent = errs.length ? errs.join(" · ") : "";
+      toast(ok ? "Added " + ok + " file" + (ok === 1 ? "" : "s") + " to Knowledge" : "Upload failed");
+      loadKnowledge();
+    });
+  });
+
   // ---------- boot
   loadHealth(); setInterval(function () { if (!document.hidden) loadHealth(); }, 30000);
   api("/api/settings").then(function (j) { state.meta = j; state.settings = j.settings; }).catch(function () {});
-  loadHistory();
+  var savedConv = null;
+  try { savedConv = localStorage.getItem("gabriel.conv"); } catch (e) {}
+  loadHistory(savedConv ? Number(savedConv) : null);
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadHealth(); if (state.tab === "system") loadSysTab(true); } });
 })();
 

@@ -38,7 +38,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "2.2.1"
+VERSION = "2.3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -321,22 +321,36 @@ def delete_memory(mid):
         return dict(row)
 
 
-def save_message(role, content, tools=None):
+def save_message(role, content, tools=None, conversation_id=None, attachments=None):
     with db() as c:
-        cur = c.execute("INSERT INTO messages(role, content, tools_used) VALUES(?,?,?)",
-                        (role, content, json.dumps(tools) if tools else None))
+        if conversation_id is None:
+            conversation_id = latest_conversation_id(c)
+        cur = c.execute("INSERT INTO messages(role, content, tools_used, conversation_id, attachments) VALUES(?,?,?,?,?)",
+                        (role, content, json.dumps(tools) if tools else None, conversation_id,
+                         json.dumps(attachments) if attachments else None))
+        c.execute("UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?", (conversation_id,))
         return cur.lastrowid
 
 
-def history(limit=200):
+def _msg_row(r):
+    d = dict(r)
+    d["tools_used"] = json.loads(d["tools_used"]) if d["tools_used"] else []
+    try:
+        d["attachments"] = json.loads(d["attachments"]) if d.get("attachments") else []
+    except ValueError:
+        d["attachments"] = []
+    return d
+
+
+def history(limit=200, conversation_id=None, all_threads=False):
     with db() as c:
-        rows = c.execute("SELECT * FROM (SELECT * FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id", (limit,))
-        out = []
-        for r in rows:
-            d = dict(r)
-            d["tools_used"] = json.loads(d["tools_used"]) if d["tools_used"] else []
-            out.append(d)
-        return out
+        if all_threads:
+            rows = c.execute("SELECT * FROM (SELECT * FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id", (limit,))
+        else:
+            cid = resolve_conversation(conversation_id, c)
+            rows = c.execute("SELECT * FROM (SELECT * FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?) ORDER BY id",
+                             (cid, limit))
+        return [_msg_row(r) for r in rows]
 
 # ----------------------------------------------------------------------------- helpers
 
@@ -1226,7 +1240,7 @@ def stream_llm(messages, settings, num_predict=None):
 
 def recent_context(exclude_id):
     """Last few complete user->assistant exchanges (unanswered/aborted user turns are dropped)."""
-    rows = [m for m in history(HISTORY_TURNS * 2 + 6) if m["id"] != exclude_id]
+    rows = [m for m in history(HISTORY_TURNS * 2 + 6, all_threads=True) if m["id"] != exclude_id]
     pairs = []
     for i, m in enumerate(rows):
         if m["role"] == "assistant" and i > 0 and rows[i - 1]["role"] == "user" and m["content"].strip():
@@ -1454,11 +1468,13 @@ def fetch_page(url, max_chars=5000):
 # ----------------------------------------------------------------------------- v2.0 Phase 3: knowledge base (SQLite FTS5)
 
 KB_ROOTS = ((USB + "/files", "usb"), (EXTRA_ROOT, "lore-bible"))
-KB_EXT = {".txt", ".md", ".pdf", ".docx"}
+KB_EXT = {".txt", ".md", ".pdf", ".docx", ".csv"}
+KB_EXTRA_EXT_DIRS = (USB + "/files/GabrielKB", USB + "/files/GoogleDrive")   # uploads/Drive exports may be .json
 KB_TEXT_CAP = 20000          # chars of text kept per document
-KB_MAX_FILE = {".txt": 2 * 1024 ** 2, ".md": 2 * 1024 ** 2, ".pdf": 10 * 1024 ** 2, ".docx": 10 * 1024 ** 2}
+KB_MAX_FILE = {".txt": 2 * 1024 ** 2, ".md": 2 * 1024 ** 2, ".pdf": 10 * 1024 ** 2, ".docx": 10 * 1024 ** 2,
+               ".csv": 2 * 1024 ** 2, ".json": 2 * 1024 ** 2}
 KB_PDF_PAGES = 30
-KB_MAX_DOCS = 600
+KB_MAX_DOCS = 3000           # v2.3: room for a whole Google Drive
 KB_SKIP_DIRS = {"taildrop", "Inbox", "Archives-Installers", "images", "node_modules", ".git"}
 KB_SKIP_DIR_PREFIXES = ("Previous USB contents",)  # pre-format backups (personal laptop files) stay out of the KB
 
@@ -1568,7 +1584,7 @@ def _docx_text(path):
 
 
 def _doc_text(path, ext):
-    if ext in (".txt", ".md"):
+    if ext in (".txt", ".md", ".csv", ".json"):
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             return f.read(KB_TEXT_CAP * 2)
     if ext == ".pdf":
@@ -1595,9 +1611,10 @@ def kb_index_usb():
             for dirpath, dirnames, filenames in os.walk(root):
                 dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in KB_SKIP_DIRS
                                                      and not d.startswith(KB_SKIP_DIR_PREFIXES))
+                extra_ok = any(os.path.realpath(dirpath).startswith(os.path.realpath(x)) for x in KB_EXTRA_EXT_DIRS)
                 for fn in sorted(filenames):
                     ext = os.path.splitext(fn)[1].lower()
-                    if ext not in KB_EXT or fn.startswith("."):
+                    if fn.startswith(".") or fn in ("Thumbs.db",) or not (ext in KB_EXT or (extra_ok and ext == ".json")):
                         continue
                     full = os.path.join(dirpath, fn)
                     st["scanned"] += 1
@@ -1626,6 +1643,8 @@ def kb_index_usb():
                             continue
                         rel = os.path.relpath(dirpath, root)
                         tags = [kind, ext.lstrip(".")] + ([] if rel == "." else [rel.split(os.sep)[0].lower()])
+                        if os.path.realpath(full).startswith(os.path.realpath(GDRIVE_DIR) + os.sep):
+                            tags.append("google-drive")
                         title = os.path.splitext(fn)[0]
                         r = kb_save(title, text[:KB_TEXT_CAP], ",".join(tags), "usb-doc", full)
                         with db() as c:
@@ -1996,12 +2015,21 @@ def agent_hints(text):
     return ("\n\n(" + " ".join(h) + ")") if h else ""
 
 
-def agent_context(exclude_id):
-    rows = [m for m in history(AGENT_HISTORY_TURNS * 2 + 6) if m["id"] != exclude_id]
+def _hist_user_text(m):
+    """Earlier user turn as the model saw it: text + a short reminder of what was attached."""
+    txt = m["content"]
+    atts = m.get("attachments") or []
+    if atts:
+        txt += "\n[attached: " + ", ".join("%s %s" % (a.get("kind", "file"), a.get("name", "")) for a in atts[:4]) + "]"
+    return txt
+
+
+def agent_context(exclude_id, conversation_id=None):
+    rows = [m for m in history(AGENT_HISTORY_TURNS * 2 + 6, conversation_id) if m["id"] != exclude_id]
     pairs = []
     for i, m in enumerate(rows):
         if m["role"] == "assistant" and i > 0 and rows[i - 1]["role"] == "user" and m["content"].strip():
-            pairs.append({"role": "user", "content": rows[i - 1]["content"][:500]})
+            pairs.append({"role": "user", "content": _hist_user_text(rows[i - 1])[:700]})
             content = m["content"][:600]
             if m.get("tools_used"):
                 names = ", ".join(sorted({t.get("name", "") for t in m["tools_used"]}))
@@ -2010,15 +2038,24 @@ def agent_context(exclude_id):
     return pairs[-AGENT_HISTORY_TURNS * 2:]
 
 
-def respond(text):
-    """Generator of SSE-style events for one user turn (v2: fast paths + native tool-calling agent loop)."""
+def respond(text, conversation_id=None, attachments=None):
+    """Generator of SSE-style events for one user turn (v2: fast paths + native tool-calling agent loop).
+    v2.3: scoped to a chat thread; attachments are uploaded photos/documents."""
     settings = get_settings()
     text = (text or "").strip()[:4000]
-    if not text:
+    atts = resolve_attachments(attachments)
+    if not text and not atts:
         yield {"type": "error", "error": "empty message"}
         return
-    user_id = save_message("user", text)
-    yield {"type": "start", "user_id": user_id}
+    cid = resolve_conversation(conversation_id)
+    user_id = save_message("user", text, conversation_id=cid, attachments=atts)
+    new_title = maybe_autotitle(cid, text, atts)
+    yield {"type": "start", "user_id": user_id, "conversation_id": cid, "title": new_title}
+    imgs = [a for a in atts if a["kind"] == "image"]
+    doc_block = attachment_context(atts) if atts else ""
+    model_text = text
+    if not model_text and atts:
+        model_text = "What can you tell me about the attached photo?" if imgs and not doc_block else "Please read the attached file(s) and summarize the key points."
     answer, results, stats, saved = "", [], None, False
 
     def tools_saved():
@@ -2030,7 +2067,7 @@ def respond(text):
         return out or None
 
     try:
-        quick, mem = quick_intent(text), memory_shortcut(text)
+        quick, mem = (quick_intent(text), memory_shortcut(text)) if not atts else (None, None)
         if quick or mem:  # instant deterministic path (<0.5 s, no model)
             name, args = mem if mem else {"vitals": ("get_pi_vitals", {}), "apps": ("get_apps", {}),
                                           "usb": ("get_pi_vitals", {}), "maid": ("get_maid_bot_status", {})}[quick]
@@ -2050,22 +2087,44 @@ def respond(text):
             if engine == "turbo":
                 sysmsg += ("\n\nRight now you are thinking with a cloud model (%s) through the optional Turbo Brain; "
                            "your tools still run live on %s." % (settings["turbo_model"], DEVICE))
-            msgs = [{"role": "system", "content": sysmsg}] + agent_context(user_id)
+            msgs = [{"role": "system", "content": sysmsg}] + agent_context(user_id, cid)
             turn_tools, extra, ctx = turn_toolset(text), [], None
             skill = match_skill(text)
             if skill:
                 extra.append(skill_block(skill))
                 yield {"type": "skill", "slug": skill["slug"], "name": skill["name"], "score": skill["score"],
                        "matched": skill["matched"], "ms": skill["ms"], "text": "Using skill: " + skill["name"]}
-            if settings.get("auto_context", True) and not SKILL_TEACH_RE.search(text):   # teaching turns need no notes
+            if settings.get("auto_context", True) and not SKILL_TEACH_RE.search(text) and not doc_block:
+                # teaching turns and turns with attached documents need no extra notes
                 ctx = build_auto_context(text)
                 if ctx and ctx["block"]:
                     extra.append(ctx["block"])
                     names = [d["title"] for d in ctx["docs"]] + (["%d memor%s" % (len(ctx["memories"]), "y" if len(ctx["memories"]) == 1 else "ies")] if ctx["memories"] else [])
                     yield {"type": "context", "docs": [d["title"] for d in ctx["docs"]], "memories": len(ctx["memories"]),
                            "ms": ctx["ms"], "chars": len(ctx["block"]), "text": "Loaded context: " + ", ".join(names)}
-            msgs.append({"role": "user", "content": ("\n\n".join(extra) + "\n\n" if extra else "") + text + agent_hints(text)})
+            user_content = ("\n\n".join(extra) + "\n\n" if extra else "") + model_text + ("" if atts else agent_hints(text))
+            if doc_block:
+                user_content += "\n\n" + doc_block + "\n\n(Use the attached file(s) above to answer.)"
+            user_msg = {"role": "user", "content": user_content}
+            if imgs:
+                user_msg["_images"] = image_data_urls(imgs)
+                user_content += "\n\n[%s attached %d photo%s. Describe and analyze what is visible, including any text.]" % (
+                    OWNER, len(imgs), "s" if len(imgs) > 1 else "")
+                user_msg["content"] = user_content
+            msgs.append(user_msg)
             rounds = 0
+            if imgs and engine != "turbo":
+                note = ("Photos need Turbo Brain (Gemini can see images; the local %s model can't). "
+                        "Turn on Turbo Brain in Settings to have me look at photos." % settings["model"])
+                if not doc_block and (not text or len(atts) == len(imgs)):
+                    answer = note
+                    yield {"type": "notice", "text": note}
+                    yield {"type": "delta", "text": answer}
+                    aid = save_message("assistant", answer, conversation_id=cid)
+                    saved = True
+                    yield {"type": "done", "id": aid, "stats": {"mode": "notice"}, "tools": [], "conversation_id": cid}
+                    return
+                yield {"type": "notice", "text": note}
             yield {"type": "engine", **engine_info(settings)} if engine == "turbo" else {"type": "engine", **engine_info(dict(settings, turbo_enabled=False))}
             while True:
                 use_tools = rounds < MAX_TOOL_ROUNDS
@@ -2156,22 +2215,22 @@ def respond(text):
             if not answer.strip():
                 answer = "_I couldn't put an answer together that time. Try asking a bit differently._"
                 yield {"type": "delta", "text": answer}
-        aid = save_message("assistant", answer.strip(), tools_saved())
+        aid = save_message("assistant", answer.strip(), tools_saved(), conversation_id=cid)
         saved = True
-        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results]}
+        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results], "conversation_id": cid}
     except GeneratorExit:
         raise
     except Exception as e:  # noqa: BLE001
         msg = ("\n\n" if answer else "") + "_My local brain (Ollama) didn't answer: %s_" % str(e)[:200]
         answer += msg
         yield {"type": "delta", "text": msg}
-        aid = save_message("assistant", answer.strip(), tools_saved())
+        aid = save_message("assistant", answer.strip(), tools_saved(), conversation_id=cid)
         saved = True
-        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results]}
+        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results], "conversation_id": cid}
     finally:
         if not saved and answer.strip():  # client left mid-stream: keep what was already shown
             try:
-                save_message("assistant", answer.strip() + "\n\n_(reply interrupted)_", tools_saved())
+                save_message("assistant", answer.strip() + "\n\n_(reply interrupted)_", tools_saved(), conversation_id=cid)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -2223,7 +2282,7 @@ def health():
 
 def export_all():
     return {"exported_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "gabriel_version": VERSION,
-            "settings": get_settings(), "memories": list_memories_db(), "messages": history(100000), "skills": skills_list(),
+            "settings": get_settings(), "memories": list_memories_db(), "messages": history(100000, all_threads=True), "conversations": conversations_list(), "skills": skills_list(),
             "knowledge": kb_search("", 50, "learned") + kb_search("", 50, "web") + kb_search("", 50, "note") + kb_search("", 50, "handoff")}
 
 # ----------------------------------------------------------------------------- v2.1: optional Turbo Brain (OpenAI-compatible cloud API)
@@ -2354,9 +2413,21 @@ def _turbo_request(settings, payload, stream):
             raise _turbo_error(e) from None
 
 
+def _with_images(messages):
+    """v2.3: turn user messages carrying photos into OpenAI-compatible multimodal content parts (Turbo Brain only)."""
+    out = []
+    for m in messages:
+        if m.get("_images") and m.get("role") == "user":
+            parts = [{"type": "text", "text": m.get("content") or ""}]
+            parts += [{"type": "image_url", "image_url": {"url": u}} for u in m["_images"]]
+            m = dict(m, content=parts)
+        out.append(m)
+    return out
+
+
 def turbo_round(messages, settings, use_tools=True, num_predict=None, tools=None):
     """Same event protocol as agent_round, but via the cloud API (OpenAI-compatible SSE + native tools)."""
-    payload = {"model": settings["turbo_model"], "messages": _to_openai_messages(messages), "stream": True,
+    payload = {"model": settings["turbo_model"], "messages": _to_openai_messages(_with_images(messages)), "stream": True,
                "temperature": float(settings.get("temperature", 0.6)), "max_tokens": max(1024, int(num_predict or 0))}
     _gemini_tune(payload, settings)
     if use_tools:
@@ -3299,6 +3370,518 @@ def _merge_tool_delta(calls, tc):
 
 # ----------------------------------------------------------------------------- HTTP
 
+# ----------------------------------------------------------------------------- v2.3: chat threads, chat attachments, uploads
+
+UPLOADS_DIR = os.path.join(BASE, "uploads")
+CHAT_UPLOAD_MAX = 15 * 1024 ** 2          # 15 MB per chat/knowledge upload
+CHAT_TEXT_CAP = 8000                     # chars of extracted text kept per attachment (fits qwen2.5:3b's 4K context budget)
+MAX_ATTACHMENTS = 4
+GABRIEL_KB_DIR = os.environ.get("GABRIEL_KB_DIR", USB + "/files/GabrielKB")
+GDRIVE_DIR = os.environ.get("GDRIVE_DIR", USB + "/files/GoogleDrive")
+UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+TEXT_DOC_EXT = {".txt", ".md", ".csv", ".json", ".log", ".py", ".js", ".html", ".css", ".sh", ".yaml", ".yml", ".xml", ".ini", ".conf"}
+DOC_EXT = TEXT_DOC_EXT | {".pdf", ".docx"}
+IMG_MIME = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
+KB_UPLOAD_EXT = {".txt", ".md", ".pdf", ".docx", ".csv", ".json"}
+
+
+def init_v23():
+    os.makedirs(UPLOADS_DIR, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(UPLOADS_DIR, 0o700)
+    except OSError:
+        pass
+    with db() as c:
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS conversations(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+              created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+              updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+            CREATE TABLE IF NOT EXISTS uploads(
+              id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
+              ext TEXT NOT NULL, text TEXT, note TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+            """
+        )
+        cols = {r[1] for r in c.execute("PRAGMA table_info(messages)")}
+        if "conversation_id" not in cols:
+            c.execute("ALTER TABLE messages ADD COLUMN conversation_id INTEGER")
+        if "attachments" not in cols:
+            c.execute("ALTER TABLE messages ADD COLUMN attachments TEXT")
+        c.execute("CREATE INDEX IF NOT EXISTS messages_conv ON messages(conversation_id, id)")
+        if not c.execute("SELECT 1 FROM conversations LIMIT 1").fetchone():
+            first = c.execute("SELECT MIN(created_at), MAX(created_at) FROM messages").fetchone()
+            c.execute("INSERT INTO conversations(title, created_at, updated_at) VALUES('Main Chat', "
+                      "COALESCE(?, datetime('now','localtime')), COALESCE(?, datetime('now','localtime')))", (first[0], first[1]))
+        main_id = c.execute("SELECT id FROM conversations ORDER BY id LIMIT 1").fetchone()[0]
+        c.execute("UPDATE messages SET conversation_id=? WHERE conversation_id IS NULL", (main_id,))
+    for pth in (DB_PATH, DB_PATH + "-wal", DB_PATH + "-shm"):
+        try:
+            if os.path.exists(pth):
+                os.chmod(pth, 0o600)
+        except OSError:
+            pass
+
+
+# ---- threads
+
+def latest_conversation_id(c=None):
+    def q(cc):
+        r = cc.execute("SELECT id FROM conversations ORDER BY updated_at DESC, id DESC LIMIT 1").fetchone()
+        if r:
+            return r[0]
+        return cc.execute("INSERT INTO conversations(title) VALUES('New Chat')").lastrowid
+    if c is not None:
+        return q(c)
+    with db() as cc:
+        return q(cc)
+
+
+def resolve_conversation(cid, c=None):
+    if cid in (None, "", "null", "undefined"):
+        return latest_conversation_id(c)
+    try:
+        cid = int(cid)
+    except (TypeError, ValueError):
+        raise ValueError("invalid conversation id")
+
+    def q(cc):
+        if not cc.execute("SELECT 1 FROM conversations WHERE id=?", (cid,)).fetchone():
+            raise KeyError("chat not found")
+        return cid
+    if c is not None:
+        return q(c)
+    with db() as cc:
+        return q(cc)
+
+
+def _clean_title(t):
+    t = re.sub(r"\s+", " ", str(t or "")).strip()
+    if not t:
+        raise ValueError("a chat title can't be empty")
+    return t[:80]
+
+
+def title_from_message(text):
+    line = next((ln for ln in str(text or "").splitlines() if ln.strip()), "")
+    line = re.sub(r"[*_#>\x60]+", "", line)
+    line = re.sub(r"\s+", " ", line).strip(" \t\"'“”‘’.,;:!?-–—")
+    if not line:
+        return ""
+    if len(line) > 45:
+        cut = line[:45]
+        if " " in cut[20:]:
+            cut = cut[:cut.rfind(" ")]
+        line = cut.rstrip(" .,;:!?-") + "…"
+    return line[:1].upper() + line[1:]
+
+
+def conversations_list():
+    with db() as c:
+        rows = c.execute(
+            "SELECT v.id, v.title, v.created_at, v.updated_at, "
+            "(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=v.id) AS message_count, "
+            "(SELECT content FROM messages m WHERE m.conversation_id=v.id ORDER BY id DESC LIMIT 1) AS last, "
+            "(SELECT attachments FROM messages m WHERE m.conversation_id=v.id ORDER BY id DESC LIMIT 1) AS last_atts, "
+            "(SELECT role FROM messages m WHERE m.conversation_id=v.id ORDER BY id DESC LIMIT 1) AS last_role "
+            "FROM conversations v ORDER BY v.updated_at DESC, v.id DESC").fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        last = re.sub(r"\s+", " ", d.pop("last") or "").strip()
+        atts = d.pop("last_atts")
+        if not last and atts:
+            try:
+                last = "📎 " + ", ".join(a.get("name", "file") for a in json.loads(atts))
+            except ValueError:
+                pass
+        d["preview"] = (("You: " if d.pop("last_role") == "user" else "") + last)[:120]
+        out.append(d)
+    return out
+
+
+def conversation_create(title=None):
+    t = _clean_title(title) if str(title or "").strip() else "New Chat"
+    with db() as c:
+        # reuse an existing empty "New Chat" instead of piling up blank threads
+        if t == "New Chat":
+            r = c.execute("SELECT id FROM conversations v WHERE title='New Chat' AND NOT EXISTS "
+                          "(SELECT 1 FROM messages m WHERE m.conversation_id=v.id) ORDER BY id DESC LIMIT 1").fetchone()
+            if r:
+                c.execute("UPDATE conversations SET updated_at=datetime('now','localtime') WHERE id=?", (r[0],))
+                return conversation_get(r[0])
+        cid = c.execute("INSERT INTO conversations(title) VALUES(?)", (t,)).lastrowid
+    return conversation_get(cid)
+
+
+def conversation_get(cid):
+    with db() as c:
+        r = c.execute("SELECT id, title, created_at, updated_at, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=v.id) "
+                      "AS message_count FROM conversations v WHERE id=?", (int(cid),)).fetchone()
+    if not r:
+        raise KeyError("chat not found")
+    return dict(r)
+
+
+def conversation_rename(cid, title):
+    t = _clean_title(title)
+    with db() as c:
+        if not c.execute("SELECT 1 FROM conversations WHERE id=?", (int(cid),)).fetchone():
+            raise KeyError("chat not found")
+        c.execute("UPDATE conversations SET title=? WHERE id=?", (t, int(cid)))
+    return conversation_get(cid)
+
+
+def conversation_delete(cid):
+    cid = int(cid)
+    with db() as c:
+        if not c.execute("SELECT 1 FROM conversations WHERE id=?", (cid,)).fetchone():
+            raise KeyError("chat not found")
+        n = c.execute("DELETE FROM messages WHERE conversation_id=?", (cid,)).rowcount
+        c.execute("DELETE FROM conversations WHERE id=?", (cid,))
+        left = c.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
+        new_id = None
+        if left == 0:
+            new_id = c.execute("INSERT INTO conversations(title) VALUES('New Chat')").lastrowid
+    return {"deleted": cid, "messages_deleted": n, "current": conversation_get(new_id or latest_conversation_id())}
+
+
+def maybe_autotitle(cid, text, attachments=None):
+    with db() as c:
+        r = c.execute("SELECT title FROM conversations WHERE id=?", (cid,)).fetchone()
+        if not r or r[0] not in ("New Chat", ""):
+            return None
+        n = c.execute("SELECT COUNT(*) FROM messages WHERE conversation_id=? AND role='user'", (cid,)).fetchone()[0]
+        if n > 1:
+            return None
+        t = title_from_message(text)
+        if not t and attachments:
+            t = title_from_message(attachments[0].get("name", ""))
+        if not t:
+            return None
+        c.execute("UPDATE conversations SET title=? WHERE id=?", (t, cid))
+        return t
+
+
+def chat_search(q, limit=40):
+    q = re.sub(r"\s+", " ", str(q or "")).strip()[:200]
+    if not q:
+        return []
+    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    with db() as c:
+        rows = c.execute(
+            "SELECT m.id AS message_id, m.role, m.content, m.created_at, v.id AS conversation_id, v.title "
+            "FROM messages m JOIN conversations v ON v.id=m.conversation_id "
+            "WHERE m.content LIKE ? ESCAPE '\\' OR v.title LIKE ? ESCAPE '\\' ORDER BY m.id DESC LIMIT ?",
+            (like, like, max(1, min(100, int(limit or 40))))).fetchall()
+    out = []
+    for r in rows:
+        txt = re.sub(r"\s+", " ", r["content"] or "").strip()
+        i = txt.lower().find(q.lower())
+        start = max(0, i - 50) if i >= 0 else 0
+        snip = ("…" if start else "") + txt[start:start + 160] + ("…" if len(txt) > start + 160 else "")
+        out.append({"conversation_id": r["conversation_id"], "title": r["title"], "message_id": r["message_id"],
+                    "role": r["role"], "snippet": snip, "created_at": r["created_at"], "title_match": i < 0})
+    return out
+
+
+# ---- uploads & text extraction
+
+def _sniff_image(data):
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftyphevc", b"ftypmsf1"):
+        return "image/heic"
+    return None
+
+
+def _pdf_bytes_text(data):
+    import tempfile
+    if not shutil.which("pdftotext"):
+        return "", "PDF text extraction isn't available on this Pi (pdftotext missing)."
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", dir=UPLOADS_DIR)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        rc, out, err = run(["pdftotext", "-q", "-l", "40", "-enc", "UTF-8", tmp, "-"], 60)
+        if rc != 0:
+            return "", "Couldn't read text from this PDF (it may be scanned or password-protected)."
+        return out, None
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _docx_bytes_text(data):
+    import io
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            info = z.getinfo("word/document.xml")
+            if info.file_size > 40 * 1024 ** 2:
+                return "", "This Word file is too large to read."
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+    except (zipfile.BadZipFile, KeyError):
+        return "", "This doesn't look like a valid .docx file."
+    xml = re.sub(r"<w:tab/>", "\t", xml)
+    xml = re.sub(r"<w:br/>", "\n", xml)
+    xml = re.sub(r"</w:p>", "\n", xml)
+    xml = re.sub(r"</w:tc>", "\t", xml)
+    return html.unescape(re.sub(r"<[^>]+>", "", xml)), None
+
+
+def _html_text(s):
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", s)
+    s = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>|</h\d>|</tr>", "\n", s)
+    return html.unescape(re.sub(r"<[^>]+>", "", s))
+
+
+def extract_doc_text(name, data, cap=CHAT_TEXT_CAP):
+    ext = os.path.splitext(name)[1].lower()
+    note = None
+    if ext == ".pdf":
+        text, note = _pdf_bytes_text(data)
+    elif ext == ".docx":
+        text, note = _docx_bytes_text(data)
+    elif ext in TEXT_DOC_EXT:
+        if b"\x00" in data[:4096]:
+            return "", "This file looks binary, so there's no readable text."
+        text = data.decode("utf-8", "replace")
+        if ext in (".html", ".htm"):
+            text = _html_text(text)
+    else:
+        return "", "Unsupported file type."
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    truncated = len(text) > cap
+    if truncated:
+        text = text[:cap].rstrip() + "\n… [truncated]"
+    if not text and not note:
+        note = "No readable text found in this file."
+    return text, note
+
+
+def clean_upload_name(name):
+    n = unquote(str(name or "")).replace("\\", "/").split("/")[-1]
+    n = _BAD_NAME.sub("_", n)
+    n = re.sub(r"\s+", " ", n).strip().lstrip(".").strip()
+    if not n:
+        n = "upload"
+    if len(n.encode()) > 150:
+        base, ext = os.path.splitext(n)
+        n = base[:100].rstrip() + ext[:12]
+    return n
+
+
+def store_chat_upload(name, data, allow_ext=None):
+    if not data:
+        raise ValueError("the file is empty")
+    if len(data) > CHAT_UPLOAD_MAX:
+        raise ValueError("file too large (max 15 MB)")
+    name = clean_upload_name(name)
+    ext = os.path.splitext(name)[1].lower()
+    img = _sniff_image(data)
+    note = None
+    if img == "image/heic":
+        try:
+            import io
+            from PIL import Image
+            im = Image.open(io.BytesIO(data)).convert("RGB")
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=85)
+            data, img = buf.getvalue(), "image/jpeg"
+        except Exception:  # noqa: BLE001
+            raise ValueError("HEIC photos can't be read here — send a JPEG or PNG (the app converts iPhone photos automatically)")
+    if img:
+        kind, mime = "image", img
+        ext = IMG_MIME[img]
+        if os.path.splitext(name)[1].lower() not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+            name = os.path.splitext(name)[0] + ext
+        text = None
+    else:
+        allowed = allow_ext or DOC_EXT
+        if ext not in allowed:
+            raise ValueError("unsupported file type%s — use photos, PDF, Word (.docx), or text/code files" % (" (%s)" % ext if ext else ""))
+        kind = "text"
+        mime = "application/pdf" if ext == ".pdf" else ("application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                                        if ext == ".docx" else "text/plain")
+        text, note = extract_doc_text(name, data)
+    uid = uuid.uuid4().hex
+    path = os.path.join(UPLOADS_DIR, uid + ext)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    with db() as c:
+        c.execute("INSERT INTO uploads(id, name, kind, mime, size, ext, text, note) VALUES(?,?,?,?,?,?,?,?)",
+                  (uid, name, kind, mime, len(data), ext, text, note))
+    return upload_public(uid)
+
+
+def upload_record(uid):
+    if not UPLOAD_ID_RE.match(str(uid or "")):
+        raise ValueError("invalid upload id")
+    with db() as c:
+        r = c.execute("SELECT * FROM uploads WHERE id=?", (uid,)).fetchone()
+    if not r:
+        raise KeyError("upload not found")
+    return dict(r)
+
+
+def upload_public(uid):
+    r = upload_record(uid)
+    text = r["text"] or ""
+    return {"id": r["id"], "name": r["name"], "kind": r["kind"], "mime": r["mime"], "size": r["size"],
+            "url": "/api/uploads/" + r["id"], "preview_text": text[:300], "chars": len(text), "note": r["note"]}
+
+
+def parse_upload_request(handler, q):
+    """Returns (filename, bytes) from a multipart form or a JSON {name, data(base64|data URL)} body."""
+    ctype = handler.headers.get("Content-Type") or ""
+    try:
+        length = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        length = 0
+    if length <= 0:
+        raise ValueError("empty upload")
+    if length > CHAT_UPLOAD_MAX * 4 // 3 + 64 * 1024:
+        raise ValueError("file too large (max 15 MB)")
+    raw = b""
+    while len(raw) < length:   # sockets may deliver the body in pieces
+        chunk = handler.rfile.read(min(262144, length - len(raw)))
+        if not chunk:
+            break
+        raw += chunk
+    if ctype.lower().startswith("multipart/form-data"):
+        msg = BytesParser(policy=EMAIL_HTTP).parsebytes(b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + raw)
+        for part in msg.iter_parts():
+            fn = part.get_filename()
+            if fn:
+                return fn, part.get_payload(decode=True) or b""
+        raise ValueError("no file in upload")
+    try:
+        b = json.loads(raw.decode("utf-8") or "{}")
+    except ValueError:
+        raise ValueError("upload must be multipart or JSON")
+    data = str(b.get("data") or "")
+    if data.startswith("data:"):
+        data = data.split(",", 1)[-1]
+    try:
+        import base64
+        blob = base64.b64decode(data, validate=False)
+    except Exception:  # noqa: BLE001
+        raise ValueError("invalid base64 data")
+    return b.get("name") or q.get("name", ["upload"])[0], blob
+
+
+def resolve_attachments(ids):
+    if not ids:
+        return []
+    if isinstance(ids, str):
+        ids = [ids]
+    if not isinstance(ids, list):
+        raise ValueError("attachments must be a list of upload ids")
+    out, seen = [], set()
+    for uid in ids[:MAX_ATTACHMENTS + 1]:
+        uid = uid.get("id") if isinstance(uid, dict) else uid
+        if uid in seen:
+            continue
+        seen.add(uid)
+        r = upload_record(uid)
+        out.append({"id": r["id"], "name": r["name"], "kind": r["kind"], "mime": r["mime"], "size": r["size"],
+                    "url": "/api/uploads/" + r["id"]})
+    if len(out) > MAX_ATTACHMENTS:
+        raise ValueError("up to %d attachments per message" % MAX_ATTACHMENTS)
+    return out
+
+
+def attachment_context(atts, cap_each=6000, cap_total=10000):
+    """Text block describing attached documents for the model."""
+    blocks, total = [], 0
+    for a in atts:
+        if a["kind"] != "text":
+            continue
+        r = upload_record(a["id"])
+        t = (r["text"] or "").strip()
+        if not t:
+            blocks.append('[Attached file "%s": %s]' % (a["name"], r["note"] or "no readable text"))
+            continue
+        room = max(0, min(cap_each, cap_total - total))
+        cut = t[:room]
+        total += len(cut)
+        blocks.append('[Attached file "%s"%s]\n%s\n[End of attached file]' % (
+            a["name"], " (truncated)" if len(cut) < len(t) else "", cut))
+    return "\n\n".join(blocks)
+
+
+def image_data_urls(atts):
+    import base64
+    out = []
+    for a in atts:
+        if a["kind"] != "image":
+            continue
+        r = upload_record(a["id"])
+        path = os.path.join(UPLOADS_DIR, r["id"] + r["ext"])
+        try:
+            with open(path, "rb") as f:
+                out.append("data:%s;base64,%s" % (r["mime"], base64.b64encode(f.read()).decode()))
+        except OSError:
+            pass
+    return out
+
+
+# ---- knowledge base uploads
+
+def kb_upload(name, data):
+    name = clean_upload_name(name)
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in KB_UPLOAD_EXT:
+        raise ValueError("unsupported file type — upload .txt, .md, .pdf, .docx, .csv or .json")
+    if not data:
+        raise ValueError("the file is empty")
+    if len(data) > CHAT_UPLOAD_MAX:
+        raise ValueError("file too large (max 15 MB)")
+    text, note = extract_doc_text(name, data, cap=KB_TEXT_CAP)
+    if len(text.strip()) < 3:
+        raise ValueError(note or "no readable text found in this file")
+    os.makedirs(GABRIEL_KB_DIR, exist_ok=True)
+    base, e = os.path.splitext(name)
+    dest, i = os.path.join(GABRIEL_KB_DIR, name), 1
+    while os.path.exists(dest):
+        dest = os.path.join(GABRIEL_KB_DIR, "%s (%d)%s" % (base, i, e))
+        i += 1
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    mtime = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.stat(dest).st_mtime))
+    r = kb_save(os.path.splitext(os.path.basename(dest))[0], text, "gabrielkb,upload," + ext.lstrip("."), "usb-doc", dest)
+    with db() as c:   # same mtime stamp kb_index_usb uses, so the next re-index sees it as unchanged
+        c.execute("UPDATE knowledge SET updated_at=? WHERE id=?", (mtime, r["id"]))
+    return {"item": {"id": r["id"], "title": r["title"]}, "file": dest.replace(USB + "/files/", "USB/"),
+            "chars": len(text), "note": note, "kb": kb_stats()}
+
+
+def kb_title_for_reply(content, fallback=""):
+    lines = [ln.strip() for ln in str(content or "").splitlines() if ln.strip()]
+    pick = next((ln for ln in lines if ln.startswith("#")), lines[0] if lines else "")
+    pick = re.sub(r"[*_#>\x60]+", "", pick)
+    pick = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", pick)
+    pick = re.sub(r"\s+", " ", pick).strip(" -:.")
+    if len(pick) < 3:
+        pick = fallback or "Saved reply"
+    if len(pick) > 80:
+        cut = pick[:80]
+        pick = (cut[:cut.rfind(" ")] if " " in cut[30:] else cut).rstrip(" .,;:-") + "…"
+    return pick
+
+
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml",
                 ".webmanifest": "application/manifest+json", ".json": "application/json"}
@@ -3374,7 +3957,17 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/usb":
                     return self._json(browse_usb_files(q.get("path", [""])[0]))
                 if p == "/api/history":
-                    return self._json({"messages": history(int(q.get("limit", ["200"])[0]))})
+                    want = q.get("conversation_id", [None])[0]
+                    cid = resolve_conversation(want)
+                    return self._json({"messages": history(int(q.get("limit", ["200"])[0]), cid),
+                                       "conversation": conversation_get(cid)})
+                if p == "/api/conversations":
+                    return self._json({"conversations": conversations_list(), "current": latest_conversation_id()})
+                if p == "/api/chat/search":
+                    return self._json({"results": chat_search(q.get("q", [""])[0], q.get("limit", ["40"])[0])})
+                m = re.match(r"^/api/uploads/([0-9a-f]{32})$", p)
+                if m:
+                    return self._serve_upload(m.group(1))
                 if p == "/api/memories":
                     return self._json({"memories": list_memories_db(q.get("q", [""])[0].strip() or None)})
                 if p == "/api/settings":
@@ -3432,14 +4025,46 @@ class Handler(BaseHTTPRequestHandler):
                     b = self._body()
                     src = b.get("source") if b.get("source") in ("learned", "web", "note") else "note"
                     return self._json({"item": kb_save(b.get("title"), b.get("content"), b.get("tags", ""), src)}, 201)
+                if p == "/api/chat/upload":
+                    name, blob = parse_upload_request(self, q)
+                    return self._json(store_chat_upload(name, blob), 201)
+                if p == "/api/knowledge/upload":
+                    name, blob = parse_upload_request(self, q)
+                    return self._json(kb_upload(name, blob), 201)
+                if p == "/api/conversations":
+                    return self._json({"conversation": conversation_create(self._body().get("title"))}, 201)
+                if p == "/api/knowledge/save-reply":
+                    b = self._body()
+                    mid = b.get("message_id")
+                    content, conv_title = str(b.get("content") or ""), ""
+                    if mid:
+                        with db() as c:
+                            r = c.execute("SELECT m.content, m.role, v.title FROM messages m LEFT JOIN conversations v "
+                                          "ON v.id=m.conversation_id WHERE m.id=?", (int(mid),)).fetchone()
+                        if not r:
+                            raise KeyError("message not found")
+                        content, conv_title = r["content"], r["title"] or ""
+                    content = content.strip()
+                    if not content:
+                        raise ValueError("nothing to save")
+                    title = str(b.get("title") or "").strip() or kb_title_for_reply(content, conv_title)
+                    with db() as c:
+                        dup = c.execute("SELECT id, title FROM knowledge WHERE source='note' AND content=?", (content[:KB_TEXT_CAP],)).fetchone()
+                    if dup:
+                        return self._json({"item": dict(dup), "duplicate": True})
+                    return self._json({"item": kb_save(title, content, "saved-reply,chat", "note")}, 201)
                 if p == "/api/chat/stream":
-                    return self._stream(self._body().get("message", ""))
+                    b = self._body()
+                    return self._stream(b.get("message", ""), b.get("conversation_id"), b.get("attachments"))
                 if p == "/api/chat":
-                    msg = self._body().get("message", "")
+                    b = self._body()
+                    msg = b.get("message", "")
                     out, tools, done, meta = "", [], {}, {}
-                    for ev in respond(msg):
+                    for ev in respond(msg, b.get("conversation_id"), b.get("attachments")):
                         if ev["type"] == "start":
                             meta["start_id"] = ev.get("user_id")
+                            meta["conversation_id"] = ev.get("conversation_id")
+                            meta["title"] = ev.get("title")
                         if ev["type"] == "delta":
                             out += ev["text"]
                         elif ev["type"] == "tool":
@@ -3452,19 +4077,29 @@ class Handler(BaseHTTPRequestHandler):
                             return self._json({"error": ev["error"]}, 400)
                     return self._json({"reply": out.strip(), "tools": tools, "id": done.get("id"), "user_id": meta.get("start_id"),
                                        "stats": done.get("stats"), "skill": meta.get("skill"), "context": meta.get("context"),
-                                       "notice": meta.get("notice")})
+                                       "notice": meta.get("notice"), "conversation_id": meta.get("conversation_id"),
+                                       "title": meta.get("title")})
                 if p == "/api/history/clear":
+                    b = self._body()
+                    cid = resolve_conversation(b.get("conversation_id"))
                     with db() as c:
-                        n = c.execute("DELETE FROM messages").rowcount
-                    return self._json({"cleared": n})
+                        n = c.execute("DELETE FROM messages WHERE conversation_id=?", (cid,)).rowcount
+                    return self._json({"cleared": n, "conversation_id": cid})
                 if p == "/api/history/drop-last-turn":
                     # v2.2.1: Retry/Regenerate — remove the latest user turn and its reply, return the prompt to resend
+                    b = self._body()
+                    cid = resolve_conversation(b.get("conversation_id"))
                     with db() as c:
-                        u = c.execute("SELECT id, content FROM messages WHERE role='user' ORDER BY id DESC LIMIT 1").fetchone()
+                        u = c.execute("SELECT id, content, attachments FROM messages WHERE role='user' AND conversation_id=? "
+                                      "ORDER BY id DESC LIMIT 1", (cid,)).fetchone()
                         if not u:
-                            return self._json({"dropped": 0, "content": ""})
-                        n = c.execute("DELETE FROM messages WHERE id>=?", (u["id"],)).rowcount
-                    return self._json({"dropped": n, "content": u["content"]})
+                            return self._json({"dropped": 0, "content": "", "conversation_id": cid})
+                        n = c.execute("DELETE FROM messages WHERE id>=? AND conversation_id=?", (u["id"], cid)).rowcount
+                    try:
+                        atts = [a["id"] for a in json.loads(u["attachments"] or "[]")]
+                    except (ValueError, KeyError, TypeError):
+                        atts = []
+                    return self._json({"dropped": n, "content": u["content"], "attachments": atts, "conversation_id": cid})
                 if p == "/api/memories":
                     b = self._body()
                     if b.get("id"):
@@ -3493,6 +4128,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not found"}, 404)
 
             if method == "PATCH":
+                m = re.match(r"^/api/conversations/(\d+)$", p)
+                if m:
+                    return self._json({"conversation": conversation_rename(m.group(1), self._body().get("title"))})
                 m = re.match(r"^/api/skills/(\d+)$", p)
                 if m:
                     return self._json({"skill": skill_update(m.group(1), self._body())})
@@ -3508,6 +4146,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not found"}, 404)
 
             if method == "DELETE":
+                m = re.match(r"^/api/conversations/(\d+)$", p)
+                if m:
+                    return self._json(conversation_delete(m.group(1)))
                 m = re.match(r"^/api/skills/(\d+)$", p)
                 if m:
                     return self._json({"deleted": skill_delete(m.group(1))})
@@ -3621,14 +4262,34 @@ class Handler(BaseHTTPRequestHandler):
                 left -= len(chunk)
         return None
 
-    def _stream(self, message):
+    def _serve_upload(self, uid):
+        r = upload_record(uid)
+        path = os.path.join(UPLOADS_DIR, r["id"] + r["ext"])
+        if not os.path.isfile(path) or os.path.dirname(os.path.realpath(path)) != os.path.realpath(UPLOADS_DIR):
+            raise FileNotFoundError("upload not found")
+        with open(path, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        is_img = r["kind"] == "image"
+        self.send_header("Content-Type", r["mime"] if is_img else "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        from urllib.parse import quote
+        self.send_header("Content-Disposition", "%s; filename*=UTF-8''%s" % ("inline" if is_img else "attachment", quote(r["name"])))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox")
+        self.send_header("Cache-Control", "private, max-age=3600")
+        self.end_headers()
+        self.wfile.write(data)
+        return None
+
+    def _stream(self, message, conversation_id=None, attachments=None):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         try:
-            for ev in respond(message):
+            for ev in respond(message, conversation_id, attachments):
                 self.wfile.write(("data: " + json.dumps(ev, default=str) + "\n\n").encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
@@ -3654,6 +4315,7 @@ def main():
     init_db()
     init_v21()
     init_v22()
+    init_v23()
     match_skill("warm up the skills router")   # compile trigger patterns before the first chat
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
