@@ -7,6 +7,8 @@ older Home Screen shortcuts). v1.2.0: one place per job - Chat, Files, System, M
 v2.0.0: native Ollama tool-calling agent loop, live web search/fetch (SSRF-guarded), SQLite FTS5 knowledge base.
 v2.1.0: standalone bundle - handoff knowledge notes, local routines + scheduler with free ntfy push alerts, and an
 optional "Turbo Brain" (any OpenAI-compatible cloud API) that always falls back to the local model.
+v2.2.0: skills/playbooks with a fast intent router + save_skill, automatic context pre-fetch (Auto-RAG) from the
+knowledge base and memories before the model thinks, and Gemini (free tier) as the default Turbo Brain preset.
 """
 import html
 import http.client
@@ -36,7 +38,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -65,6 +67,7 @@ PERMS = {
     "web_access": "Web Search & Fetch: search the web (DuckDuckGo) and read public pages; private, local and Tailnet addresses are always blocked",
     "knowledge": "Search and save notes in Gabriel's knowledge base (study notes, learned facts, indexed USB docs)",
     "routines": "List your routines and run one on request from chat (schedules are edited in System > Routines)",
+    "skills": "Save or update a skill (playbook) in chat when you teach Gabriel how you want a task done",
 }
 TOOL_PERM = {
     "get_pi_vitals": "pi_vitals", "check_services": "pi_vitals", "get_tailnet_status": "pi_vitals",
@@ -74,6 +77,9 @@ TOOL_PERM = {
     "remember_fact": "memory_write", "forget_fact": "memory_write",
     "list_memories": None,
 }
+# Google retires Gemini model ids for new users (gemini-2.5-flash now 404s for new keys); the "-latest" alias tracks
+# the current free-tier Flash-Lite, so the preset never points at a retired model.
+GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest"
 DEFAULT_SETTINGS = {
     "model": "qwen2.5:3b",
     "temperature": 0.6,
@@ -84,9 +90,10 @@ DEFAULT_SETTINGS = {
     "ntfy_topic": "",
     "ntfy_enabled": True,
     "turbo_enabled": False,
-    "turbo_preset": "groq",
-    "turbo_base_url": "https://api.groq.com/openai/v1",
-    "turbo_model": "llama-3.3-70b-versatile",
+    "turbo_preset": "gemini",
+    "turbo_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "turbo_model": GEMINI_DEFAULT_MODEL,
+    "auto_context": True,
 }
 for _p in PERMS:
     DEFAULT_SETTINGS["perm_" + _p] = True
@@ -267,7 +274,7 @@ def save_settings(data):
             if v and not TURBO_MODEL_RE.match(v):
                 raise ValueError("model name has unexpected characters")
             clean[k] = v
-        elif k in ("ntfy_enabled", "turbo_enabled") or k.startswith("perm_"):
+        elif k in ("ntfy_enabled", "turbo_enabled", "auto_context") or k.startswith("perm_"):
             clean[k] = bool(v)
     with db() as c:
         for k, v in clean.items():
@@ -1674,7 +1681,13 @@ AGENT_TOOLS = [
         {"action": {"type": "string", "enum": ["list", "run"], "description": "list (default) or run"},
          "name": {"type": "string", "description": "routine name to run, e.g. Morning Pi Health"}}, []),
 ]
-AGENT_NAMES = {t["function"]["name"] for t in AGENT_TOOLS}
+SAVE_SKILL_TOOL = _fn("save_skill", "Save a reusable playbook (skill) the user is teaching you, so you follow it next time.",
+                      {"name": {"type": "string", "description": "short skill name"},
+                       "triggers": {"type": "string", "description": "comma separated keywords that should activate it"},
+                       "instructions": {"type": "string", "description": "short step-by-step playbook"},
+                       "tools_hint": {"type": "string", "description": "optional comma separated tool names"}},
+                      ["name", "triggers", "instructions"])
+AGENT_NAMES = {t["function"]["name"] for t in AGENT_TOOLS + [SAVE_SKILL_TOOL]}
 
 
 def _fill_owner(o):
@@ -1696,7 +1709,7 @@ AGENT_PERM = {"get_vitals": "pi_vitals", "get_tailnet": "pi_vitals", "get_apps":
               "list_files": "usb_and_maidbot", "get_maid_status": "usb_and_maidbot",
               "web_search": "web_access", "fetch_page": "web_access",
               "kb_search": "knowledge", "kb_save": "knowledge", "memory_save": "memory_write",
-              "routines": "routines"}
+              "routines": "routines", "save_skill": "skills"}
 MAX_TOOL_ROUNDS = 3
 AGENT_HISTORY_TURNS = 2
 RESTART_ASK_RE = re.compile(r"\b(restart|reboot|bounce|relaunch)\b", re.I)
@@ -1751,6 +1764,8 @@ def run_agent_tool(name, args, settings, user_text):
             data = add_memory(str(_arg(args, "content", "fact")))
         elif name == "routines":
             data = routines_tool(str(_arg(args, "action", default="list")), str(_arg(args, "name", "routine")), user_text)
+        elif name == "save_skill":
+            data = skill_save_from_tool(args, user_text)
         return {"name": name, "args": args, "ok": True, "data": data}
     except Exception as e:  # noqa: BLE001
         return {"name": name, "args": args, "ok": False, "error": str(e)[:300]}
@@ -1807,6 +1822,8 @@ def tool_text_for_model(r):
         return "saved knowledge note #%d: %s" % (d["id"], d["title"])
     if n == "memory_save":
         return "saved memory #%d" % d["id"]
+    if n == "save_skill":
+        return "%s skill '%s' (id %s). Triggers: %s" % ("updated" if d.get("updated") else "saved", d["name"], d["id"], d["triggers"])
     if n == "routines":
         if d.get("run"):
             x = d["run"]
@@ -1828,6 +1845,8 @@ def tool_summary(r):
         return "%s (%d chars)" % (d["title"] or d["host"], d["chars"])
     if n == "kb_search":
         return "%d notes" % len(d)
+    if n == "save_skill":
+        return ("updated" if d.get("updated") else "saved") + " skill: " + d["name"]
     return "live data"
 
 
@@ -1870,12 +1889,12 @@ def _tool_calls_from_text(txt):
     return calls or None
 
 
-def agent_round(messages, settings, use_tools=True, num_predict=None):
+def agent_round(messages, settings, use_tools=True, num_predict=None, tools=None):
     """One streamed /api/chat call. Yields ('delta', text) | ('calls', [..]) | ('stats', {...}) | ('held', text)."""
     payload = {"model": settings["model"], "messages": messages, "stream": True, "keep_alive": -1,
                "options": llm_options(settings, num_predict)}
     if use_tools:
-        payload["tools"] = AGENT_TOOLS
+        payload["tools"] = tools or AGENT_TOOLS
     req = urllib.request.Request(OLLAMA + "/api/chat", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
     held, holding, started, calls = "", None, False, []
     with LLM_LOCK:
@@ -1961,6 +1980,9 @@ APP_IDEA_RE = re.compile(r"\b(recommend\w*|suggest\w*|should i (add|install|try)
 def agent_hints(text):
     """Quiet, explicit-intent hints appended to the current turn only (small models follow these reliably)."""
     h = []
+    if SKILL_TEACH_RE.search(text):
+        h.append("the user is teaching you a reusable playbook: call save_skill with a short name, comma separated trigger "
+                 "keywords, and short step-by-step instructions, then confirm in one line.")
     if KB_HINT_RE.search(text):
         h.append("Use kb_search for this.")
     if URL_RE.search(text) and re.search(r"\b(fetch|open|read|get|load|visit|summari[sz]e|check)\b", text, re.I):
@@ -2029,7 +2051,20 @@ def respond(text):
                 sysmsg += ("\n\nRight now you are thinking with a cloud model (%s) through the optional Turbo Brain; "
                            "your tools still run live on %s." % (settings["turbo_model"], DEVICE))
             msgs = [{"role": "system", "content": sysmsg}] + agent_context(user_id)
-            msgs.append({"role": "user", "content": text + agent_hints(text)})
+            turn_tools, extra, ctx = turn_toolset(text), [], None
+            skill = match_skill(text)
+            if skill:
+                extra.append(skill_block(skill))
+                yield {"type": "skill", "slug": skill["slug"], "name": skill["name"], "score": skill["score"],
+                       "matched": skill["matched"], "ms": skill["ms"], "text": "Using skill: " + skill["name"]}
+            if settings.get("auto_context", True) and not SKILL_TEACH_RE.search(text):   # teaching turns need no notes
+                ctx = build_auto_context(text)
+                if ctx and ctx["block"]:
+                    extra.append(ctx["block"])
+                    names = [d["title"] for d in ctx["docs"]] + (["%d memor%s" % (len(ctx["memories"]), "y" if len(ctx["memories"]) == 1 else "ies")] if ctx["memories"] else [])
+                    yield {"type": "context", "docs": [d["title"] for d in ctx["docs"]], "memories": len(ctx["memories"]),
+                           "ms": ctx["ms"], "chars": len(ctx["block"]), "text": "Loaded context: " + ", ".join(names)}
+            msgs.append({"role": "user", "content": ("\n\n".join(extra) + "\n\n" if extra else "") + text + agent_hints(text)})
             rounds = 0
             yield {"type": "engine", **engine_info(settings)} if engine == "turbo" else {"type": "engine", **engine_info(dict(settings, turbo_enabled=False))}
             while True:
@@ -2038,7 +2073,7 @@ def respond(text):
                 calls, round_text = [], ""
                 if engine == "turbo":
                     try:
-                        for kind, val in turbo_round(msgs, settings, use_tools):
+                        for kind, val in turbo_round(msgs, settings, use_tools, tools=turn_tools):
                             if kind == "delta":
                                 if not answer and not round_text:
                                     val = val.lstrip()
@@ -2065,7 +2100,7 @@ def respond(text):
                         stats = {"turbo_fallback": why}
                 if engine == "local":
                     fb = stats.get("turbo_fallback") if isinstance(stats, dict) else None
-                    gen = agent_round(msgs, settings, use_tools)
+                    gen = agent_round(msgs, settings, use_tools, tools=turn_tools)
                     try:
                         for kind, val in gen:
                             if kind == "delta":
@@ -2115,6 +2150,8 @@ def respond(text):
             if stats is not None:
                 stats["tool_rounds"] = rounds
                 stats["mode"] = "agent"
+                stats["skill"] = skill["slug"] if skill else None
+                stats["auto_context"] = [d["title"] for d in ctx["docs"]] if ctx and ctx.get("block") else []
                 stats["engine"] = engine
             if not answer.strip():
                 answer = "_I couldn't put an answer together that time. Try asking a bit differently._"
@@ -2181,17 +2218,20 @@ def health():
     s = get_settings()
     return {"ok": db_ok and o["reachable"], "version": VERSION, "db": db_ok, "ollama": o,
             "model": s["model"], "engine": engine_info(s), "knowledge": kb,
-            "scheduler": {"last_tick": SCHED_STATE["last_tick"]}}
+            "scheduler": {"last_tick": SCHED_STATE["last_tick"]}, "skills": skills_count(), "auto_context": bool(s.get("auto_context", True))}
 
 
 def export_all():
     return {"exported_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "gabriel_version": VERSION,
-            "settings": get_settings(), "memories": list_memories_db(), "messages": history(100000),
+            "settings": get_settings(), "memories": list_memories_db(), "messages": history(100000), "skills": skills_list(),
             "knowledge": kb_search("", 50, "learned") + kb_search("", 50, "web") + kb_search("", 50, "note") + kb_search("", 50, "handoff")}
 
 # ----------------------------------------------------------------------------- v2.1: optional Turbo Brain (OpenAI-compatible cloud API)
 
 TURBO_PRESETS = {
+    "gemini": {"label": "Google Gemini (Free Tier)", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+               "model": GEMINI_DEFAULT_MODEL, "keys": "https://aistudio.google.com/apikey",
+               "free_note": "no credit card needed for free tier"},
     "groq": {"label": "Groq (free tier)", "base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile",
              "keys": "https://console.groq.com/keys"},
     "openrouter": {"label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "model": "google/gemini-2.5-flash",
@@ -2199,12 +2239,10 @@ TURBO_PRESETS = {
     "xai": {"label": "xAI (Grok)", "base_url": "https://api.x.ai/v1", "model": "grok-3-mini", "keys": "https://console.x.ai"},
     "openai": {"label": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini",
                "keys": "https://platform.openai.com/api-keys"},
-    "gemini": {"label": "Google Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-               "model": "gemini-2.5-flash", "keys": "https://aistudio.google.com/apikey"},
     "custom": {"label": "Custom (OpenAI-compatible)", "base_url": "", "model": "", "keys": ""},
 }
 TURBO_KEY = "_turbo_api_key"          # '_' keys never leave the server (get_settings skips them)
-TURBO_CONNECT_TIMEOUT = 20
+TURBO_CONNECT_TIMEOUT = 45          # connect + per-read timeout (Gemini 2.5 thinks before the first byte)
 TURBO_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/@+-]{1,120}$")
 
 
@@ -2250,6 +2288,16 @@ def _turbo_error(e):
     if isinstance(e, urllib.error.HTTPError):
         why = {400: "bad request (check the model name)", 401: "invalid API key", 403: "access denied for this key/model",
                404: "model or URL not found", 408: "timed out", 429: "rate limit or quota reached"}.get(e.code)
+        try:
+            body = e.read(2000).decode("utf-8", "replace").lower()
+        except Exception:  # noqa: BLE001
+            body = ""
+        if e.code in (400, 401, 403) and ("api key" in body or "api_key" in body):
+            why = "invalid API key"      # Gemini answers a bad key with HTTP 400 API_KEY_INVALID
+        elif e.code == 404 and ("no longer available" in body or "not found" in body) and "model" in body:
+            why = "this model is retired or not available for your key - pick a current model (Gemini: %s)" % GEMINI_DEFAULT_MODEL
+        elif e.code == 503:
+            why = "provider is overloaded right now (try again shortly)"
         return TurboError("HTTP %d%s" % (e.code, (" - " + why) if why else (" - provider error" if e.code >= 500 else "")))
     if isinstance(e, (socket.timeout, TimeoutError)):
         return TurboError("timed out")
@@ -2268,8 +2316,11 @@ def _to_openai_messages(msgs):
                 fn = c.get("function") or {}
                 cid = c.get("id") or "call_%d_%d" % (len(out), i)
                 args = fn.get("arguments") or {}
-                calls.append({"id": cid, "type": "function",
-                              "function": {"name": fn.get("name", ""), "arguments": args if isinstance(args, str) else json.dumps(args)}})
+                oc = {"id": cid, "type": "function",
+                      "function": {"name": fn.get("name", ""), "arguments": args if isinstance(args, str) else json.dumps(args)}}
+                if isinstance(c.get("extra_content"), dict):
+                    oc["extra_content"] = c["extra_content"]
+                calls.append(oc)
                 pending.append(cid)
             out.append({"role": "assistant", "content": m.get("content") or None, "tool_calls": calls})
         elif role == "tool":
@@ -2289,19 +2340,27 @@ def _turbo_request(settings, payload, stream):
                "Accept": "text/event-stream" if stream else "application/json"}
     if "openrouter.ai" in url:
         headers.update({"HTTP-Referer": "https://github.com/ispence2/gabriel-pi-agent", "X-Title": "Gabriel"})
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
-    try:
-        return urllib.request.urlopen(req, timeout=TURBO_CONNECT_TIMEOUT)
-    except Exception as e:  # noqa: BLE001
-        raise _turbo_error(e) from None
+    body = json.dumps(payload).encode()
+    for attempt in (1, 2):
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            return urllib.request.urlopen(req, timeout=TURBO_CONNECT_TIMEOUT)
+        except urllib.error.HTTPError as e:
+            if e.code == 503 and attempt == 1:   # Gemini "high demand" spikes are usually gone a moment later
+                time.sleep(1.5)
+                continue
+            raise _turbo_error(e) from None
+        except Exception as e:  # noqa: BLE001
+            raise _turbo_error(e) from None
 
 
-def turbo_round(messages, settings, use_tools=True, num_predict=None):
+def turbo_round(messages, settings, use_tools=True, num_predict=None, tools=None):
     """Same event protocol as agent_round, but via the cloud API (OpenAI-compatible SSE + native tools)."""
     payload = {"model": settings["turbo_model"], "messages": _to_openai_messages(messages), "stream": True,
                "temperature": float(settings.get("temperature", 0.6)), "max_tokens": max(1024, int(num_predict or 0))}
+    _gemini_tune(payload, settings)
     if use_tools:
-        payload["tools"] = AGENT_TOOLS
+        payload["tools"] = turbo_tools(tools or AGENT_TOOLS)
         payload["tool_choice"] = "auto"
     t0 = time.time()
     resp = _turbo_request(settings, payload, True)
@@ -2319,6 +2378,10 @@ def turbo_round(messages, settings, use_tools=True, num_predict=None):
                     chunk = json.loads(data)
                 except ValueError:
                     continue
+                if isinstance(chunk, list):   # some providers wrap errors/chunks in a 1-item array
+                    chunk = chunk[0] if chunk and isinstance(chunk[0], dict) else {}
+                if not isinstance(chunk, dict):
+                    continue
                 if chunk.get("error"):
                     raise TurboError("provider error")
                 for ch in chunk.get("choices") or []:
@@ -2328,11 +2391,8 @@ def turbo_round(messages, settings, use_tools=True, num_predict=None):
                         n_chunks += 1
                         yield ("delta", d["content"])
                     for tc in d.get("tool_calls") or []:
-                        slot = calls.setdefault(tc.get("index", len(calls)), {"id": None, "name": "", "args": ""})
-                        slot["id"] = tc.get("id") or slot["id"]
-                        fn = tc.get("function") or {}
-                        slot["name"] += fn.get("name") or ""
-                        slot["args"] += fn.get("arguments") or ""
+                        if isinstance(tc, dict):
+                            _merge_tool_delta(calls, tc)
     except TurboError:
         raise
     except Exception as e:  # noqa: BLE001
@@ -2345,7 +2405,11 @@ def turbo_round(messages, settings, use_tools=True, num_predict=None):
         except ValueError:
             args = {}
         if c["name"]:
-            out.append({"id": c["id"] or "call_%d" % i, "function": {"name": c["name"], "arguments": args}})
+            call = {"id": c["id"] or "call_%d_%s" % (i, uuid.uuid4().hex[:8]),
+                    "function": {"name": c["name"], "arguments": args if isinstance(args, dict) else {}}}
+            if c.get("extra"):
+                call["extra_content"] = c["extra"]
+            out.append(call)
     yield ("stats", {"engine": "turbo", "model": settings["turbo_model"], "total_s": round(time.time() - t0, 1),
                      "first_token_s": round(first - t0, 1) if first else None, "chunks": n_chunks})
     if out:
@@ -2357,6 +2421,7 @@ def turbo_complete(prompt, settings, max_tokens=600, system=None):
             {"role": "user", "content": prompt}]
     payload = {"model": settings["turbo_model"], "messages": msgs, "stream": False, "max_tokens": max_tokens,
                "temperature": float(settings.get("temperature", 0.6))}
+    _gemini_tune(payload, settings)
     resp = _turbo_request(settings, payload, False)
     try:
         with resp:
@@ -2773,6 +2838,465 @@ def init_v21():
             c.execute("INSERT INTO settings(key, value) VALUES('ntfy_topic', ?)", (json.dumps("gabriel-pi-" + secrets.token_hex(8)),))
 
 
+# ----------------------------------------------------------------------------- v2.2: skills / playbooks + Auto-RAG
+
+SKILL_SOURCES = ("built-in", "user", "learned", "fabric")
+STARTER_SKILLS = [
+    ("comptia-tutor", "CompTIA A+ Tutor",
+     "comptia, a+, 220-1201, 220-1202, study, quiz, flashcard, exam, port, networking, hardware, "
+     "core 1, core 2, rdp, ssh, telnet, dns, dhcp, smtp, pop3, imap, ldap, snmp, ftp, smb, netbios",
+     "Tutor the user for CompTIA A+ V15 (Core 1 220-1201 and Core 2 220-1202).\n"
+     "- Lead with the exact fact (port number + TCP/UDP, spec, or step), practical and concise.\n"
+     "- Add one short exam-style tip when it helps.\n"
+     "- Only when he asks for a drill or quiz: give 1-3 practice questions, then an answer key.",
+     "kb_search"),
+    ("homelab-troubleshooter", "Homelab Troubleshooter",
+     "broken, down, crash, slow, hot, overheat, restart, container, docker, storage, disk, backup, error, fix, "
+     "troubleshoot, not working",
+     "Diagnose the Pi problems from live data.\n"
+     "- First call get_vitals and get_apps; report the exact live numbers.\n"
+     "- Read get_container_logs for the affected app if needed.\n"
+     "- Never restart a container unless the user explicitly asks.",
+     "get_vitals, get_apps, get_container_logs"),
+    ("lore-helper", "Lore Helper",
+     "lore, story, bible, vilthrani, shokan, fallhaven, cinemaster, character, plot, worldbuilding, comic, "
+     "story projects, creative projects, my stories",
+     "Help with the user's original stories.\n"
+     "- Ground answers in his Lore Bibles and Active Creative Projects index (use kb_search for details).\n"
+     "- When he asks what his projects are, name every project in the index with its one-line status.\n"
+     "- Clearly separate what comes from his docs and what is your own new creative suggestion.",
+     "kb_search"),
+    ("daily-brief", "Daily Brief",
+     "morning brief, daily brief, status report, catch me up, rundown, overview, how is everything",
+     "Give a tight 4-line rundown.\n"
+     "- Call get_vitals, get_apps and routines (action list).\n"
+     "- One line each: Pi health (temp, RAM), your 5 apps, storage (SD and USB free), latest routine results.",
+     "get_vitals, get_apps, routines"),
+]
+# common words: one alone is not enough to switch a skill on (score threshold is 2)
+WEAK_TRIGGERS = set("study quiz exam port networking hardware broken down crash slow hot restart storage disk backup error fix "
+                    "story character plot comic bible overview rundown container flashcard lore".split())
+SKILL_MIN_SCORE = 2
+SKILL_TEACH_RE = re.compile(
+    r"\b(save|make|create|add|learn|teach|update|write)\b.{0,60}\b(skills?|playbooks?)\b"
+    r"|\b(skills?|playbooks?)\b.{0,40}\b(for|called|named)\b"
+    r"|\bremember how (to|i)\b|\bnext time (i|you)\b|\bfrom now on\b", re.I | re.S)
+_SKILL_PAT_CACHE = {}
+
+
+def init_v22():
+    with db() as c:
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS skills(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+              triggers TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '', tools_hint TEXT NOT NULL DEFAULT '',
+              enabled INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'user',
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            """
+        )
+        ts = now_local().strftime(TS_FMT)
+        for slug, name, trig, instr, tools in STARTER_SKILLS:   # only missing slugs: the user's edits are kept
+            # built-ins the user never edited (updated_at == created_at) follow the latest shipped playbook text
+            c.execute("UPDATE skills SET name=?, triggers=?, instructions=?, tools_hint=?, created_at=?, updated_at=? WHERE slug=? "
+                      "AND source='built-in' AND updated_at=created_at AND (instructions!=? OR triggers!=? OR name!=? OR tools_hint!=?)",
+                      (name, trig, instr, tools, ts, ts, slug, instr, trig, name, tools))
+            c.execute("INSERT OR IGNORE INTO skills(slug, name, triggers, instructions, tools_hint, enabled, source, created_at, updated_at) "
+                      "VALUES(?,?,?,?,?,1,'built-in',?,?)", (slug, name, trig, instr, tools, ts, ts))
+        # one-time: Gemini (free tier) becomes the Turbo preset if Turbo was never really set up (no key, off, stock Groq)
+        if not c.execute("SELECT 1 FROM settings WHERE key='_v22_gemini_default'").fetchone():
+            row = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM settings WHERE key LIKE 'turbo_%' OR key=?", (TURBO_KEY,))}
+            stock = row.get("turbo_preset") in (None, json.dumps("groq")) and row.get("turbo_base_url") in (None, json.dumps("https://api.groq.com/openai/v1")) \
+                and row.get("turbo_model") in (None, json.dumps("llama-3.3-70b-versatile"))
+            if stock and TURBO_KEY not in row and row.get("turbo_enabled") in (None, "false"):
+                for k in ("turbo_preset", "turbo_base_url", "turbo_model"):
+                    c.execute("DELETE FROM settings WHERE key=?", (k,))
+            c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('_v22_gemini_default', 'true')")
+        # gemini-2.5-flash returns HTTP 404 "no longer available to new users": move a Gemini preset onto the live alias
+        c.execute("UPDATE settings SET value=? WHERE key='turbo_model' AND value IN (?, ?) AND EXISTS "
+                  "(SELECT 1 FROM settings WHERE key='turbo_base_url' AND value LIKE '%generativelanguage.googleapis.com%')",
+                  (json.dumps(GEMINI_DEFAULT_MODEL), json.dumps("gemini-2.5-flash"), json.dumps("gemini-2.0-flash")))
+
+
+def _csv(v, limit=30, item_max=40):
+    items = v if isinstance(v, (list, tuple)) else re.split(r"[,\n;]", str(v or ""))
+    out = []
+    for x in items:
+        x = re.sub(r"\s+", " ", str(x)).strip().strip("\"'").lower()[:item_max]
+        if x and x not in out:
+            out.append(x)
+    return out[:limit]
+
+
+def _skill_row(r):
+    d = dict(r)
+    d["enabled"] = bool(d["enabled"])
+    d["trigger_list"] = _csv(d["triggers"])
+    return d
+
+
+def skills_list():
+    with db() as c:
+        return [_skill_row(r) for r in c.execute("SELECT * FROM skills ORDER BY source='built-in' DESC, id")]
+
+
+def skills_count():
+    try:
+        with db() as c:
+            return c.execute("SELECT COUNT(*) FROM skills").fetchone()[0]
+    except sqlite3.Error:
+        return None
+
+
+def skill_get(sid):
+    with db() as c:
+        r = c.execute("SELECT * FROM skills WHERE id=?", (int(sid),)).fetchone()
+    if not r:
+        raise KeyError("skill not found")
+    return _skill_row(r)
+
+
+def _slugify(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:48] or "skill"
+
+
+def _skill_clean(b, partial=False):
+    if not isinstance(b, dict):
+        raise ValueError("skill must be an object")
+    out = {}
+    if "name" in b or not partial:
+        name = re.sub(r"\s+", " ", str(b.get("name") or "")).strip()[:60]
+        if not name:
+            raise ValueError("a skill needs a name")
+        out["name"] = name
+    if "triggers" in b or not partial:
+        trig = _csv(b.get("triggers"))
+        if not trig:
+            raise ValueError("add at least one trigger word or phrase")
+        out["triggers"] = ", ".join(trig)[:600]
+    if "instructions" in b or not partial:
+        ins = str(b.get("instructions") or "").strip()[:1500]
+        if not ins:
+            raise ValueError("a skill needs instructions (the playbook)")
+        out["instructions"] = ins
+    if "tools_hint" in b:
+        out["tools_hint"] = ", ".join(t for t in _csv(b.get("tools_hint"), 8) if t in AGENT_NAMES)
+    if "enabled" in b:
+        out["enabled"] = 1 if b.get("enabled") in (True, 1, "1", "true", "on") else 0
+    return out
+
+
+def skill_create(b, source="user"):
+    d = _skill_clean(b)
+    slug = _slugify(d["name"])
+    ts = now_local().strftime(TS_FMT)
+    with db() as c:
+        if c.execute("SELECT 1 FROM skills WHERE slug=?", (slug,)).fetchone():
+            raise ValueError("a skill called %r already exists - edit it instead" % d["name"])
+        cur = c.execute("INSERT INTO skills(slug, name, triggers, instructions, tools_hint, enabled, source, created_at, updated_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?)", (slug, d["name"], d["triggers"], d["instructions"], d.get("tools_hint", ""),
+                                                      d.get("enabled", 1), source if source in SKILL_SOURCES else "user", ts, ts))
+        sid = cur.lastrowid
+    return skill_get(sid)
+
+
+def skill_update(sid, b):
+    d = _skill_clean(b, partial=True)
+    if not d:
+        raise ValueError("nothing to update")
+    skill_get(sid)
+    d["updated_at"] = now_local().strftime(TS_FMT)
+    with db() as c:
+        c.execute("UPDATE skills SET %s WHERE id=?" % ", ".join(k + "=?" for k in d), list(d.values()) + [int(sid)])
+    return skill_get(sid)
+
+
+def skill_delete(sid):
+    s = skill_get(sid)
+    with db() as c:
+        c.execute("DELETE FROM skills WHERE id=?", (int(sid),))
+    return {"id": s["id"], "slug": s["slug"], "name": s["name"]}
+
+
+def skill_save_from_tool(args, user_text):
+    """save_skill tool: create or update a learned playbook (only when the user is clearly teaching one)."""
+    if not SKILL_TEACH_RE.search(user_text or ""):
+        raise ValueError("not saved: the user did not ask to save a skill")
+    b = {"name": _arg(args, "name", "title", "skill"), "triggers": _arg(args, "triggers", "keywords", "trigger"),
+         "instructions": _arg(args, "instructions", "steps", "playbook", "content"), "tools_hint": _arg(args, "tools_hint", "tools")}
+    nm = str(b["name"] or "").strip()
+    if nm and " " not in nm and re.search(r"[_-]", nm):   # small models often send snake_case names
+        b["name"] = re.sub(r"[_-]+", " ", nm).title()
+    if not _csv(b["triggers"]):
+        b["triggers"] = ", ".join(w for w in re.findall(r"[a-z0-9+]+", str(b["name"]).lower()) if w not in STOPWORDS)
+    d = _skill_clean(b)
+    slug = _slugify(d["name"])
+    with db() as c:
+        row = c.execute("SELECT id FROM skills WHERE slug=?", (slug,)).fetchone()
+    if row:
+        s = skill_update(row["id"], dict(d, enabled=True))
+        updated = True
+    else:
+        s = skill_create(d, "learned")
+        updated = False
+    return {"id": s["id"], "slug": s["slug"], "name": s["name"], "triggers": s["triggers"], "updated": updated}
+
+
+def _trigger_re(t):
+    body = r"\s+".join(re.escape(w) for w in t.split())
+    if re.fullmatch(r"[a-z]{3,}", t):
+        body += r"(?:s|es)?"
+    return re.compile(r"(?<![a-z0-9+])" + body + r"(?![a-z0-9+])", re.I)
+
+
+def _skill_patterns(s):
+    key = (s["id"], s["updated_at"])
+    pats = _SKILL_PAT_CACHE.get(key)
+    if pats is None:
+        pats = [(t, _trigger_re(t), 1 if t in WEAK_TRIGGERS else 2) for t in _csv(s["triggers"])]
+        nm = s["name"].lower().strip()
+        if nm:
+            pats.append(("name:" + nm, _trigger_re(nm), 2))
+        if len(_SKILL_PAT_CACHE) > 200:
+            _SKILL_PAT_CACHE.clear()
+        _SKILL_PAT_CACHE[key] = pats
+    return pats
+
+
+def match_skill(text):
+    """Score enabled skills' triggers against the message (whole words/phrases). Returns the best skill or None."""
+    t0 = time.perf_counter()
+    text = str(text or "")[:2000]
+    if not text.strip():
+        return None
+    with db() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM skills WHERE enabled=1")]
+    best = None
+    for s in rows:
+        score, hits = 0, []
+        for trig, pat, w in _skill_patterns(s):
+            if pat.search(text):
+                score += w
+                hits.append(trig)
+        if score >= SKILL_MIN_SCORE:
+            key = (score, sum(1 for h in hits if " " in h), s["source"] == "learned", -s["id"])   # ties: more specific phrases win
+            if best is None or key > best[0]:
+                best = (key, s, hits)
+    if not best:
+        return None
+    s = best[1]
+    return {"id": s["id"], "slug": s["slug"], "name": s["name"], "instructions": s["instructions"], "tools_hint": s["tools_hint"],
+            "score": best[0][0], "matched": best[2], "ms": round((time.perf_counter() - t0) * 1000, 2)}
+
+
+def skill_block(s):
+    tail = ("\n(Tools that usually help: %s)" % s["tools_hint"]) if s.get("tools_hint") else ""
+    return "[Active Skill: %s]\n%s%s" % (s["name"], s["instructions"][:900].strip(), tail)
+
+
+def turn_toolset(text):
+    return AGENT_TOOLS + [SAVE_SKILL_TOOL] if SKILL_TEACH_RE.search(text or "") else AGENT_TOOLS
+
+
+# --- Auto-RAG: compact, current-turn-only context from the knowledge base + memories (pure SQLite, ~ms)
+
+AUTO_CTX_CAP = 1200
+CTX_STOP = STOPWORDS | set(
+    "again hi hey hello yo thanks thank thx ok okay yes no yeah yep sure cool nice great gabriel are was were will would could "
+    "should have has had get got know need want like just really some any all there their they them its im ive dont did done "
+    "been being also too very much many more most now then than so if but not into out going go give make let lets say said "
+    "whats hows one today tonight help good morning afternoon evening night again remind tell quick quickly mine our we us".split())
+GREETING_RE = re.compile(r"^\W*(hi|hey|hello|yo|sup|thanks|thank you|thx|ok|okay|cool|nice|great|bye|gm|gn|lol|"
+                         r"good (morning|afternoon|evening|night))\b[\W\s]*(gabriel)?[\W\s]*$", re.I)
+
+
+def ctx_terms(text):
+    if not text or GREETING_RE.match(text):
+        return []
+    out = []
+    for w in re.findall(r"[a-z0-9][a-z0-9+\-]*", str(text).lower()[:1000]):
+        w = w.strip("-")
+        if len(w) < 2 or w in CTX_STOP or w in out:
+            continue
+        out.append(w)
+    return out[:8]
+
+
+def _term_re(t):
+    tail = r"\w*" if re.fullmatch(r"[a-z]{4,}", t) else ""
+    return re.compile(r"(?<![a-z0-9])" + re.escape(t) + tail + r"(?![a-z0-9])", re.I)
+
+
+def _ctx_snippet(content, pats, cap):
+    """Best-matching paragraph of a doc; long paragraphs shrink to their heading + matching lines."""
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", content or "") if b.strip()]
+    best = None
+    for b in blocks:
+        lines = b.splitlines()
+        hits = sum(1 for p in pats if p.search(b))
+        head_hits = sum(1 for p in pats if p.search(lines[0]))
+        line_hits = sum(1 for ln in lines if any(p.search(ln) for p in pats))
+        sc = hits * 3 + head_hits * 2 + min(line_hits, 3) + min(len(b), 400) / 400.0 - (2 if len(lines) == 1 else 0)
+        if best is None or sc > best[0]:
+            best = (sc, b, lines)
+    if not best:
+        return ""
+    _, b, lines = best
+    if len(b) <= min(cap, 600):
+        return b
+    hit_lines = [ln for ln in lines[1:] if any(p.search(ln) for p in pats)]
+    keep = [lines[0]] + (hit_lines if hit_lines else lines[1:])
+    out = ""
+    for ln in keep:
+        if len(out) + len(ln) + 1 > cap:
+            break
+        out += ("\n" if out else "") + ln
+    return out or b[:cap]
+
+
+def build_auto_context(text):
+    """Top <=2 strong knowledge hits + <=2 memories not already in the system prompt, as one block <= AUTO_CTX_CAP chars."""
+    t0 = time.perf_counter()
+    terms = ctx_terms(text)
+    if not terms:
+        return None
+    pats = {t: _term_re(t) for t in terms}
+    fq_terms = []
+    for t in terms:
+        for w in re.findall(r"\w+", t):
+            q = '"%s"' % w + ("*" if re.fullmatch(r"[a-z]{4,}", w) else "")
+            if q not in fq_terms:
+                fq_terms.append(q)
+    need = min(len(terms), 2 if len(terms) <= 3 else 3)
+    cands = []
+    with db() as c:
+        n_docs = c.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0] or 1
+        df = {}
+        for t in terms:   # document frequency: a term found in many docs (often long lore prose) is too generic to anchor a hit
+            q = " ".join('"%s"' % w + ("*" if re.fullmatch(r"[a-z]{4,}", w) else "") for w in re.findall(r"\w+", t))
+            try:
+                df[t] = c.execute("SELECT COUNT(*) FROM knowledge_fts WHERE knowledge_fts MATCH ?", (q,)).fetchone()[0]
+            except sqlite3.Error:
+                df[t] = n_docs
+        specific = {t for t in terms if df[t] <= max(2, n_docs // 5)}
+        rows = c.execute("SELECT k.id, k.title, k.content, bm25(knowledge_fts, 5.0, 3.0, 1.0) AS score FROM knowledge_fts "
+                         "JOIN knowledge k ON k.id = knowledge_fts.rowid WHERE knowledge_fts MATCH ? ORDER BY score LIMIT 6",
+                         (" OR ".join(fq_terms[:12]),)).fetchall()
+    for r in rows:
+        in_title = {t for t, p in pats.items() if p.search(r["title"])}
+        hits = in_title | {t for t, p in pats.items() if t not in in_title and p.search(r["content"])}
+        if not (hits & specific or in_title):
+            continue                      # only generic words matched: not a real hit
+        if len(hits) < need and not (in_title and len(hits) >= min(2, len(terms))):
+            continue
+        if len(terms) == 1 and not in_title:
+            continue                      # one-word messages only pull a note whose title matches
+        cands.append((len(hits) + 0.5 * len(in_title) + len(hits & specific), r["score"], r, hits, bool(in_title & specific)))
+    cands.sort(key=lambda x: (-x[0], x[1]))
+    docs = cands[:1] + [x for x in cands[1:2] if x[0] >= 0.75 * cands[0][0] and x[4]]   # a 2nd note needs a specific title match
+    # memories: the system prompt already carries every memory that fits in 2,500 chars; only add matches it dropped
+    mems, shown, used = list_memories_db(), set(), 0
+    for m in reversed(mems):
+        used += len(m["content"]) + 3
+        if used <= 2500:
+            shown.add(m["id"])
+    mem_need = 1 if len(terms) <= 2 else 2
+    mem_hits = []
+    for m in mems:
+        if m["content"] in SEED_MEMORIES:
+            continue
+        n = sum(1 for p in pats.values() if p.search(m["content"]))
+        if n >= mem_need:
+            mem_hits.append((n, m))
+    mem_hits.sort(key=lambda x: -x[0])
+    mem_hits = [m for _, m in mem_hits[:2]]
+    mem_inject = [m for m in mem_hits if m["id"] not in shown]
+    head = ("[Relevant Local Context \u2014 from Gabriel's Knowledge Base]\n"
+            "Answer the user (as 'you') straight from this when it covers his question: include every relevant item it lists and "
+            "add no details that are not in it. Call kb_search yourself only if you need more; never tell the user to run tools.\n")
+    tail = "\n[/Relevant Local Context]"
+    mem_txt = "".join("\u2022 Memory: %s\n" % m["content"][:200] for m in mem_inject)
+    budget = AUTO_CTX_CAP - len(head) - len(tail) - len(mem_txt)
+    parts, out_docs = [], []
+    for i, (_, _, r, hits, _t) in enumerate(docs):
+        room = budget // (len(docs) - i) - len(r["title"]) - 6
+        if room < 120:
+            break
+        snip = _ctx_snippet(r["content"], [pats[t] for t in hits], room)
+        if not snip:
+            continue
+        piece = "\u2022 %s:\n%s\n" % (r["title"], snip)
+        budget -= len(piece)
+        parts.append(piece)
+        out_docs.append({"id": r["id"], "title": r["title"], "hits": sorted(hits)})
+    body = "".join(parts) + mem_txt
+    block = (head + body.rstrip("\n") + tail) if body else ""
+    return {"block": block[:AUTO_CTX_CAP + 40], "docs": out_docs, "memories": [m["id"] for m in mem_inject],
+            "memory_matches": [m["id"] for m in mem_hits], "terms": terms, "ms": round((time.perf_counter() - t0) * 1000, 2)}
+
+
+# --- Turbo/Gemini OpenAI-compat helpers
+
+def _is_gemini(settings):
+    return "generativelanguage.googleapis.com" in str(settings.get("turbo_base_url") or "")
+
+
+def _gemini_tune(payload, settings):
+    """Gemini 2.5 counts thinking tokens inside max_tokens: keep thinking low and leave room for the answer."""
+    if _is_gemini(settings):
+        payload["reasoning_effort"] = "low"
+        payload["max_tokens"] = max(int(payload.get("max_tokens") or 0) + 1024, 2048)
+
+
+def turbo_tools(tools):
+    """OpenAI tool schemas, trimmed for strict providers (Gemini rejects OBJECT schemas with empty properties)."""
+    out = []
+    for t in tools:
+        f = dict(t["function"])
+        p = f.get("parameters") or {}
+        if not p.get("properties"):
+            f.pop("parameters", None)
+        elif not p.get("required"):
+            f["parameters"] = {k: v for k, v in p.items() if k != "required"}
+        out.append({"type": "function", "function": f})
+    return out
+
+
+def _json_complete(s):
+    try:
+        json.loads(s)
+        return bool(str(s).strip())
+    except ValueError:
+        return False
+
+
+def _merge_tool_delta(calls, tc):
+    """Merge one streamed tool_call delta. Gemini may omit index/id, reuse index 0, or send each call whole."""
+    fn = tc.get("function") or {}
+    name, cid, args = str(fn.get("name") or ""), tc.get("id") or None, fn.get("arguments")
+    if args is not None and not isinstance(args, str):
+        args = json.dumps(args)
+    args = args or ""
+    idx = tc.get("index")
+    if not isinstance(idx, int):
+        idx = max(calls) if (calls and not name and not cid) else ((max(calls) + 1) if calls else 0)
+    slot = calls.get(idx)
+    if slot is not None and ((cid and slot["id"] and cid != slot["id"]) or
+                             (name and slot["name"] and _json_complete(slot["args"]) and (name != slot["name"] or args))):
+        idx, slot = max(calls) + 1, None
+    if slot is None:
+        slot = calls[idx] = {"id": None, "name": "", "args": "", "extra": None}
+    slot["id"] = cid or slot["id"]
+    if isinstance(tc.get("extra_content"), dict):   # Gemini 3 thought_signature: must be sent back with the call
+        slot["extra"] = tc["extra_content"]
+    if name and not (slot["name"] == name):
+        slot["name"] = name if (not slot["name"] or name.startswith(slot["name"])) else slot["name"] + name
+    if args:
+        slot["args"] = args if (_json_complete(args) and not slot["args"]) else slot["args"] + args
+    return slot
+
+
+
 # ----------------------------------------------------------------------------- HTTP
 
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
@@ -2878,6 +3402,19 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(ollama_runtime())
                 if p == "/api/routines":
                     return self._json(routines_list())
+                if p == "/api/skills":
+                    return self._json({"skills": skills_list()})
+                if p == "/api/skills/match":
+                    t0 = time.perf_counter()
+                    mt = match_skill(q.get("q", [""])[0])
+                    return self._json({"match": mt, "ms": round((time.perf_counter() - t0) * 1000, 2)})
+                m = re.match(r"^/api/skills/(\d+)$", p)
+                if m:
+                    return self._json({"skill": skill_get(m.group(1))})
+                if p == "/api/context":
+                    cx = build_auto_context(q.get("q", [""])[0]) or {"block": "", "docs": [], "memories": [], "ms": 0, "terms": []}
+                    return self._json({"block": cx["block"], "docs": [d["title"] for d in cx["docs"]],
+                                       "memories": len(cx["memories"]), "ms": cx["ms"], "terms": cx.get("terms", [])})
                 if p == "/api/export":
                     fn = "gabriel-export-%s.json" % time.strftime("%Y%m%d-%H%M")
                     return self._json(export_all(), extra={"Content-Disposition": 'attachment; filename="%s"' % fn})
@@ -2899,18 +3436,23 @@ class Handler(BaseHTTPRequestHandler):
                     return self._stream(self._body().get("message", ""))
                 if p == "/api/chat":
                     msg = self._body().get("message", "")
-                    out, tools, done = "", [], {}
+                    out, tools, done, meta = "", [], {}, {}
                     for ev in respond(msg):
+                        if ev["type"] == "start":
+                            meta["start_id"] = ev.get("user_id")
                         if ev["type"] == "delta":
                             out += ev["text"]
                         elif ev["type"] == "tool":
                             tools.append(ev["result"])
                         elif ev["type"] == "done":
                             done = ev
+                        elif ev["type"] in ("skill", "context", "notice"):
+                            meta[ev["type"]] = ev
                         elif ev["type"] == "error":
                             return self._json({"error": ev["error"]}, 400)
-                    return self._json({"reply": out.strip(), "tools": tools, "id": done.get("id"),
-                                       "stats": done.get("stats")})
+                    return self._json({"reply": out.strip(), "tools": tools, "id": done.get("id"), "user_id": meta.get("start_id"),
+                                       "stats": done.get("stats"), "skill": meta.get("skill"), "context": meta.get("context"),
+                                       "notice": meta.get("notice")})
                 if p == "/api/history/clear":
                     with db() as c:
                         n = c.execute("DELETE FROM messages").rowcount
@@ -2931,6 +3473,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(warm_model())
                 if p == "/api/routines":
                     return self._json({"routine": routine_create(self._body())}, 201)
+                if p == "/api/skills":
+                    return self._json({"skill": skill_create(self._body(), "user")}, 201)
                 m = re.match(r"^/api/routines/(\d+)/run$", p)
                 if m:
                     return self._json({"run": submit_routine(m.group(1), "manual").result(timeout=1500)})
@@ -2941,6 +3485,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not found"}, 404)
 
             if method == "PATCH":
+                m = re.match(r"^/api/skills/(\d+)$", p)
+                if m:
+                    return self._json({"skill": skill_update(m.group(1), self._body())})
                 m = re.match(r"^/api/routines/(\d+)$", p)
                 if m:
                     return self._json({"routine": routine_update(m.group(1), self._body())})
@@ -2953,6 +3500,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not found"}, 404)
 
             if method == "DELETE":
+                m = re.match(r"^/api/skills/(\d+)$", p)
+                if m:
+                    return self._json({"deleted": skill_delete(m.group(1))})
                 m = re.match(r"^/api/routines/(\d+)$", p)
                 if m:
                     return self._json({"deleted": routine_delete(m.group(1))})
@@ -3095,6 +3645,8 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     init_db()
     init_v21()
+    init_v22()
+    match_skill("warm up the skills router")   # compile trigger patterns before the first chat
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     print("Gabriel %s listening on http://%s:%d" % (VERSION, HOST, PORT), flush=True)

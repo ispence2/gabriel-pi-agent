@@ -18,6 +18,16 @@
 - **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file access is path-jailed (uploads only into the USB roots, the notes root is read-only); every tool is behind a permission toggle.
 - **One place per job:** a four-tab PWA (Chat, Files, System, Memory) plus a Settings gear, designed for the iPhone first, with Home Screen install, safe-area insets, and dark mode. Every app and action has exactly one way to reach it.
 
+## What's new in v2.2.0 (Skills + Auto-RAG + Gemini)
+
+- **Skills / playbooks**: a `skills` table with 4 built-in playbooks (CompTIA A+ Tutor, Homelab Troubleshooter, Lore Helper, Daily Brief). A fast intent router (`match_skill`, ~1 ms warm) scores whole-word/phrase triggers with a threshold so ordinary chat doesn't trigger a skill, then adds a compact `[Active Skill: ...]` block to that turn only (Local and Turbo modes).
+- **`save_skill` tool**: teach Gabriel in chat ("save a skill for...", "next time I ask..., do it this way") and it saves a learned playbook. The tool is only offered on teaching turns, which keeps small models focused.
+- **Fabric starter pack**: `scripts/import_fabric_skills.py` imports 12 short playbooks adapted from [danielmiessler/Fabric](https://github.com/danielmiessler/Fabric) (MIT). It is idempotent and keeps your edits.
+- **Auto-Context Pre-Fetch (Auto-RAG)**: before the model runs, an FTS5 + term-specificity lookup (~5-15 ms) adds up to 2 strong knowledge snippets plus any matching memories that aren't already in the prompt, capped at about 1,200 characters, to the current turn. The chat shows "Using skill: ..." and "Loaded context: ..." status lines. There's a Settings toggle.
+- **Gemini (free tier) is the default Turbo preset** (`gemini-flash-lite-latest` via the OpenAI-compatible endpoint; `gemini-2.5-flash` now returns 404 for new keys, so saved settings are migrated). Turbo handles tool calls that omit index/id, final usage chunks with empty `choices`, empty-parameter tool schemas, and Gemini 3 thought signatures (`extra_content`), which are passed back on tool turns. A 503 is retried once. It keeps thinking low so answers aren't cut off. Gemini's HTTP 400 for a bad key reads as "invalid API key". Turbo still falls back to the local model.
+- UI: **Memory -> Memories | Knowledge | Skills** (trigger chips, on/off switch, view/edit/delete, + Add Skill, Test a Message), still 4 bottom tabs.
+- API: `GET/POST /api/skills`, `GET/PATCH/DELETE /api/skills/{id}`, `GET /api/skills/match?q=`, `GET /api/context?q=`.
+
 ## What's new in v2.1.0 (Standalone Bundle)
 
 - **Local routines + scheduler:** a lightweight background scheduler (60 s tick, Pi local time, one worker so chat is never blocked) runs routines such as a nightly knowledge re-index, a morning Pi health & backup check, an optional daily CompTIA A+ study quiz, and an rclone-based Google Drive lore sync. Runs are logged in SQLite (`routines` and `routine_runs`), missed daily slots catch up within 6 h, and a new `routines` chat tool can list routines or run one on request. The System tab has a **Status | Routines** toggle.
@@ -133,6 +143,7 @@ sudo tailscale serve --bg --https=8889 http://127.0.0.1:8888 # optional second U
 
 ## Changelog
 
+- **v2.2.0** - Skills/playbooks + router + save_skill, Fabric starter pack importer, Auto-RAG context pre-fetch, Gemini free tier as default Turbo preset, Memory **Memories | Knowledge | Skills**.
 - **v2.1.0** - Standalone Bundle: local routines + scheduler, free ntfy push alerts, optional OpenAI-compatible Turbo Brain with automatic local fallback, handoff knowledge notes, System **Status | Routines** toggle, Local/Turbo pill.
 - **v2.0.0** - `qwen2.5:3b`, native 12-tool agent loop with streamed tool steps, DuckDuckGo web search and SSRF-guarded page fetch, SQLite FTS5 knowledge base with a Memories | Knowledge UI.
 

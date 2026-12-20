@@ -324,3 +324,20 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;heigh
 code.topic{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;padding:10px 12px;border-radius:10px;background:var(--bg2);border:1px solid var(--line2);color:var(--gold);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .mem-foot>.muted{min-width:0;flex:1;overflow-wrap:anywhere}
 .card.rt .row-main .row-sub{white-space:normal;overflow:visible}
+
+/* v2.2: skills + auto-context notes */
+.card.sk{margin-bottom:12px}
+.card.sk.off{opacity:.62}
+.card.sk .row-main{min-width:0;flex:1}
+.sk-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.sk-body{padding:0 14px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.tchips{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.tchip{font-size:12px;line-height:18px;padding:1px 9px;border-radius:999px;background:var(--surface3);border:1px solid var(--line2);color:var(--text2);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tchip.more{color:var(--gold)}
+.kb-badge.built-in{color:var(--text2)}
+.kb-badge.user{color:#6ea8ff;background:rgba(76,141,255,.12);border-color:rgba(76,141,255,.3)}
+.kb-badge.fabric{color:#ff9f6e;background:rgba(255,140,80,.12);border-color:rgba(255,140,80,.3)}
+.ctx-note{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin:0 0 6px;min-width:0}
+.ctx-note span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctx-note svg{width:13px;height:13px;color:var(--gold)}
+.hint a{color:var(--gold);text-decoration:underline}

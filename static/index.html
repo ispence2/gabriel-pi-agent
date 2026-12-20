@@ -12,7 +12,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
-<link rel="stylesheet" href="/app.css?v=2.1.0">
+<link rel="stylesheet" href="/app.css?v=2.2.0">
 <title>Gabriel</title>
 </head>
 <body>
@@ -127,9 +127,9 @@
       </div>
     </section>
 
-    <!-- MEMORY: personal memories + knowledge base (one tab, two views) -->
+    <!-- MEMORY: personal memories + knowledge base + skills (one tab, three views) -->
     <section class="view scroll" id="view-memory">
-      <div class="hub-top"><div class="seg seg2" id="memSeg"><button data-sub="memories" class="on">Memories</button><button data-sub="knowledge">Knowledge</button></div></div>
+      <div class="hub-top"><div class="seg" id="memSeg"><button data-sub="memories" class="on">Memories</button><button data-sub="knowledge">Knowledge</button><button data-sub="skills">Skills</button></div></div>
       <div class="pad">
         <div id="mem-memories">
           <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="memSearch" type="search" placeholder="Search memories"></div>
@@ -158,6 +158,24 @@
           <div class="card list" id="kbList"></div>
           <div class="foot-note">Gabriel searches this when you ask about your notes, studies or lore. Index USB Docs reads .txt, .md, .pdf and .docx from your USB Files and Lore Bibles.</div>
         </div>
+        <div id="mem-skills" class="hidden">
+          <div class="file-actions two">
+            <button class="btn small gold" id="skAddBtn">+ Add Skill</button>
+            <button class="btn small" id="skTestBtn">Test a Message</button>
+          </div>
+          <div class="kb-status muted small" id="skStatus"></div>
+          <div class="card add-mem hidden" id="skForm">
+            <div class="form-title" id="skFormTitle">New skill</div>
+            <input class="text-in" id="skName" type="text" maxlength="60" placeholder="Skill name (e.g. Resume Helper)">
+            <input class="text-in" id="skTriggers" type="text" maxlength="600" autocapitalize="off" placeholder="Trigger words, comma separated (e.g. resume, cover letter)">
+            <textarea id="skInstr" rows="5" maxlength="1500" placeholder="Playbook: how Gabriel should handle it, step by step…"></textarea>
+            <input class="text-in" id="skTools" type="text" maxlength="200" autocapitalize="off" placeholder="Helpful tools (optional, e.g. kb_search, get_vitals)">
+            <div class="row-end gap"><button class="btn small ghost" id="skCancel">Cancel</button><button class="btn small gold" id="skSave">Save skill</button></div>
+          </div>
+          <div class="section-h"><span>Skills</span><span class="muted small" id="skCount"></span></div>
+          <div id="skList"><div class="card"><div class="row"><span class="muted">Loading skills…</span></div></div></div>
+          <div class="foot-note">Gabriel switches a skill on automatically when your message matches its triggers. Teach a new one in chat: “save a skill for …” or “next time I ask …, do it this way”.</div>
+        </div>
       </div>
     </section>
 
@@ -181,6 +199,7 @@
             <div class="row-top"><span class="row-l">Max response tokens</span><span class="val" id="predVal"></span></div>
             <input type="range" id="setPredict" min="64" max="1024" step="32">
           </div>
+          <label class="row"><div class="row-main"><div class="row-l">Auto-Context Pre-Fetch</div><div class="row-sub">Adds matching notes to each chat (~10 ms)</div></div><span class="switch"><input type="checkbox" id="autoCtx"><span></span></span></label>
           <div class="row"><span class="row-l">Warm model</span><button class="btn small" id="warmBtn">Warm now</button></div>
           <div class="row col"><span class="row-l">Ollama runtime</span><div class="kv" id="runtimeKv"></div></div>
         </div>
@@ -233,7 +252,7 @@
           <button class="row link danger" id="clearHistBtn"><span class="row-l">Clear chat history</span></button>
         </div>
 
-        <div class="foot-note" id="aboutNote">Gabriel v2.1.0 runs on BlackPi2.</div>
+        <div class="foot-note" id="aboutNote">Gabriel v2.2.0 runs on the Pi.</div>
       </div>
     </section>
   </main>
@@ -254,7 +273,7 @@
   <pre class="logs" id="sheetBody"></pre>
 </div>
 <div class="toast" id="toast"></div>
-<script src="/app.js?v=2.1.0"></script>
+<script src="/app.js?v=2.2.0"></script>
 </body>
 </html>
 

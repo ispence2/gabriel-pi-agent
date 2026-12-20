@@ -1,5 +1,6 @@
 (function () {
   "use strict";
+  var APP_VERSION = "2.2.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -24,6 +25,8 @@
   function pctClass(p) { return p >= 90 ? "bad" : p >= 75 ? "warn" : ""; }
   function svg(path) { return '<svg viewBox="0 0 24 24">' + path + "</svg>"; }
   var ICON_CHEV = svg('<path d="m9 6 6 6-6 6"/>');
+  var ICON_SKILL = svg('<path d="M12 3 14.5 9 21 9.5 16 14l1.5 6.5L12 17l-5.5 3.5L8 14 3 9.5 9.5 9z"/>');
+  var ICON_CTX = svg('<path d="M6 2.5h8l4 4V21.5H6z"/><path d="M14 2.5v4h4M9 12h6M9 16h6"/>');
   var ICON_BOLT = svg('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>');
 
   // ---------- keyboard-safe layout for iOS Safari
@@ -240,6 +243,9 @@
                 var c2 = toolCard(ev.result); var old = running[ev.result.name];
                 if (old) head.replaceChild(c2, old); else head.appendChild(c2);
                 pill.innerHTML = ICON_BOLT + "Gabriel used " + toolCount + " tool" + (toolCount > 1 ? "s" : "");
+              } else if (ev.type === "skill" || ev.type === "context") {
+                var cn = document.createElement("div"); cn.className = "ctx-note " + ev.type;
+                cn.innerHTML = (ev.type === "skill" ? ICON_SKILL : ICON_CTX) + "<span>" + esc(ev.text) + "</span>"; head.appendChild(cn);
               } else if (ev.type === "notice") {
                 var nt = document.createElement("div"); nt.className = "notice"; nt.textContent = ev.text; head.appendChild(nt);
               } else if (ev.type === "delta") { acc += ev.text; queue(); if (pill && !toolCount) { pill.remove(); pill = null; } }
@@ -456,10 +462,11 @@
     $$("#memSeg button").forEach(function (b) { b.classList.toggle("on", b.dataset.sub === sub); });
     $("#mem-memories").classList.toggle("hidden", sub !== "memories");
     $("#mem-knowledge").classList.toggle("hidden", sub !== "knowledge");
+    $("#mem-skills").classList.toggle("hidden", sub !== "skills");
     loadMemTab();
   }
   $("#memSeg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) setMemSub(b.dataset.sub); });
-  function loadMemTab() { return mx.sub === "knowledge" ? loadKnowledge() : loadMemories(); }
+  function loadMemTab() { return mx.sub === "knowledge" ? loadKnowledge() : mx.sub === "skills" ? loadSkills() : loadMemories(); }
   var SRC_LABEL = { learned: "learned", web: "web", "usb-doc": "usb-doc", note: "note", handoff: "handoff" };
   function kbStatsText(st) {
     if (!st) return "";
@@ -514,6 +521,69 @@
       api("/api/knowledge/" + id).then(function (j) { $("#sheetBody").textContent = j.item.content; $("#sheetBody").scrollTop = 0; })
         .catch(function (e3) { $("#sheetBody").textContent = "Couldn't load: " + e3.message; });
     }
+  });
+
+  // ---------- MEMORY > Skills (v2.2): playbooks Gabriel follows when a message matches their triggers
+  var SK_SRC = { "built-in": "built-in", user: "yours", learned: "learned", fabric: "fabric" };
+  var sk = { items: [], editId: null };
+  function loadSkills() {
+    return api("/api/skills").then(function (j) {
+      sk.items = j.skills || [];
+      var on = sk.items.filter(function (x) { return x.enabled; }).length;
+      $("#skCount").textContent = sk.items.length + " skills · " + on + " on";
+      $("#skList").innerHTML = sk.items.length ? sk.items.map(function (s) {
+        var tl = s.trigger_list || [];
+        var chips = tl.slice(0, 6).map(function (t) { return '<span class="tchip">' + esc(t) + "</span>"; }).join("") + (tl.length > 6 ? '<span class="tchip more">+' + (tl.length - 6) + "</span>" : "");
+        return '<div class="card sk' + (s.enabled ? "" : " off") + '" data-id="' + s.id + '">' +
+          '<div class="row"><div class="row-main"><div class="kb-top"><span class="kb-badge ' + esc(s.source) + '">' + esc(SK_SRC[s.source] || s.source) + '</span><div class="row-l sk-name">' + esc(s.name) + "</div></div></div>" +
+          '<span class="switch"><input type="checkbox" data-sk-toggle' + (s.enabled ? " checked" : "") + ' aria-label="Turn ' + esc(s.name) + ' on or off"><span></span></span></div>' +
+          '<div class="sk-body"><div class="tchips">' + chips + '</div><div class="kb-snip">' + esc((s.instructions || "").replace(/\s+/g, " ").slice(0, 150)) + "</div>" +
+          '<div class="mem-foot"><span class="muted small">' + (s.tools_hint ? "Tools: " + esc(s.tools_hint) : "#" + esc(s.slug)) + '</span><div class="mini-btns"><button class="btn small ghost" data-sk-view>View</button><button class="btn small ghost" data-sk-edit>Edit</button><button class="btn small ghost warn" data-sk-del>Delete</button></div></div></div></div>';
+      }).join("") : '<div class="card"><div class="row"><span class="muted">No skills yet. Tap + Add Skill.</span></div></div>';
+    }).catch(function (e) { toast(e.message); });
+  }
+  function skById(id) { return sk.items.filter(function (x) { return String(x.id) === String(id); })[0]; }
+  function showSkForm(s) {
+    sk.editId = s ? s.id : null;
+    $("#skFormTitle").textContent = s ? "Edit skill" : "New skill";
+    $("#skName").value = s ? s.name : ""; $("#skTriggers").value = s ? s.triggers : "";
+    $("#skInstr").value = s ? s.instructions : ""; $("#skTools").value = s ? (s.tools_hint || "") : "";
+    $("#skForm").classList.remove("hidden"); $("#skName").focus();
+  }
+  $("#skAddBtn").addEventListener("click", function () { if ($("#skForm").classList.contains("hidden") || sk.editId) showSkForm(null); else $("#skForm").classList.add("hidden"); });
+  $("#skCancel").addEventListener("click", function () { $("#skForm").classList.add("hidden"); sk.editId = null; });
+  $("#skSave").addEventListener("click", function () {
+    var b = { name: $("#skName").value.trim(), triggers: $("#skTriggers").value.trim(), instructions: $("#skInstr").value.trim(), tools_hint: $("#skTools").value.trim() };
+    if (!b.name || !b.triggers || !b.instructions) return toast("Add a name, triggers and the playbook");
+    var editing = sk.editId;
+    (editing ? api("/api/skills/" + editing, { method: "PATCH", body: b }) : api("/api/skills", { method: "POST", body: b }))
+      .then(function () { toast(editing ? "Skill updated" : "Skill saved"); $("#skForm").classList.add("hidden"); sk.editId = null; loadSkills(); })
+      .catch(function (e) { toast(e.message); });
+  });
+  $("#skList").addEventListener("change", function (e) {
+    if (!e.target.matches("[data-sk-toggle]")) return;
+    var id = e.target.closest(".sk").dataset.id, on = e.target.checked;
+    api("/api/skills/" + id, { method: "PATCH", body: { enabled: on } }).then(function () { toast("Skill " + (on ? "on" : "off")); loadSkills(); })
+      .catch(function (e2) { toast(e2.message); loadSkills(); });
+  });
+  $("#skList").addEventListener("click", function (e) {
+    var card = e.target.closest(".sk"); if (!card) return;
+    var s = skById(card.dataset.id); if (!s) return;
+    if (e.target.closest("[data-sk-del]")) {
+      if (!confirm('Delete the skill "' + s.name + '"?')) return;
+      api("/api/skills/" + s.id, { method: "DELETE" }).then(function () { toast("Skill deleted"); loadSkills(); }).catch(function (e2) { toast(e2.message); });
+    } else if (e.target.closest("[data-sk-edit]")) { showSkForm(s); }
+    else if (e.target.closest("[data-sk-view]") || e.target.closest(".sk-name")) {
+      openSheetText(s.name, (SK_SRC[s.source] || s.source) + " · triggers: " + (s.trigger_list || []).join(", "), s.instructions + (s.tools_hint ? "\n\nTools: " + s.tools_hint : ""));
+    }
+  });
+  $("#skTestBtn").addEventListener("click", function () {
+    var t = prompt("Type a message to see which skill and notes Gabriel would use:"); if (!t || !t.trim()) return;
+    Promise.all([api("/api/skills/match?q=" + encodeURIComponent(t)), api("/api/context?q=" + encodeURIComponent(t))]).then(function (r) {
+      var m = r[0].match, c = r[1];
+      $("#skStatus").textContent = (m ? "Skill: " + m.name + " (score " + m.score + ")" : "No skill matched") + " · " +
+        (c.docs && c.docs.length ? "Context: " + c.docs.join(", ") : "No notes pulled") + " · " + ((r[0].ms || 0) + (c.ms || 0)).toFixed(1) + " ms";
+    }).catch(function (e) { toast(e.message); });
   });
 
   // ---------- settings
@@ -815,6 +885,7 @@
   function renderV21Settings() {
     var s = state.settings, meta = state.meta; if (!s || !meta) return;
     $("#ntfyEnabled").checked = !!s.ntfy_enabled;
+    $("#autoCtx").checked = s.auto_context !== false;
     $("#ntfyTopic").textContent = s.ntfy_topic || "(not set)";
     if (document.activeElement !== $("#ntfyServer")) $("#ntfyServer").value = s.ntfy_server || "";
     var pr = meta.turbo_presets || {};
@@ -827,12 +898,14 @@
     $("#turboSub").textContent = s.turbo_enabled ? (meta.turbo_api_key_set ? "On · " + s.turbo_model + " · falls back to local" : "On, but no API key yet — using local") : "Off · free local " + s.model;
     renderEngine(meta.engine);
     var eng = meta.engine || {};
-    $("#aboutNote").textContent = "Gabriel v" + (meta.version || "") + (eng.engine === "turbo" ? " · thinking with Turbo (" + eng.model + "), tools on BlackPi2." : " runs entirely on BlackPi2.");
+    $("#aboutNote").textContent = "Gabriel v" + (meta.version || APP_VERSION) + (eng.engine === "turbo" ? " · thinking with Turbo (" + eng.model + "), tools on the Pi." : " runs entirely on the Pi.");
   }
   function turboKeyLink() {
     var p = (state.meta && state.meta.turbo_presets || {})[$("#turboPreset").value] || {};
+    if (p.free_note) { $("#turboKeyLink").innerHTML = 'Free key: <a href="' + esc(p.keys) + '" target="_blank" rel="noopener">' + esc(p.keys.replace("https://", "")) + "</a> (" + esc(p.free_note) + ")"; return; }
     $("#turboKeyLink").innerHTML = p.keys ? 'Get a key: <a href="' + esc(p.keys) + '" target="_blank" rel="noopener">' + esc(p.keys.replace("https://", "")) + "</a>" : "Any OpenAI-compatible /chat/completions API with tool calling.";
   }
+  $("#autoCtx").addEventListener("change", function (e) { saveSettings({ auto_context: e.target.checked }, "Auto-Context " + (e.target.checked ? "on" : "off")); });
   $("#ntfyEnabled").addEventListener("change", function (e) { saveSettings({ ntfy_enabled: e.target.checked }, "Push alerts " + (e.target.checked ? "on" : "off")); });
   $("#ntfyCopy").addEventListener("click", function () {
     var t = (state.settings || {}).ntfy_topic || ""; if (!t) return;
