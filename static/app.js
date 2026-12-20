@@ -93,23 +93,30 @@
   });
   function fallbackCopy(t) { var ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e) {} ta.remove(); }
 
-  // ---------- tabs
-  var TITLES = { chat: "Gabriel", hub: "Hub", body: "Body", memory: "Memory", settings: "Settings" };
+  // ---------- navigation: 4 tabs + Settings gear (v1.2.0: one place per job)
+  var TITLES = { chat: "Gabriel", files: "Files", system: "System", memory: "Memory", settings: "Settings" };
   function setTab(t) {
+    if (t === "settings" && state.tab === "settings") t = state.prevTab || "chat";
+    if (t !== "settings") state.prevTab = t;
     state.tab = t;
     $$(".tab").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === t); });
     $$(".view").forEach(function (v) { v.classList.toggle("active", v.id === "view-" + t); });
     $("#viewTitle").textContent = TITLES[t];
     $("#newChatBtn").classList.toggle("hidden", t !== "chat");
-    $("#refreshBtn").classList.toggle("hidden", t !== "body" && t !== "hub");
+    $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files");
+    $("#settingsBtn").classList.toggle("on", t === "settings");
+    $("#settingsBtn").setAttribute("aria-label", t === "settings" ? "Close settings" : "Settings");
     clearInterval(state.bodyTimer);
-    if (t === "body") { loadBody(); state.bodyTimer = setInterval(function () { if (!document.hidden) loadBody(true); }, 15000); }
-    if (t === "hub") { loadHub(); state.bodyTimer = setInterval(function () { if (!document.hidden && hub.sub !== "files") loadHub(true); }, 30000); }
+    if (t === "system") { loadSystem(); state.bodyTimer = setInterval(function () { if (!document.hidden) loadSystem(true); }, 15000); }
+    if (t === "files") loadFilesTab();
     if (t === "memory") loadMemories();
     if (t === "settings") loadSettings();
     if (t === "chat") scrollChat(true);
   }
   $$(".tab").forEach(function (b) { b.addEventListener("click", function () { setTab(b.dataset.tab); }); });
+  $("#settingsBtn").addEventListener("click", function () { setTab("settings"); });
+  $("#refreshBtn").addEventListener("click", function () { if (state.tab === "system") loadSystem(); else loadFilesTab(); });
+
 
   // ---------- status
   function loadHealth() {
@@ -118,7 +125,7 @@
       var dot = $("#statusDot");
       dot.className = "dot " + (h.ok && loaded.length ? "ok live" : h.ok ? "warn" : "bad");
       $("#statusText").textContent = !h.ollama.reachable ? "Brain offline" : loaded.length ? "Online · " + loaded[0] + " ready" : "Online · brain asleep";
-    }).catch(function () { $("#statusDot").className = "dot bad"; $("#statusText").textContent = "Can't reach the Pi"; });
+    }).catch(function () { $("#statusDot").className = "dot bad"; $("#statusText").textContent = "Can't reach BlackPi2"; });
   }
 
   // ---------- chat
@@ -151,7 +158,7 @@
       head.className = "tools";
       if (tools.length) {
         var pill = document.createElement("div");
-        pill.className = "pill"; pill.innerHTML = ICON_BOLT + "Live from the Pi · " + tools.length + " tool" + (tools.length > 1 ? "s" : "");
+        pill.className = "pill"; pill.innerHTML = ICON_BOLT + "Live from BlackPi2 · " + tools.length + " tool" + (tools.length > 1 ? "s" : "");
         head.appendChild(pill);
         tools.forEach(function (t) { head.appendChild(toolCard(t)); });
       }
@@ -222,12 +229,12 @@
               var ev; try { ev = JSON.parse(p.slice(6)); } catch (e) { return; }
               if (ev.type === "tool_start") {
                 if (!pill) { pill = document.createElement("div"); pill.className = "pill"; head.appendChild(pill); }
-                toolCount++; pill.innerHTML = ICON_BOLT + "Checking the Pi…";
+                toolCount++; pill.innerHTML = ICON_BOLT + "Checking BlackPi2…";
                 var card = toolCard({ name: ev.name, args: ev.args }, true); running[ev.name] = card; head.appendChild(card);
               } else if (ev.type === "tool") {
                 var c2 = toolCard(ev.result); var old = running[ev.result.name];
                 if (old) head.replaceChild(c2, old); else head.appendChild(c2);
-                pill.innerHTML = ICON_BOLT + "Live from the Pi · " + toolCount + " tool" + (toolCount > 1 ? "s" : "");
+                pill.innerHTML = ICON_BOLT + "Live from BlackPi2 · " + toolCount + " tool" + (toolCount > 1 ? "s" : "");
               } else if (ev.type === "delta") { acc += ev.text; queue(); }
               else if (ev.type === "done") {
                 var meta = document.createElement("div"); meta.className = "meta";
@@ -253,15 +260,102 @@
     api("/api/history/clear", { method: "POST", body: {} }).then(function () { msgs.innerHTML = ""; $("#chatEmpty").classList.remove("hidden"); toast("New chat started"); });
   });
 
-  // ---------- body
+  // ---------- shared icons & helpers
+  var APP_ICONS = {
+    immich: ["#f2b24c", '<path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/>'],
+    jellyfin: ["#a67cf5", '<path d="M12 3 3 19h18Z"/><path d="m12 10-3.5 6h7Z"/>'],
+    vaultwarden: ["#4c8dff", '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z"/><rect x="9" y="10" width="6" height="5" rx="1"/><path d="M10 10V8.5a2 2 0 0 1 4 0V10"/>'],
+    homeassistant: ["#41bdf5", '<path d="M3 11 12 3l9 8"/><path d="M5 9.5V20h14V9.5"/><circle cx="12" cy="14" r="2"/>'],
+    adguard: ["#68bc71", '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>']
+  };
+  var OS_ICON = {
+    ios: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    android: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    linux: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    windows: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    macos: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'
+  };
+  var FILE_ICON = {
+    dir: '<path d="M3 6.5h6l2 2h10V19H3z"/>',
+    img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
+    audio: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    video: '<rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-2.5v9L17 14"/>',
+    doc: '<path d="M6 2.5h8l4 4V21.5H6z"/><path d="M14 2.5v4h4M9 12h6M9 16h6"/>',
+    zip: '<path d="M6 2.5h8l4 4V21.5H6z"/><path d="M11 6h1M11 9h1M11 12h1M10 15h3v3h-3z"/>'
+  };
+  var CHEV_R = ICON_CHEV.replace("<svg", '<svg class="chev-r"');
+  function kindOf(ext) {
+    if (/^(jpe?g|png|gif|webp|heic|svg)$/.test(ext)) return "img";
+    if (/^(mp3|m4a|aac|wav|flac|ogg)$/.test(ext)) return "audio";
+    if (/^(mp4|mov|m4v|mkv|avi|webm)$/.test(ext)) return "video";
+    if (/^(zip|tar|gz|tgz|7z|rar|dmg|exe|deb|pkg|iso)$/.test(ext)) return "zip";
+    return "doc";
+  }
+  function hsize(n) {
+    if (n == null) return "";
+    var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + " " + u[i];
+  }
+  function ago(iso) {
+    if (!iso) return "";
+    var d = new Date(iso); if (isNaN(d)) return "";
+    var s = (Date.now() - d.getTime()) / 1000;
+    if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
+    if (s < 86400) return Math.round(s / 3600) + " h ago";
+    return Math.round(s / 86400) + " days ago";
+  }
+
+  // ---------- SYSTEM tab: the only place for Pi hardware, your 5 apps, Tailnet & core services
   function meter(label, used, total, pct, extra) {
     return '<div class="meter"><div class="meter-top"><b>' + label + "</b><span>" + used + " / " + total + " GiB · " + pct.toFixed(pct < 10 ? 1 : 0) + "%" + (extra || "") +
       '</span></div><div class="track"><div class="fill ' + pctClass(pct) + '" style="width:' + Math.max(1, Math.min(100, pct)) + '%"></div></div></div>';
   }
-  function loadBody(silent) {
+  function tile(k, v, s, cls) { return '<div class="tile"><div class="k">' + k + '</div><div class="v ' + (cls || "") + '">' + v + '</div><div class="s">' + s + "</div></div>"; }
+  function cDot(c) { return c.healthy ? "ok" : c.state === "running" ? "warn" : "bad"; }
+  function ctlBtns(name) {
+    return '<button class="btn small" data-logs="' + esc(name) + '">Logs</button><button class="btn small warn" data-restart="' + esc(name) + '">Restart</button>';
+  }
+  function renderApps(j) {
+    $("#appsCount").textContent = j.up + " of " + j.total + " healthy · " + j.checked_ms + " ms";
+    $("#appsList").innerHTML = j.apps.map(function (a) {
+      var ic = APP_ICONS[a.id] || ["#d8b46a", '<circle cx="12" cy="12" r="8"/>'];
+      var dot = a.healthy ? "ok" : (a.up || a.main.state === "running") ? "warn" : "bad";
+      var sub = esc(a.desc) + " · " + (a.healthy ? "Up" : a.up ? "Degraded" : "Down") + " · " + esc(a.main.status);
+      var html = '<div class="app-row" data-app="' + esc(a.id) + '"><div class="row"><span class="app-ic" style="--tint:' + ic[0] + '">' + svg(ic[1]) + '</span>' +
+        '<div class="row-main"><div class="row-l app-title">' + esc(a.name) + '<span class="dot ' + dot + '" title="' + (a.healthy ? "Healthy" : "Needs attention") + '"></span></div><div class="row-sub">' + sub + "</div></div></div>" +
+        '<div class="app-btns"><a class="btn small gold" href="' + esc(a.url) + '" target="_blank" rel="noopener">Open</a>' + ctlBtns(a.container) + "</div>";
+      if (a.backing.length) {
+        var okN = a.backing.filter(function (b) { return b.healthy; }).length;
+        html += '<details class="backing"><summary><span>' + a.backing.length + " backing containers · " + (okN === a.backing.length ? "all healthy" : okN + " healthy") + "</span>" + CHEV_R + "</summary>" +
+          a.backing.map(function (b) {
+            return '<div class="row"><div class="row-main"><div class="row-l app-title"><span class="dot ' + cDot(b) + '"></span>' + esc(b.name) + '</div><div class="row-sub">' + esc(b.status) + '</div></div><div class="mini-btns">' + ctlBtns(b.name) + "</div></div>";
+          }).join("") + "</details>";
+      }
+      return html + "</div>";
+    }).join("");
+  }
+  function renderTailnet(t) {
+    var me = t.self;
+    $("#tailnetName").textContent = t.online + " of " + t.total + " devices online";
+    var html = '<div class="card hero"><span class="hero-ic">' + svg('<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>') +
+      '</span><div class="row-main"><div class="hero-name">BlackPi2</div><div class="hero-sub">' + esc(me.dns) + '</div><div class="hero-sub">' + esc(me.ip) + " · Tailscale " + esc((t.version || "").split("-")[0]) +
+      '</div></div><span class="badge ' + (me.online ? "on" : "off") + '">' + (me.online ? "Online" : "Offline") + "</span></div>";
+    html += '<div class="card list sp">' + (t.peers.length ? t.peers.map(function (p) {
+      var os = (p.os || "").toLowerCase();
+      var sub = (p.os || "?") + " · " + (p.ip || "–") + (p.online ? (p.active ? (p.direct ? " · direct" : (p.relay ? " · relay " + p.relay : "")) : "") : (p.last_seen ? " · last seen " + ago(p.last_seen) : ""));
+      return '<div class="row file"><span class="dev-ic">' + svg(OS_ICON[os] || OS_ICON.linux) + '</span><div class="row-main"><div class="row-l">' + esc(p.name) + '</div><div class="row-sub">' + esc(sub) + '</div></div><span class="badge ' + (p.online ? "on" : "off") + '">' + (p.online ? "Online" : "Offline") + "</span></div>";
+    }).join("") : '<div class="row"><span class="muted">No other devices on your tailnet.</span></div>') +
+      '<div class="row"><div class="row-main"><div class="row-l">Taildrop queue</div><div class="row-sub">' + t.taildrop.waiting + " file" + (t.taildrop.waiting === 1 ? "" : "s") + ' waiting · Maid Bot sorts them</div></div><span class="badge ' + (t.taildrop.waiting ? "off" : "on") + '">' + (t.taildrop.waiting ? "Queued" : "Clear") + "</span></div></div>";
+    html += '<details class="card tip sp"><summary>Stay connected: VPN On Demand' + CHEV_R + "</summary><ol>" +
+      "<li>Open the <b>Tailscale</b> app on your iPhone.</li><li>Open its <b>Settings</b> and tap <b>VPN On Demand</b>.</li><li>Turn it on so it connects on <b>Wi-Fi</b> and <b>Cellular</b>.</li></ol>" +
+      "<p>iOS then reconnects Tailscale by itself, so Gabriel and your apps just open. The Tailscale app only needs to stay installed.</p></details>";
+    $("#tailnetBox").innerHTML = html;
+  }
+  function loadSystem(silent) {
     var btn = $("#refreshBtn"); if (!silent) btn.style.opacity = ".4";
-    return Promise.all([api("/api/vitals"), api("/api/containers"), api("/api/maidbot"), api("/api/ollama")]).then(function (r) {
-      var v = r[0].vitals, sv = r[0].services, cs = r[1].containers, mb = r[2], ol = r[3];
+    var pv = Promise.all([api("/api/vitals"), api("/api/ollama")]).then(function (r) {
+      var v = r[0].vitals, sv = r[0].services, ol = r[1];
       $("#vitalsTime").textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
       var t = v.cpu_temp_c;
       $("#tiles").innerHTML =
@@ -272,49 +366,31 @@
       var bars = meter("RAM", v.ram.used_gib, v.ram.total_gib, v.ram.percent, "") + meter("Swap (zram)", v.swap.used_gib, v.swap.total_gib, v.swap.percent);
       if (v.sd) bars += meter("SD card", v.sd.used_gib, v.sd.total_gib, v.sd.percent);
       if (v.usb) bars += meter("USB drive · /mnt/usbdata", v.usb.used_gib, v.usb.total_gib, v.usb.percent, v.usb.mounted ? "" : " · NOT MOUNTED");
+      var bm = (ol.status.loaded || [])[0];
+      bars += '<div class="meter"><div class="meter-top"><b>Brain</b><span><span class="dot ' + (bm ? "ok live" : ol.status.reachable ? "warn" : "bad") + ' inline"></span>' +
+        esc(bm ? bm.name + " · " + bm.size_gib + " GiB · " + (bm.forever ? "hot" : "unloads later") + " · Ollama " + (ol.version || "") : ol.status.reachable ? "No model loaded" : "Ollama unreachable") + "</span></div></div>";
       bars += '<div class="meter"><div class="meter-top"><b>Network</b><span>LAN ' + esc(v.lan_ip || "–") + " · TS " + esc(v.tailscale_ip || "–") + "</span></div></div>";
       $("#bars").innerHTML = bars;
-      var loaded = ol.status.loaded || [];
-      var bm = loaded[0];
-      $("#brainCard").innerHTML =
-        '<div class="row"><div class="row-main"><div class="row-l">' + esc(bm ? bm.name : (state.settings ? state.settings.model : "llama3.2:3b")) + '</div><div class="row-sub">' +
-        (bm ? bm.size_gib + " GiB in RAM · ctx " + bm.context + " · " + (bm.forever ? "kept hot forever" : "unloads later") : ol.status.reachable ? "Not loaded — warm it to answer instantly" : "Ollama is not reachable") +
-        '</div></div><span class="status"><span class="dot ' + (bm ? "ok live" : ol.status.reachable ? "warn" : "bad") + '"></span>' + (bm ? "Loaded" : "Idle") + "</span></div>" +
-        '<div class="row"><div class="row-main"><div class="row-l">Ollama ' + esc(ol.version || "") + '</div><div class="row-sub">' + Object.keys(ol.env).filter(function (k) { return k !== "OLLAMA_HOST"; }).map(function (k) { return k.replace("OLLAMA_", "") + "=" + ol.env[k]; }).join(" · ") + "</div></div>" +
-        (bm ? "" : '<button class="btn small" data-warm>Warm</button>') + "</div>";
       $("#servicesCard").innerHTML = sv.map(function (s) {
         var ok = s.state === "active";
         return '<div class="row"><span class="row-l">' + esc(s.name) + '</span><span class="status"><span class="dot ' + (ok ? "ok" : s.state === "activating" ? "warn" : "bad") + '"></span>' + esc(s.state) + "</span></div>";
       }).join("");
-      var running = cs.filter(function (c) { return c.state === "running"; }).length;
-      $("#containersCount").textContent = running + " of " + cs.length + " running";
-      $("#containersCard").innerHTML = cs.map(function (c) {
-        var ok = c.state === "running", unhealthy = /unhealthy/.test(c.status);
-        return '<div class="row"><div class="row-main"><div class="row-l"><span class="dot ' + (ok && !unhealthy ? "ok" : ok ? "warn" : "bad") + '" style="display:inline-block;margin-right:8px;vertical-align:middle"></span>' + esc(c.name) +
-          '</div><div class="row-sub">' + esc(c.status) + " · " + esc(c.image) + '</div></div><div class="mini-btns"><button class="btn small" data-logs="' + esc(c.name) + '">Logs</button><button class="btn small warn" data-restart="' + esc(c.name) + '">Restart</button></div></div>';
-      }).join("");
-      $("#maidCounts").textContent = (mb.active === "active" ? "Running" : mb.active) + " · Inbox " + mb.inbox_count + " · Taildrop " + mb.taildrop_count;
-      $("#maidCard").innerHTML = '<div class="row"><div class="row-main"><div class="row-l">maid-bot.service</div><div class="row-sub">Since ' + esc(mb.since || "–") + '</div></div><span class="status"><span class="dot ' + (mb.active === "active" ? "ok" : "bad") + '"></span>' + esc(mb.sub || mb.active) + "</span></div>" +
-        (mb.recent.length ? mb.recent.slice(0, 10).map(function (x) {
-          return '<div class="row"><div class="row-main"><div class="row-l feed-file">' + esc(x.file) + '</div><div class="row-sub">' + esc(x.time.slice(5, 16)) + " → " + esc(x.dest.replace("/mnt/usbdata/", "").replace(/\/[^/]+$/, "/")) + " · " + esc(x.method) + "</div></div></div>";
-        }).join("") : '<div class="row"><span class="muted">Nothing sorted yet.</span></div>');
-    }).catch(function (e) { toast("Body refresh failed: " + e.message); })
-      .then(function () { btn.style.opacity = ""; });
+    }).catch(function (e) { if (!silent) toast("Vitals failed: " + e.message); });
+    var pa = api("/api/apps").then(renderApps).catch(function (e) { $("#appsList").innerHTML = '<div class="row"><span class="muted">Couldn\'t check apps: ' + esc(e.message) + "</span></div>"; });
+    var pt = api("/api/tailscale").then(renderTailnet).catch(function (e) { $("#tailnetBox").innerHTML = '<div class="foot-note">Couldn\'t read Tailscale: ' + esc(e.message) + "</div>"; });
+    return Promise.all([pv, pa, pt]).then(function () { btn.style.opacity = ""; });
   }
-  function tile(k, v, s, cls) { return '<div class="tile"><div class="k">' + k + '</div><div class="v ' + (cls || "") + '">' + v + '</div><div class="s">' + s + "</div></div>"; }
-  $("#refreshBtn").addEventListener("click", function () { if (state.tab === "hub") loadHub(); else loadBody(); });
-  $("#view-body").addEventListener("click", function (e) {
-    var l = e.target.closest("[data-logs]"), r = e.target.closest("[data-restart]"), w = e.target.closest("[data-warm]");
+  $("#view-system").addEventListener("click", function (e) {
+    var l = e.target.closest("[data-logs]"), r = e.target.closest("[data-restart]");
     if (l) openLogs(l.dataset.logs);
     if (r) {
       var n = r.dataset.restart;
       if (!confirm("Restart " + n + "? It will be briefly unavailable.")) return;
       r.disabled = true; r.textContent = "Restarting…";
       api("/api/containers/" + encodeURIComponent(n) + "/restart", { method: "POST", body: {} })
-        .then(function (j) { toast(n + " restarted in " + j.seconds + "s"); loadBody(true); })
+        .then(function (j) { toast(n + " restarted in " + j.seconds + "s"); loadSystem(true); })
         .catch(function (e2) { toast("Restart failed: " + e2.message); r.disabled = false; r.textContent = "Restart"; });
     }
-    if (w) warm(w);
   });
   function openLogs(name) {
     state.logsFor = name;
@@ -329,6 +405,7 @@
   $("#sheetClose").addEventListener("click", closeSheet);
   $("#sheetBackdrop").addEventListener("click", closeSheet);
   $("#sheetRefresh").addEventListener("click", function () { if (state.logsFor) openLogs(state.logsFor); });
+
 
   // ---------- memory
   function loadMemories() {
@@ -396,9 +473,7 @@
       return '<label class="row"><div class="row-main" style="white-space:normal"><div class="row-l">' + esc(k) + '</div><div class="row-sub" style="white-space:normal">' + esc(meta.permissions[k]) +
         '</div></div><span class="switch"><input type="checkbox" data-perm="' + k + '"' + (s["perm_" + k] ? " checked" : "") + "><span></span></span></label>";
     }).join("");
-    $("#hubList").innerHTML = meta.hub.map(function (h) {
-      return '<a class="row link" href="' + esc(h.url) + '" target="_blank" rel="noopener"><div class="row-main"><div class="row-l">' + esc(h.name) + '</div><div class="row-sub">' + esc(h.desc) + " · " + esc(h.url.replace("https://", "")) + "</div></div>" + ICON_CHEV.replace("<svg", '<svg class="chev-r"') + "</a>";
-    }).join("");
+    $("#aboutNote").textContent = "Gabriel v" + (meta.version || "") + " runs entirely on BlackPi2.";
   }
   $("#setModel").addEventListener("change", function (e) { saveSettings({ model: e.target.value }, "Model set to " + e.target.value); });
   $("#setTemp").addEventListener("input", function (e) { $("#tempVal").textContent = Number(e.target.value).toFixed(2); rangeFill(e.target); });
@@ -420,7 +495,7 @@
     var label = btn.textContent; btn.disabled = true; btn.textContent = "Warming…";
     api("/api/ollama/warm", { method: "POST", body: {} }).then(function (j) {
       toast(j.model + (j.load_s > 1 ? " loaded in " + j.load_s + "s" : " is already hot"));
-      if (state.tab === "settings") loadSettings(); if (state.tab === "body") loadBody(true); loadHealth();
+      if (state.tab === "settings") loadSettings(); if (state.tab === "system") loadSystem(true); loadHealth();
     }).catch(function (e) { toast("Warm failed: " + e.message); }).then(function () { btn.disabled = false; btn.textContent = label; });
   }
   $("#warmBtn").addEventListener("click", function (e) { warm(e.currentTarget); });
@@ -430,115 +505,33 @@
   });
 
 
-  // ---------- hub: apps / tailnet / files (v1.1)
-  var hub = { sub: "apps", root: "usb-files", path: "" };
-  var APP_ICONS = {
-    immich: ["#f2b24c", '<path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/>'],
-    jellyfin: ["#a67cf5", '<path d="M12 3 3 19h18Z"/><path d="m12 10-3.5 6h7Z"/>'],
-    filebrowser: ["#5aa9f5", '<path d="M3 6h6l2 2h10v11H3z"/>'],
-    vaultwarden: ["#4c8dff", '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z"/><rect x="9" y="10" width="6" height="5" rx="1"/><path d="M10 10V8.5a2 2 0 0 1 4 0V10"/>'],
-    syncthing: ["#3cc0b4", '<path d="M20 12a8 8 0 0 1-14 5.3"/><path d="M4 12A8 8 0 0 1 18 6.7"/><path d="M18 3v4h-4M6 21v-4h4"/>'],
-    openwebui: ["#d8b46a", '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/>'],
-    homeassistant: ["#41bdf5", '<path d="M3 11 12 3l9 8"/><path d="M5 9.5V20h14V9.5"/><circle cx="12" cy="14" r="2"/>'],
-    homepage: ["#a3adba", '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'],
-    uptimekuma: ["#5cdd8b", '<path d="M3 12h4l3-8 4 16 3-8h4"/>'],
-    dockge: ["#2f9cf0", '<rect x="4" y="10" width="4" height="4"/><rect x="9" y="10" width="4" height="4"/><rect x="14" y="10" width="4" height="4"/><rect x="9" y="5" width="4" height="4"/><path d="M2 15c1 4 5 5 9 5 6 0 9-3 11-7"/>'],
-    adguard: ["#68bc71", '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>']
-  };
-  var OS_ICON = {
-    ios: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
-    android: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
-    linux: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
-    windows: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
-    macos: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'
-  };
-  var FILE_ICON = {
-    dir: '<path d="M3 6.5h6l2 2h10V19H3z"/>',
-    img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
-    audio: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
-    video: '<rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-2.5v9L17 14"/>',
-    doc: '<path d="M6 2.5h8l4 4V21.5H6z"/><path d="M14 2.5v4h4M9 12h6M9 16h6"/>',
-    zip: '<path d="M6 2.5h8l4 4V21.5H6z"/><path d="M11 6h1M11 9h1M11 12h1M10 15h3v3h-3z"/>'
-  };
-  function kindOf(ext) {
-    if (/^(jpe?g|png|gif|webp|heic|svg)$/.test(ext)) return "img";
-    if (/^(mp3|m4a|aac|wav|flac|ogg)$/.test(ext)) return "audio";
-    if (/^(mp4|mov|m4v|mkv|avi|webm)$/.test(ext)) return "video";
-    if (/^(zip|tar|gz|tgz|7z|rar|dmg|exe|deb|pkg|iso)$/.test(ext)) return "zip";
-    return "doc";
+  // ---------- FILES tab: the only place for USB files, uploads & Maid Bot
+  var fx = { sub: "browse", root: "usb-files", path: "", writable: true, target: null, busy: false };
+  var ROOT_LABEL = { "usb-files": "USB Files", media: "Media", "lore-bibles": "Lore Bibles" };
+  function setFilesSub(sub) {
+    fx.sub = sub;
+    $$("#filesSeg button").forEach(function (b) { b.classList.toggle("on", b.dataset.sub === sub); });
+    $("#files-browse").classList.toggle("hidden", sub !== "browse");
+    $("#files-maid").classList.toggle("hidden", sub !== "maid");
+    loadFilesTab();
   }
-  function hsize(n) {
-    if (n == null) return "";
-    var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
-    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-    return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + " " + u[i];
-  }
-  function ago(iso) {
-    if (!iso) return "";
-    var d = new Date(iso); if (isNaN(d)) return "";
-    var s = (Date.now() - d.getTime()) / 1000;
-    if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
-    if (s < 86400) return Math.round(s / 3600) + " h ago";
-    return Math.round(s / 86400) + " days ago";
-  }
-  function setHubSub(sub) {
-    hub.sub = sub;
-    $$("#hubSeg button").forEach(function (b) { b.classList.toggle("on", b.dataset.sub === sub); });
-    ["apps", "tailnet", "files"].forEach(function (k) { $("#hub-" + k).classList.toggle("hidden", k !== sub); });
-    loadHub();
-  }
-  $("#hubSeg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) setHubSub(b.dataset.sub); });
-  function loadHub(silent) {
-    if (hub.sub === "apps") return loadApps(silent);
-    if (hub.sub === "tailnet") return loadTailnet(silent);
-    return loadFiles(hub.root, hub.path);
-  }
-  function loadApps() {
-    return api("/api/hub").then(function (j) {
-      var html = '<div class="hub-summary"><span class="dot ' + (j.up === j.total ? "ok" : "warn") + '"></span>' + j.up + " of " + j.total + " apps up · checked in " + j.checked_ms + " ms</div>";
-      j.groups.forEach(function (g) {
-        html += '<div class="section-h"><span>' + esc(g.name) + '</span></div><div class="app-grid">' + g.apps.map(function (a) {
-          var ic = APP_ICONS[a.id] || ["#d8b46a", '<circle cx="12" cy="12" r="8"/>'];
-          return '<a class="app-card" href="' + esc(a.url) + '" target="_blank" rel="noopener"><span class="app-ic" style="--tint:' + ic[0] + '">' + svg(ic[1]) + '</span><div class="app-txt"><div class="app-name">' + esc(a.name) +
-            '</div><div class="app-sub">' + esc(a.desc) + '</div></div><span class="dot app-dot ' + (a.up ? "ok" : "bad") + '" title="' + (a.up ? "Up" : "Down") + '"></span></a>';
-        }).join("") + "</div>";
-      });
-      $("#hub-apps").innerHTML = html;
-    }).catch(function (e) { $("#hub-apps").innerHTML = '<div class="foot-note">Couldn\'t check apps: ' + esc(e.message) + "</div>"; });
-  }
-  function loadTailnet() {
-    return api("/api/tailscale").then(function (t) {
-      var me = t.self;
-      var html = '<div class="section-h"><span>This Pi</span><span class="muted small">' + esc(t.tailnet || "") + "</span></div>" +
-        '<div class="card hero"><span class="hero-ic">' + svg('<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>') + '</span><div class="row-main"><div class="hero-name">' + esc((state.meta && state.meta.device) || "This Pi") + '</div><div class="hero-sub">' + esc(me.dns) + "</div><div class=\"hero-sub\">" + esc(me.ip) + " · Tailscale " + esc((t.version || "").split("-")[0]) +
-        '</div></div><span class="badge ' + (me.online ? "on" : "off") + '">' + (me.online ? "Online" : "Offline") + "</span></div>";
-      html += '<div class="section-h"><span>Devices</span><span class="muted small">' + t.online + " of " + t.total + " online</span></div><div class=\"card list\">" +
-        (t.peers.length ? t.peers.map(function (p) {
-          var os = (p.os || "").toLowerCase();
-          var sub = (p.os || "?") + " · " + (p.ip || "–") + (p.online ? (p.active ? (p.direct ? " · direct" : (p.relay ? " · relay " + p.relay : "")) : "") : (p.last_seen ? " · last seen " + ago(p.last_seen) : ""));
-          return '<div class="row file"><span class="dev-ic">' + svg(OS_ICON[os] || OS_ICON.linux) + '</span><div class="row-main"><div class="row-l">' + esc(p.name) + '</div><div class="row-sub">' + esc(sub) + '</div></div><span class="badge ' + (p.online ? "on" : "off") + '">' + (p.online ? "Online" : "Offline") + "</span></div>";
-        }).join("") : '<div class="row"><span class="muted">No other devices on your tailnet.</span></div>') + "</div>";
-      html += '<div class="section-h"><span>Taildrop</span></div><div class="card list"><div class="row"><div class="row-main"><div class="row-l">' + t.taildrop.waiting + " file" + (t.taildrop.waiting === 1 ? "" : "s") + ' waiting</div><div class="row-sub">Share to this Pi with Tailscale from the iOS share sheet; Maid Bot sorts it.</div></div><span class="badge ' + (t.taildrop.waiting ? "off" : "on") + '">' + (t.taildrop.waiting ? "Queued" : "Clear") + "</span></div></div>";
-      html += '<div class="section-h"><span>Stay connected</span></div><details class="card tip"><summary>Turn on VPN On Demand' + ICON_CHEV.replace("<svg", '<svg class="chev-r"') + "</summary><ol>" +
-        "<li>Open the <b>Tailscale</b> app on your iPhone.</li><li>Open its <b>Settings</b> and tap <b>VPN On Demand</b>.</li><li>Turn it on so it connects on <b>Wi-Fi</b> and <b>Cellular</b>.</li></ol>" +
-        "<p>iOS then reconnects Tailscale by itself, so Gabriel and every Hub app just open. The Tailscale app only needs to stay installed.</p></details>";
-      $("#hub-tailnet").innerHTML = html;
-    }).catch(function (e) { $("#hub-tailnet").innerHTML = '<div class="foot-note">Couldn\'t read Tailscale: ' + esc(e.message) + "</div>"; });
-  }
-  var ROOT_LABEL = { "usb-files": "USB Files", media: "Media", extra: "Extra" };
+  $("#filesSeg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) setFilesSub(b.dataset.sub); });
+  function loadFilesTab() { return fx.sub === "maid" ? loadMaid() : loadFiles(fx.root, fx.path); }
   function loadFiles(root, path) {
-    hub.root = root; hub.path = path || "";
+    fx.root = root; fx.path = path || "";
     $$("#fileRoots button").forEach(function (b) { b.classList.toggle("on", b.dataset.root === root); });
-    return api("/api/files?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(hub.path)).then(function (j) {
-      hub.path = j.path;
+    return api("/api/files?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(fx.path)).then(function (j) {
+      fx.path = j.path; fx.writable = !j.read_only;
       var crumbs = '<button data-path="">' + esc(ROOT_LABEL[root]) + "</button>", acc = [];
       j.crumbs.forEach(function (c) { acc.push(c); crumbs += '<span class="sep">/</span><button data-path="' + esc(acc.join("/")) + '">' + esc(c) + "</button>"; });
       $("#crumbs").innerHTML = crumbs;
+      $("#fileActions").classList.toggle("hidden", !fx.writable);
+      $("#filesNote").textContent = fx.writable ? "Upload here saves into this folder. Send to Inbox lets Maid Bot sort it for you. Existing files are never overwritten." : "Lore Bibles is read-only. Tap a folder to open it, or a file to preview it.";
       var rows = "";
       if (j.parent !== null) rows += '<button class="row file link" data-path="' + esc(j.parent) + '"><span class="f-ic">' + svg('<path d="m15 18-6-6 6-6"/>') + '</span><div class="row-main"><div class="row-l">Back</div></div></button>';
       rows += j.entries.map(function (e) {
         var rel = (j.path ? j.path + "/" : "") + e.name;
-        if (e.is_dir) return '<button class="row file link" data-path="' + esc(rel) + '"><span class="f-ic dir">' + svg(FILE_ICON.dir) + '</span><div class="row-main"><div class="row-l">' + esc(e.name) + '</div><div class="row-sub">' + (e.items == null ? "" : e.items + " item" + (e.items === 1 ? "" : "s") + " · ") + esc(e.mtime) + "</div></div>" + ICON_CHEV.replace("<svg", '<svg class="chev-r"') + "</button>";
+        if (e.is_dir) return '<button class="row file link" data-path="' + esc(rel) + '"><span class="f-ic dir">' + svg(FILE_ICON.dir) + '</span><div class="row-main"><div class="row-l">' + esc(e.name) + '</div><div class="row-sub">' + (e.items == null ? "" : e.items + " item" + (e.items === 1 ? "" : "s") + " · ") + esc(e.mtime) + "</div></div>" + CHEV_R + "</button>";
         var href = "/api/files/download?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(rel);
         return '<a class="row file link" href="' + href + '" target="_blank" rel="noopener"><span class="f-ic">' + svg(FILE_ICON[kindOf(e.ext)]) + '</span><div class="row-main"><div class="row-l">' + esc(e.name) + '</div><div class="row-sub">' + hsize(e.size) + " · " + esc(e.mtime) + "</div></div></a>";
       }).join("");
@@ -548,16 +541,77 @@
     }).catch(function (e) { $("#fileList").innerHTML = '<div class="row"><span class="muted">Couldn\'t open folder: ' + esc(e.message) + "</span></div>"; });
   }
   $("#fileRoots").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) loadFiles(b.dataset.root, ""); });
-  $("#crumbs").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) loadFiles(hub.root, b.dataset.path); });
-  $("#fileList").addEventListener("click", function (e) { var b = e.target.closest("button[data-path]"); if (b) { loadFiles(hub.root, b.dataset.path); $("#view-hub").scrollTop = 0; } });
+  $("#crumbs").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) loadFiles(fx.root, b.dataset.path); });
+  $("#fileList").addEventListener("click", function (e) { var b = e.target.closest("button[data-path]"); if (b) { loadFiles(fx.root, b.dataset.path); $("#view-files").scrollTop = 0; } });
+
+  function uploadOne(file, target, idx, total) {
+    return new Promise(function (resolve, reject) {
+      var url = "/api/files/upload?root=" + encodeURIComponent(target.root) + "&path=" + encodeURIComponent(target.path) + "&name=" + encodeURIComponent(file.name);
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", url);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      $("#upName").textContent = (total > 1 ? "(" + (idx + 1) + "/" + total + ") " : "") + file.name;
+      xhr.upload.onprogress = function (ev) {
+        if (!ev.lengthComputable) return;
+        var p = Math.round(ev.loaded / ev.total * 100);
+        $("#upPct").textContent = p + "% · " + hsize(ev.loaded) + " / " + hsize(ev.total); $("#upFill").style.width = Math.max(1, p) + "%";
+      };
+      xhr.onload = function () {
+        var j = {}; try { j = JSON.parse(xhr.responseText); } catch (e) {}
+        if (xhr.status >= 200 && xhr.status < 300) resolve(j); else reject(new Error(j.error || ("HTTP " + xhr.status)));
+      };
+      xhr.onerror = function () { reject(new Error("network error")); };
+      xhr.send(file);
+    });
+  }
+  function startUpload(target) {
+    if (fx.busy) return toast("An upload is already running");
+    fx.target = target; $("#fileInput").value = ""; $("#fileInput").click();
+  }
+  $("#uploadHereBtn").addEventListener("click", function () { startUpload({ root: fx.root, path: fx.path, label: ROOT_LABEL[fx.root] + (fx.path ? "/" + fx.path : "") }); });
+  $("#uploadInboxBtn").addEventListener("click", function () { startUpload({ root: "usb-files", path: "Inbox", label: "Inbox", inbox: true }); });
+  $("#fileInput").addEventListener("change", function (e) {
+    var files = Array.prototype.slice.call(e.target.files || []), target = fx.target;
+    if (!files.length || !target) return;
+    fx.busy = true; $("#uploadProg").classList.remove("hidden"); $("#upFill").style.width = "1%"; $("#upPct").textContent = "0%";
+    var done = [], renamed = 0, i = 0;
+    function next() {
+      if (i >= files.length) return Promise.resolve();
+      var f = files[i];
+      return uploadOne(f, target, i, files.length).then(function (j) { (j.saved || []).forEach(function (s) { done.push(s); if (s.renamed) renamed++; }); i++; return next(); });
+    }
+    next().then(function () {
+      toast("Uploaded " + done.length + " file" + (done.length === 1 ? "" : "s") + " to " + target.label + (renamed ? " (" + renamed + " renamed to avoid overwriting)" : "") + (target.inbox ? " · Maid Bot will sort" : ""));
+    }).catch(function (err) { toast("Upload failed: " + err.message); })
+      .then(function () { fx.busy = false; $("#uploadProg").classList.add("hidden"); if (fx.sub === "browse") loadFiles(fx.root, fx.path); });
+  });
+  $("#mkdirBtn").addEventListener("click", function () {
+    var name = prompt("New folder name in " + ROOT_LABEL[fx.root] + (fx.path ? "/" + fx.path : "") + ":");
+    if (!name || !name.trim()) return;
+    api("/api/files/mkdir", { method: "POST", body: { root: fx.root, path: fx.path, name: name.trim() } })
+      .then(function (j) { toast("Created " + j.name); loadFiles(fx.root, fx.path); })
+      .catch(function (e) { toast("Couldn't create folder: " + e.message); });
+  });
+
+  function loadMaid() {
+    return api("/api/maidbot").then(function (mb) {
+      var on = mb.active === "active";
+      $("#maidCounts").textContent = on ? "Running" : (mb.active || "unknown");
+      $("#maidStats").innerHTML =
+        tile("Inbox", mb.inbox_count == null ? "–" : mb.inbox_count, "waiting to sort") +
+        tile("Taildrop", mb.taildrop_count == null ? "–" : mb.taildrop_count, "waiting to sort");
+      $("#maidCard").innerHTML = '<div class="row"><div class="row-main"><div class="row-l">maid-bot.service</div><div class="row-sub">Since ' + esc(mb.since || "–") + '</div></div><span class="status"><span class="dot ' + (on ? "ok" : "bad") + '"></span>' + esc(mb.sub || mb.active) + "</span></div>" +
+        (mb.recent.length ? mb.recent.slice(0, 15).map(function (x) {
+          return '<div class="row"><div class="row-main"><div class="row-l feed-file">' + esc(x.file) + '</div><div class="row-sub">' + esc(x.time.slice(5, 16)) + " → " + esc(x.dest.replace("/mnt/usbdata/", "").replace(/\/[^/]+$/, "/")) + " · " + esc(x.method) + "</div></div></div>";
+        }).join("") : '<div class="row"><span class="muted">Nothing sorted yet.</span></div>');
+    }).catch(function (e) { $("#maidCard").innerHTML = '<div class="row"><span class="muted">Couldn\'t read Maid Bot: ' + esc(e.message) + "</span></div>"; });
+  }
+  $("#maidUploadBtn").addEventListener("click", function () { startUpload({ root: "usb-files", path: "Inbox", label: "Inbox", inbox: true }); });
+  $("#maidBrowseInbox").addEventListener("click", function () { fx.root = "usb-files"; fx.path = "Inbox"; setFilesSub("browse"); });
 
   // ---------- boot
   loadHealth(); setInterval(function () { if (!document.hidden) loadHealth(); }, 30000);
-  api("/api/settings").then(function (j) {
-    state.meta = j; state.settings = j.settings;
-    if (j.owner && j.owner !== "Owner") $("#greet").textContent = "Peace, " + j.owner + ".";
-    if (j.extra_root) { ROOT_LABEL.extra = j.extra_root; var eb = $("#extraRootBtn"); eb.textContent = j.extra_root; eb.classList.remove("hidden"); }
-  }).catch(function () {});
+  api("/api/settings").then(function (j) { state.meta = j; state.settings = j.settings; }).catch(function () {});
   loadHistory();
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadHealth(); if (state.tab === "body") loadBody(true); if (state.tab === "hub" && hub.sub !== "files") loadHub(true); } });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadHealth(); if (state.tab === "system") loadSystem(true); } });
 })();

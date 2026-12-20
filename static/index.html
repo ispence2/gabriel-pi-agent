@@ -12,7 +12,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
-<link rel="stylesheet" href="/app.css?v=1.1.0">
+<link rel="stylesheet" href="/app.css?v=1.2.1">
 <title>Gabriel</title>
 </head>
 <body>
@@ -26,8 +26,9 @@
       </div>
     </div>
     <div class="top-actions">
-      <button class="icon-btn" id="newChatBtn" aria-label="New chat" data-view="chat"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
-      <button class="icon-btn hidden" id="refreshBtn" aria-label="Refresh" data-view="body hub"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+      <button class="icon-btn" id="newChatBtn" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+      <button class="icon-btn hidden" id="refreshBtn" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+      <button class="icon-btn" id="settingsBtn" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button>
     </div>
   </header>
 
@@ -39,16 +40,15 @@
         <div class="empty hidden" id="chatEmpty">
           <img src="/icon-192.png" alt="">
           <h2 id="greet">Peace.</h2>
-          <p>I'm Gabriel, living right here on your Pi. Ask me anything, or check on my body with a quick action.</p>
+          <p>I'm Gabriel, living right here on BlackPi2. Ask me anything, or check on my body with a quick action.</p>
         </div>
       </div>
       <div class="composer-wrap">
         <div class="chips" id="chips">
           <button class="chip" data-q="Pi Vitals"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Pi Vitals</button>
-          <button class="chip" data-q="Show my containers"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg>Containers</button>
+          <button class="chip" data-q="Check my apps"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Apps</button>
           <button class="chip" data-q="Show my USB storage"><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 7V4h8v3"/></svg>USB Storage</button>
           <button class="chip" data-q="How's Maid Bot doing?"><svg viewBox="0 0 24 24"><path d="M12 3v4"/><path d="M5 21l2-9h10l2 9"/><path d="M8 12V8h8v4"/></svg>Maid Bot</button>
-          <button class="chip" data-q="Check my services"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-2.7-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3 15a1.6 1.6 0 0 0-1-1.5H2a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 3 8.6a1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 8.6 3H9a1.6 1.6 0 0 0 1-1.5V2a2 2 0 1 1 4 0v.1A1.6 1.6 0 0 0 15 3.6a1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V8a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/></svg>Services</button>
         </div>
         <form class="composer" id="composer" autocomplete="off">
           <textarea id="input" rows="1" placeholder="Message Gabriel" enterkeyhint="send"></textarea>
@@ -57,40 +57,50 @@
       </div>
     </section>
 
-    <!-- HUB -->
-    <section class="view scroll" id="view-hub">
-      <div class="hub-top"><div class="seg" id="hubSeg"><button data-sub="apps" class="on">Apps</button><button data-sub="tailnet">Tailnet</button><button data-sub="files">Files</button></div></div>
+    <!-- FILES: the only place for files, uploads & Maid Bot -->
+    <section class="view scroll" id="view-files">
+      <div class="hub-top"><div class="seg seg2" id="filesSeg"><button data-sub="browse" class="on">Browse</button><button data-sub="maid">Maid Bot</button></div></div>
       <div class="pad">
-        <div class="hub-sub" id="hub-apps"><div class="foot-note">Checking your apps…</div></div>
-        <div class="hub-sub hidden" id="hub-tailnet"><div class="foot-note">Reading your tailnet…</div></div>
-        <div class="hub-sub hidden" id="hub-files">
-          <div class="pills" id="fileRoots"><button data-root="usb-files" class="on">USB Files</button><button data-root="media">Media</button><button data-root="extra" id="extraRootBtn" class="hidden">Extra</button></div>
+        <div id="files-browse">
+          <div class="pills" id="fileRoots"><button data-root="usb-files" class="on">USB Files</button><button data-root="media">Media</button><button data-root="lore-bibles">Lore Bibles</button></div>
           <div class="crumbs" id="crumbs"></div>
+          <div class="file-actions" id="fileActions">
+            <button class="btn small gold" id="uploadHereBtn"><svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 20h16"/></svg>Upload here</button>
+            <button class="btn small" id="uploadInboxBtn"><svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v7H2v-7Z"/></svg>Send to Inbox</button>
+            <button class="btn small ghost" id="mkdirBtn"><svg viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10V19H3z"/><path d="M12 11v5M9.5 13.5h5"/></svg>New folder</button>
+          </div>
+          <div class="upload-progress hidden" id="uploadProg"><div class="meter-top"><b id="upName"></b><span id="upPct"></span></div><div class="track"><div class="fill" id="upFill"></div></div></div>
           <div class="card list" id="fileList"></div>
-          <div class="foot-note">Read-only. Tap a folder to open it, or a file to preview it.</div>
+          <div class="foot-note" id="filesNote"></div>
+          <input type="file" id="fileInput" multiple hidden>
+        </div>
+        <div id="files-maid" class="hidden">
+          <div class="section-h"><span>Maid Bot</span><span class="muted small" id="maidCounts"></span></div>
+          <div class="tiles" id="maidStats"></div>
+          <div class="file-actions two"><button class="btn small gold" id="maidUploadBtn">Upload to Inbox</button><button class="btn small" id="maidBrowseInbox">Open Inbox folder</button></div>
+          <div class="section-h"><span>Recently sorted</span></div>
+          <div class="card list" id="maidCard"></div>
+          <div class="foot-note">Drop files in Inbox (or share them to BlackPi2 with Taildrop) and Maid Bot files them automatically.</div>
         </div>
       </div>
     </section>
 
-    <!-- BODY -->
-    <section class="view scroll" id="view-body">
+    <!-- SYSTEM: the only place for Pi hardware, your 5 apps, Tailnet & core services -->
+    <section class="view scroll" id="view-system">
       <div class="pad">
-        <div class="section-h"><span>Vitals</span><span class="muted small" id="vitalsTime"></span></div>
+        <div class="section-h"><span>Pi 5 Hardware</span><span class="muted small" id="vitalsTime"></span></div>
         <div class="tiles" id="tiles"></div>
         <div class="card" id="bars"></div>
 
-        <div class="section-h"><span>Brain</span></div>
-        <div class="card" id="brainCard"></div>
+        <div class="section-h"><span>Your Apps</span><span class="muted small" id="appsCount"></span></div>
+        <div class="card list" id="appsList"><div class="row"><span class="muted">Checking your apps…</span></div></div>
 
-        <div class="section-h"><span>Services</span></div>
+        <div class="section-h"><span>Tailnet</span><span class="muted small" id="tailnetName"></span></div>
+        <div id="tailnetBox"><div class="foot-note">Reading your tailnet…</div></div>
+
+        <div class="section-h"><span>Core Services</span></div>
         <div class="card list" id="servicesCard"></div>
-
-        <div class="section-h"><span>Containers</span><span class="muted small" id="containersCount"></span></div>
-        <div class="card list" id="containersCard"></div>
-
-        <div class="section-h"><span>Maid Bot</span><span class="muted small" id="maidCounts"></span></div>
-        <div class="card list" id="maidCard"></div>
-        <div class="foot-note" id="bodyNote">Auto-refreshes every 15 seconds while open.</div>
+        <div class="foot-note">Auto-refreshes every 15 seconds while open.</div>
       </div>
     </section>
 
@@ -137,7 +147,7 @@
           <details class="row col disclosure"><summary>Gabriel's core persona (built in)</summary><div class="persona" id="basePersona"></div></details>
           <div class="row col">
             <span class="row-l">Custom instructions</span>
-            <textarea id="setPersona" rows="4" placeholder="e.g. Call me by my first name. Keep answers under 5 sentences. Encourage me when I'm stressed."></textarea>
+            <textarea id="setPersona" rows="4" placeholder="e.g. Call me by my first name. Keep answers under 5 sentences. Encourage me with a Bible verse when I'm stressed."></textarea>
             <div class="row-end gap"><button class="btn ghost small" id="personaReset">Reset to default</button><button class="btn gold small" id="personaSave">Save</button></div>
           </div>
         </div>
@@ -151,19 +161,16 @@
           <button class="row link danger" id="clearHistBtn"><span class="row-l">Clear chat history</span></button>
         </div>
 
-        <div class="section-h"><span>Pi Hub</span></div>
-        <div class="card list" id="hubList"></div>
-        <div class="foot-note" id="aboutNote">Gabriel runs entirely on your Raspberry Pi.</div>
+        <div class="foot-note" id="aboutNote">Gabriel v1.2.1 runs entirely on BlackPi2.</div>
       </div>
     </section>
   </main>
 
   <nav class="tabbar" id="tabbar">
     <button class="tab active" data-tab="chat"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><span>Chat</span></button>
-    <button class="tab" data-tab="hub"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>Hub</span></button>
-    <button class="tab" data-tab="body"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>Body</span></button>
+    <button class="tab" data-tab="files"><svg viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10V19H3z"/></svg><span>Files</span></button>
+    <button class="tab" data-tab="system"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>System</span></button>
     <button class="tab" data-tab="memory"><svg viewBox="0 0 24 24"><path d="M12 5a3 3 0 1 0-5.9.8A4 4 0 0 0 4 13a4 4 0 0 0 3 5.8A3 3 0 0 0 12 19Z"/><path d="M12 5a3 3 0 1 1 5.9.8A4 4 0 0 1 20 13a4 4 0 0 1-3 5.8A3 3 0 0 1 12 19Z"/><path d="M12 5v14"/></svg><span>Memory</span></button>
-    <button class="tab" data-tab="settings"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Settings</span></button>
   </nav>
 </div>
 
@@ -175,6 +182,6 @@
   <pre class="logs" id="sheetBody"></pre>
 </div>
 <div class="toast" id="toast"></div>
-<script src="/app.js?v=1.1.0"></script>
+<script src="/app.js?v=1.2.1"></script>
 </body>
 </html>

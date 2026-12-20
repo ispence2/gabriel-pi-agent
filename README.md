@@ -12,17 +12,18 @@
 
 - **Zero dependencies:** one Python file using only the standard library (`ThreadingHTTPServer`, `sqlite3`, `urllib`). No pip, no virtualenv, no framework.
 - **Tiny footprint:** about **33-35 MB RSS** in production on a Pi 5, capped by systemd (`MemoryHigh=200M`).
-- **Grounded answers:** tool results are fetched *before* the model speaks and are shown to the user verbatim, so the model never invents temperatures, RAM, disk, or container numbers.
+- **Smart routing (v1.2.1):** simple lookups (apps, temperature, RAM, USB space, Maid Bot) are answered instantly from live data without waiting on the LLM (**~33-42 s -> under 0.5 s**); judgment questions ("is my Pi too hot?") get live data plus Pi 5 thresholds; advice questions ("what apps should I add?") go to the model with the app list as quiet background instead of a status dump.
+- **Grounded answers:** tool results are fetched *before* the model speaks, the prompt carries an explicit CAN / CANNOT list, and partial replies are saved if a stream drops, so the model never invents temperatures, RAM, disk, or container numbers.
 - **Tuned for an 8 GB Pi 5:** `llama3.2:3b` stays loaded permanently (`keep_alive=-1`) at 4K context and **3 CPU threads**, which benchmarked at **3.2-3.6 tok/s vs 2.7 tok/s on 4 threads** because it leaves a core free for the rest of the homelab.
-- **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file browsing is path-jailed and read-only; every tool is behind a permission toggle.
-- **Professional mobile UI:** five-tab PWA (Chat, Hub, Body, Memory, Settings) designed for the iPhone first, with Home Screen install, safe-area insets, and dark mode.
+- **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file access is path-jailed (uploads only into the USB roots, the notes root is read-only); every tool is behind a permission toggle.
+- **One place per job:** a four-tab PWA (Chat, Files, System, Memory) plus a Settings gear, designed for the iPhone first, with Home Screen install, safe-area insets, and dark mode. Every app and action has exactly one way to reach it.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph Phone["iPhone (Safari PWA)"]
-        UI["Gabriel PWA<br/>Chat · Hub · Body · Memory · Settings"]
+        UI["Gabriel PWA<br/>Chat · Files · System · Memory · Settings"]
     end
     subgraph Pi["Raspberry Pi 5 (8 GB)"]
         TS["Tailscale Serve<br/>HTTPS :8889"]
@@ -32,7 +33,7 @@ flowchart LR
         T["Tool layer"]
         SYS["/proc, /sys, systemd"]
         DK["Docker Engine<br/>homelab containers"]
-        USB[("USB drive<br/>files/ · media/")]
+        USB[("USB drive<br/>files/ · media/ · Inbox")]
         MB["Maid Bot log"]
     end
     UI -- "tailnet HTTPS" --> TS --> G
@@ -41,34 +42,37 @@ flowchart LR
     G --> T
     T --> SYS
     T --> DK
-    T -- "read-only, jailed" --> USB
+    T -- "jailed browse + upload" --> USB
     T --> MB
 ```
 
-**Request flow for a chat message:** intent routing picks the tools a question needs (vitals, containers, Tailnet, files, memory), tools run with permission checks, the verified readout streams to the phone, and then the local model adds a short takeaway using only the live data it was given.
+**Request flow for a chat message:** intent routing classifies the message as an instant lookup, a judgment question, advice, or plain chat. Lookups run their tools with permission checks and stream the verified readout immediately; judgment and advice questions pass the live data (with Pi 5 temperature and disk thresholds pre-computed) to the local model, which answers the actual question.
 
 ## Features
 
 | Tab | What it does |
 | --- | --- |
-| **Chat** | Streaming Markdown replies, code copy buttons, quick-action chips, expandable "Live from the Pi" tool cards |
-| **Hub** | Live status dots for every self-hosted app (parallel probes, about 50 ms), Tailnet devices and Taildrop queue, read-only file browser with inline image/PDF/audio/video preview |
-| **Body** | CPU temperature, load, RAM, swap, SD and USB storage, Ollama status, systemd services, Docker containers with one-tap logs and confirmed restarts, Maid Bot activity feed |
+| **Chat** | Streaming Markdown replies, code copy buttons, quick actions (Pi Vitals, Apps, USB Storage, Maid Bot), expandable "Live from the Pi" tool cards |
+| **Files** | Browse USB Files, Media, and a read-only notes folder; **Upload here**, **Send to Inbox** (Maid Bot sorts it), **New folder**, inline image/PDF/audio/video preview, and Maid Bot's recent moves |
+| **System** | CPU temperature, load, RAM, swap, SD and USB storage, Tailnet devices and Taildrop queue, core systemd services, and **one unified list of the 5 self-hosted apps** (Immich, Jellyfin, Vaultwarden, Home Assistant, AdGuard Home) with status dot, **Open**, **Logs**, and confirmed **Restart** |
 | **Memory** | Search, add, edit, and delete persistent memories (SQLite); also "remember ..." / "forget ..." in chat |
-| **Settings** | Model, temperature, context size, max tokens, warm-model button, persona instructions, five tool permission toggles, JSON export, clear history |
+| **Settings (gear)** | Model, temperature, context size, max tokens, warm-model button, persona instructions, five tool permission toggles, JSON export, clear history |
 
 ## API (selected)
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | GET | `/api/health` | Liveness, model readiness, version |
-| POST | `/api/chat` | Chat with tool routing (streamed) |
-| GET | `/api/hub` | App directory with live status |
+| POST | `/api/chat/stream` | Chat with smart routing (streamed) |
+| GET | `/api/vitals` | Live Pi vitals |
+| GET | `/api/apps` | The 5 apps with live status |
 | GET | `/api/tailscale` | Tailnet self, peers, Taildrop queue |
-| GET | `/api/files` | Jailed, read-only directory listing |
+| GET | `/api/files` | Jailed directory listing |
 | GET | `/api/files/download` | Jailed file download / inline preview |
+| POST | `/api/files/upload` | Upload into a writable root (USB Files, Media, Inbox) |
+| POST | `/api/files/mkdir` | Create a folder in a writable root |
 | GET | `/api/memories` | List and search memories |
-| GET | `/api/settings` | Settings, persona, permissions, hub links |
+| GET | `/api/settings` | Settings, persona, permissions |
 | GET | `/api/export` | Export chat + memories as JSON |
 
 See `server.py` for the full route table (vitals, containers, logs, restarts, memory edits, settings updates).
@@ -76,7 +80,7 @@ See `server.py` for the full route table (vitals, containers, logs, restarts, me
 ## Security model
 
 - **Network:** listens on `127.0.0.1:8888` only. Remote access is exclusively through Tailscale Serve (tailnet-only HTTPS with automatic certificates); nothing is port-forwarded to the internet.
-- **Files:** every path is resolved with `realpath` and must stay inside an allowed root; listings and downloads are read-only.
+- **Files:** every path is resolved with `realpath` and must stay inside an allowed root; uploads and new folders are only allowed in the USB roots, and the notes root is strictly read-only.
 - **Containers:** names are validated against a strict regex before any `docker` call; restarts require an exact container name and a confirmation in the UI.
 - **Permissions:** each tool family (vitals, Docker inspect, Docker restart, USB/Maid Bot, memory writes) can be switched off in Settings.
 - **Secrets:** none in the code. Site-specific values come from `.env` (see `.env.example`), which is git-ignored.
@@ -94,14 +98,21 @@ sed "s/<USER>/$USER/g" deploy/gabriel.service | sudo tee /etc/systemd/system/gab
 sudo systemctl daemon-reload && sudo systemctl enable --now gabriel
 
 # Publish to your tailnet over HTTPS
-sudo tailscale serve --bg --https=8889 http://127.0.0.1:8888
+sudo tailscale serve --bg http://127.0.0.1:8888              # https://your-pi.your-tailnet.ts.net
+sudo tailscale serve --bg --https=8889 http://127.0.0.1:8888 # optional second URL
 ```
 
 ### Add it to your iPhone Home Screen
 
 1. Install Tailscale on the iPhone, sign in, and turn on **VPN On Demand** so it reconnects automatically.
-2. Open `https://<your-pi>.<tailnet>.ts.net:8889` in **Safari**.
+2. Open `https://your-pi.your-tailnet.ts.net` (or `:8889`) in **Safari**.
 3. Tap **Share**, then **Add to Home Screen**, then **Add**. Gabriel opens full-screen like a native app.
+
+## Changelog
+
+- **v1.2.1** - smart routing (instant lookups, judgment and advice modes), Pi 5 thresholds and a CAN/CANNOT list in the prompt, partial replies saved on dropped streams. Live test suite went from 2 pass / 4 partial / 3 fail to 8 pass / 1 partial / 0 fail.
+- **v1.2.0** - one place per job: Chat, Files, System, Memory + Settings gear; file uploads, Send to Inbox, New folder; unified 5-app list; Gabriel served at the tailnet root.
+- **v1.1.0** - Hub, Tailnet, and file browser.
 
 ## Tech stack
 

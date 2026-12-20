@@ -2,8 +2,8 @@
 """Gabriel - a private local AI agent whose home and body is a Raspberry Pi 5 (8 GB).
 
 Stdlib only: ThreadingHTTPServer + sqlite3 + urllib. Binds to 127.0.0.1:8888 and is
-published on the tailnet by Tailscale Serve at $GABRIEL_TS_BASE:8889 (HTTPS).
-All site-specific values come from environment variables (see .env.example).
+published on the tailnet by Tailscale Serve at $GABRIEL_TS_BASE (and :8889 for older Home Screen
+shortcuts). v1.2: one place per job - Chat, Files, System, Memory, Settings.
 """
 import http.client
 import json
@@ -17,11 +17,15 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import shutil
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from email.parser import BytesParser
+from email.policy import HTTP as EMAIL_HTTP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "1.1.0"
+VERSION = "1.2.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -30,28 +34,27 @@ HOST = os.environ.get("GABRIEL_HOST", "127.0.0.1")
 PORT = int(os.environ.get("GABRIEL_PORT", "8888"))
 OWNER = os.environ.get("GABRIEL_OWNER", "Owner")
 DEVICE = os.environ.get("GABRIEL_DEVICE_NAME", "BlackPi2")
-TS_BASE = os.environ.get("GABRIEL_TS_BASE", "https://pi.example.ts.net").rstrip("/")
 USB = os.environ.get("GABRIEL_USB_DIR", "/mnt/usbdata").rstrip("/")
 BROWSE_ROOTS = (USB + "/files", USB + "/media")
 MAID_LOG = USB + "/files/maid-bot.log"
 MAID_DIRS = {"inbox": USB + "/files/Inbox", "taildrop": USB + "/files/taildrop"}
 SERVICES = ["gabriel", "ollama", "maid-bot", "taildrop-usb", "docker", "tailscaled"]
 NUM_THREAD = 3          # 3 threads benchmarked faster than 4 on this busy Pi (leaves a core for the homelab)
-HISTORY_TURNS = 6
+HISTORY_TURNS = 3       # fewer history turns = shorter prompts = faster first token on the Pi
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 LLM_LOCK = threading.Lock()
 
 PERMS = {
     "pi_vitals": "Read Pi vitals (temperature, CPU, RAM, swap, storage, network) and systemd service status",
-    "docker_inspect": "List Docker containers and read their logs",
+    "docker_inspect": "Check your 5 apps, list Docker containers, and read their logs",
     "docker_restart": "Restart a Docker container when you ask by exact name",
-    "usb_and_maidbot": "Browse USB files (jailed to %s/files and %s/media) and read Maid Bot status" % (USB, USB),
+    "usb_and_maidbot": "Browse USB files (jailed to /mnt/usbdata/files and /mnt/usbdata/media) and read Maid Bot status",
     "memory_write": "Save and forget memories when you say 'remember ...' or 'forget ...'",
 }
 TOOL_PERM = {
     "get_pi_vitals": "pi_vitals", "check_services": "pi_vitals", "get_tailnet_status": "pi_vitals",
-    "get_containers": "docker_inspect", "get_container_logs": "docker_inspect",
+    "get_containers": "docker_inspect", "get_apps": "docker_inspect", "get_container_logs": "docker_inspect",
     "restart_container": "docker_restart",
     "get_maid_bot_status": "usb_and_maidbot", "browse_usb_files": "usb_and_maidbot",
     "remember_fact": "memory_write", "forget_fact": "memory_write",
@@ -67,45 +70,48 @@ DEFAULT_SETTINGS = {
 for _p in PERMS:
     DEFAULT_SETTINGS["perm_" + _p] = True
 
+PI5_GUIDE = (
+    "Raspberry Pi 5 reference: ANY CPU temperature below 70°C is normal and healthy (even 60-69°C is fine); it "
+    "soft-throttles around 80°C and hard-throttles at 85°C. A throttled flag of 0x0 means it has never throttled. "
+    "Having a few GiB of RAM available is healthy, and some swap use is normal. A disk with more than 20% free is healthy."
+)
 BASE_PERSONA = (
     "You are Gabriel, __OWNER__'s private AI agent. You are named after the angel Gabriel, the messenger God sent "
     "to deliver specific messages. You are warm, calm, clear, faithful, and direct.\n"
-    "Your home and body is __DEVICE__: an 8 GB Raspberry Pi 5 with a 512 GB USB drive mounted at __USB__. "
+    "Your home and body is __DEVICE__: an 8 GB Raspberry Pi 5 with a 512 GB USB drive mounted at /mnt/usbdata. "
     "You run fully locally on the Pi with a small model, so keep answers concise, practical, and honest.\n"
+    "You are always talking with __OWNER__. Address him directly as 'you' (say 'your apps', never '__OWNER__'s apps' or 'he').\n"
+    "What you CAN do (only these): check Pi vitals; check the status of his 5 apps (Immich, Jellyfin, Vaultwarden, "
+    "Home Assistant, AdGuard Home); list Docker containers and read their logs; restart a container when he asks by exact "
+    "name; show Maid Bot status and what it sorted; browse his USB files; check systemd services and Tailnet devices; "
+    "save, list and forget memories (he says 'remember ...' or 'forget ...').\n"
+    "What you CANNOT do: you have NO internet, web, news or weather access; you cannot run shell commands or scripts; "
+    "you cannot install, add or remove apps yourself; you cannot schedule tasks or reminders; you cannot change settings. "
+    "If asked for one of these, say so plainly and suggest what he can do himself. Never offer actions outside the CAN list.\n"
+    "The Gabriel app has: Chat (quick actions: Pi Vitals, Apps, USB Storage, Maid Bot), Files (browse, upload, Maid Bot), "
+    "System (vitals, his 5 apps, Tailnet, services), Memory, and Settings (gear icon). Never mention buttons or features "
+    "that are not in this list.\n"
     "Rules:\n"
-    "- Never invent live system numbers (temperature, CPU, RAM, swap, disk, containers, services, files). "
-    "Only state live values that appear in LIVE PI DATA. If you have no live data, tell __OWNER__ to tap a quick action "
-    "or ask you to check.\n"
-    "- When asked, you can check Pi vitals, Docker containers and logs, restart a container by exact name, Maid Bot "
-    "status, USB files, systemd services, Tailnet devices, and your saved memories. __OWNER__ says 'remember ...' or 'forget ...' to "
-    "change memories.\n"
-    "- Talk to __OWNER__ directly as 'you'. Use short markdown (bold, short lists) when it helps."
+    "- Never invent live system numbers. Only state live values that appear in LIVE PI DATA. If there is none, offer to "
+    "check (for example with the Pi Vitals quick action).\n"
+    "- When values are normal, say they are normal. Do not hunt for problems or suggest reboots or cleanups unless the "
+    "data shows a real problem.\n"
+    "- " + PI5_GUIDE + "\n"
+    "- Use short markdown (bold, short lists) when it helps."
 )
 SEED_MEMORIES = [
-    "__OWNER__ is my owner; I am their private AI agent, Gabriel.",
-    "I live on __DEVICE__, an 8 GB Raspberry Pi 5 with a 512 GB USB drive mounted at __USB__.",
+    "__OWNER__ is my owner; I am his private AI agent, Gabriel.",
+    "I live on __DEVICE__, an 8 GB Raspberry Pi 5 with a 512 GB USB drive mounted at /mnt/usbdata.",
     "__DEVICE__ runs __OWNER__'s Docker homelab apps, Tailscale HTTPS, Taildrop, and Maid Bot (which auto-sorts files dropped on the USB drive).",
 ]
-def _fill(s):
-    return s.replace("__OWNER__", OWNER).replace("__DEVICE__", DEVICE).replace("__USB__", USB)
+
+
+def _fill(t):
+    return t.replace("__OWNER__", OWNER).replace("__DEVICE__", DEVICE)
 
 
 BASE_PERSONA = _fill(BASE_PERSONA)
 SEED_MEMORIES = [_fill(m) for m in SEED_MEMORIES]
-HUB_LINKS = [
-    ("Homepage", TS_BASE, "Dashboard"),
-    ("Vaultwarden", TS_BASE + ":8223", "Password vault"),
-    ("FileBrowser", TS_BASE + ":8086", "USB files"),
-    ("Syncthing", TS_BASE + ":8385", "Folder sync"),
-    ("Jellyfin", TS_BASE + ":8097", "Media streaming"),
-    ("Immich", TS_BASE + ":2284", "Photo backup"),
-    ("Home Assistant", TS_BASE + ":8124", "Smart home"),
-    ("Open WebUI", TS_BASE + ":8443", "Local AI chat"),
-    ("Uptime Kuma", TS_BASE + ":3002", "Uptime monitor"),
-    ("Dockge", TS_BASE + ":5002", "Docker stacks"),
-    ("AdGuard Home", TS_BASE + ":8084", "Ad blocking and DNS"),
-]
-
 # ----------------------------------------------------------------------------- database
 
 def db():
@@ -487,7 +493,7 @@ def _resolve_usb(path):
     real = os.path.realpath(p)
     roots = [os.path.realpath(r) for r in BROWSE_ROOTS]
     if not any(real == r or real.startswith(r + os.sep) for r in roots):
-        raise PermissionError("path is outside %s/files and %s/media" % (USB, USB))
+        raise PermissionError("path is outside /mnt/usbdata/files and /mnt/usbdata/media")
     return real
 
 
@@ -548,21 +554,17 @@ def list_memories():
 
 # ----------------------------------------------------------------------------- hub, tailnet, files (v1.1)
 
-HUB_APPS = [
-    # (group, id, name, description, https port, local port)
-    ("Private Cloud & Media", "immich", "Immich", "Photo backup", 2284, 2283),
-    ("Private Cloud & Media", "jellyfin", "Jellyfin", "Movies, shows, music", 8097, 8096),
-    ("Private Cloud & Media", "filebrowser", "FileBrowser", "USB files", 8086, 8085),
-    ("Private Cloud & Media", "vaultwarden", "Vaultwarden", "Password vault", 8223, 8222),
-    ("Private Cloud & Media", "syncthing", "Syncthing", "Folder sync", 8385, 8384),
-    ("AI & Home", "openwebui", "Open WebUI", "Local AI chat", 8443, 3000),
-    ("AI & Home", "homeassistant", "Home Assistant", "Smart home", 8124, 8123),
-    ("AI & Home", "homepage", "Homepage", "Dashboard", 443, 80),
-    ("Infrastructure", "uptimekuma", "Uptime Kuma", "Uptime monitor", 3002, 3001),
-    ("Infrastructure", "dockge", "Dockge", "Docker stacks", 5002, 5001),
-    ("Infrastructure", "adguard", "AdGuard Home", "Ad blocking and DNS", 8084, 8083),
+TS_BASE = os.environ.get("GABRIEL_TS_BASE", "https://your-pi.your-tailnet.ts.net").rstrip("/")
+APPS = [
+    # (id, name, description, https port, local port, main container, backing containers)
+    ("immich", "Immich", "Photo & video backup", 2284, 2283, "immich_server",
+     ["immich_machine_learning", "immich_postgres", "immich_redis"]),
+    ("jellyfin", "Jellyfin", "Movies, shows & music", 8097, 8096, "jellyfin", []),
+    ("vaultwarden", "Vaultwarden", "Password vault", 8223, 8222, "vaultwarden", []),
+    ("homeassistant", "Home Assistant", "Smart home", 8124, 8123, "homeassistant", []),
+    ("adguard", "AdGuard Home", "Ad blocking & DNS", 8084, 8083, "adguardhome", []),
 ]
-HUB_POOL = ThreadPoolExecutor(max_workers=12)
+APP_POOL = ThreadPoolExecutor(max_workers=8)
 
 
 def _probe(port, timeout=0.6):
@@ -581,19 +583,32 @@ def _probe(port, timeout=0.6):
             return {"up": False, "code": None, "ms": int((time.time() - t0) * 1000)}
 
 
-def get_hub():
+def _cinfo(cmap, name):
+    c = cmap.get(name) or {}
+    st = c.get("status") or "not found"
+    state = c.get("state") or "missing"
+    return {"name": name, "state": state, "status": st, "healthy": state == "running" and "unhealthy" not in st}
+
+
+def get_apps():
+    """The single registry of the 5 active apps: live port probe + container health (System tab + chat tool)."""
     t0 = time.time()
-    probes = list(HUB_POOL.map(lambda a: _probe(a[5]), HUB_APPS))
-    groups = []
-    for (group, aid, name, desc, sport, lport), pr in zip(HUB_APPS, probes):
-        if not groups or groups[-1]["name"] != group:
-            groups.append({"name": group, "apps": []})
-        url = TS_BASE if sport == 443 else "%s:%d" % (TS_BASE, sport)
-        groups[-1]["apps"].append({"id": aid, "name": name, "desc": desc, "url": url, "local_port": lport,
-                                   "up": pr["up"], "code": pr["code"], "ms": pr["ms"]})
-    up = sum(1 for p in probes if p["up"])
-    return {"groups": groups, "up": up, "total": len(probes), "checked_ms": int((time.time() - t0) * 1000),
-            "gabriel_url": TS_BASE + ":8889"}
+    fut = APP_POOL.submit(get_containers)
+    probes = list(APP_POOL.map(lambda a: _probe(a[4]), APPS))
+    try:
+        cmap = {c["name"]: c for c in fut.result(timeout=20)}
+    except Exception:  # noqa: BLE001
+        cmap = {}
+    apps = []
+    for (aid, name, desc, sport, lport, main, backing), pr in zip(APPS, probes):
+        mc = _cinfo(cmap, main)
+        bk = [_cinfo(cmap, b) for b in backing]
+        healthy = bool(pr["up"] and mc["healthy"] and all(b["healthy"] for b in bk))
+        apps.append({"id": aid, "name": name, "desc": desc, "url": "%s:%d" % (TS_BASE, sport), "local_port": lport,
+                     "container": main, "up": pr["up"], "code": pr["code"], "ms": pr["ms"], "healthy": healthy,
+                     "main": mc, "backing": bk})
+    return {"apps": apps, "up": sum(1 for a in apps if a["healthy"]), "total": len(apps),
+            "checked_ms": int((time.time() - t0) * 1000), "gabriel_url": TS_BASE}
 
 
 def get_tailnet_status():
@@ -623,12 +638,9 @@ def get_tailnet_status():
             "taildrop": {"path": MAID_DIRS["taildrop"], "waiting": _count_files(MAID_DIRS["taildrop"])}}
 
 
-FILE_ROOTS = {"usb-files": USB + "/files", "media": USB + "/media"}
-# Optional third read-only root (e.g. a synced notes folder): GABRIEL_EXTRA_ROOT=/path, GABRIEL_EXTRA_LABEL=Notes
-EXTRA_ROOT = os.environ.get("GABRIEL_EXTRA_ROOT", "").strip()
-EXTRA_LABEL = os.environ.get("GABRIEL_EXTRA_LABEL", "Extra").strip() or "Extra"
-if EXTRA_ROOT:
-    FILE_ROOTS["extra"] = EXTRA_ROOT
+# Third, strictly read-only root (shown as "Lore Bibles" in the UI); point it at any notes folder.
+EXTRA_ROOT = os.environ.get("GABRIEL_EXTRA_ROOT", os.path.expanduser("~/lore-bibles"))
+FILE_ROOTS = {"usb-files": USB + "/files", "media": USB + "/media", "lore-bibles": EXTRA_ROOT}
 INLINE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".pdf", ".txt", ".md", ".log", ".json", ".csv",
               ".mp3", ".m4a", ".aac", ".wav", ".mp4", ".mov", ".m4v", ".yaml", ".yml"}
 TEXT_EXT = {".txt", ".md", ".log", ".json", ".csv", ".yaml", ".yml"}
@@ -671,7 +683,96 @@ def list_files(root, rel=""):
     relp = "" if relp == "." else relp
     return {"root": root, "path": relp, "parent": None if not relp else (os.path.dirname(relp) or ""),
             "crumbs": [x for x in relp.split(os.sep) if x], "count": len(entries), "entries": entries[:500],
-            "truncated": len(entries) > 500, "read_only": True}
+            "truncated": len(entries) > 500, "read_only": root not in WRITABLE_ROOTS}
+
+
+WRITABLE_ROOTS = ("usb-files", "media")   # lore-bibles is strictly read-only
+UPLOAD_MAX = 8 * 1024 ** 3                 # 8 GiB per file
+MULTIPART_MAX = 32 * 1024 ** 2             # multipart is parsed in RAM, so keep it small (the app uses raw streaming)
+MIN_FREE = 1024 ** 3                       # always leave 1 GiB free on the USB drive
+_BAD_NAME = re.compile(r'[\x00-\x1f\x7f:*?"<>|]')
+
+
+class ReadOnlyError(Exception):
+    pass
+
+
+def safe_name(name):
+    n = unquote(name or "").strip()
+    if not n or "/" in n or "\\" in n or n in (".", ".."):
+        raise ValueError("invalid name")
+    n = _BAD_NAME.sub("_", n)
+    n = re.sub(r"\s+", " ", n).strip().lstrip(".").strip()
+    if not n:
+        raise ValueError("invalid name")
+    if len(n.encode()) > 200:
+        base, ext = os.path.splitext(n)
+        n = base[:150].rstrip() + ext[:20]
+    return n
+
+
+def _writable_dir(root, rel):
+    if root == "lore-bibles":
+        raise ReadOnlyError("Lore Bibles is read-only")
+    if root not in WRITABLE_ROOTS:
+        raise PermissionError("unknown or read-only root")
+    base, real = _jail(root, rel)
+    if not os.path.isdir(real):
+        raise FileNotFoundError("folder not found")
+    return base, real
+
+
+def _commit(tmp, folder, name):
+    """Atomically publish tmp as folder/name without ever overwriting (collision -> _YYYYMMDD-HHMMSS suffix)."""
+    stem, ext = os.path.splitext(name)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    cands = [name, "%s_%s%s" % (stem, stamp, ext)] + ["%s_%s-%d%s" % (stem, stamp, i, ext) for i in range(2, 50)]
+    for cand in cands:
+        dest = os.path.join(folder, cand)
+        try:
+            os.link(tmp, dest)
+        except FileExistsError:
+            continue
+        os.unlink(tmp)
+        return cand
+    raise ValueError("too many files with that name")
+
+
+def save_upload(root, rel, name, reader, length):
+    base, folder = _writable_dir(root, rel)
+    name = safe_name(name)
+    if length is None or length < 0:
+        raise ValueError("Content-Length required")
+    if length > UPLOAD_MAX:
+        raise ValueError("file too large (max 8 GiB)")
+    if shutil.disk_usage(folder).free - length < MIN_FREE:
+        raise ValueError("not enough free space on the USB drive")
+    tmp = os.path.join(folder, ".gabriel-upload-%s.part" % uuid.uuid4().hex)  # hidden: Maid Bot ignores it
+    try:
+        left = length
+        with open(tmp, "wb") as f:
+            while left > 0:
+                chunk = reader(min(1048576, left))
+                if not chunk:
+                    raise ValueError("upload interrupted")
+                f.write(chunk)
+                left -= len(chunk)
+        final = _commit(tmp, folder, name)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    relp = os.path.relpath(os.path.join(folder, final), base)
+    return {"name": final, "path": relp, "size": length, "renamed": final != name}
+
+
+def make_folder(root, rel, name):
+    base, folder = _writable_dir(root, rel)
+    name = safe_name(name)
+    os.mkdir(os.path.join(folder, name), 0o775)
+    return {"root": root, "path": os.path.relpath(os.path.join(folder, name), base), "name": name}
 
 
 TOOLS = {
@@ -686,6 +787,7 @@ TOOLS = {
     "forget_fact": lambda a: forget_fact(a.get("query", "")),
     "list_memories": lambda a: list_memories(),
     "get_tailnet_status": lambda a: get_tailnet_status(),
+    "get_apps": lambda a: get_apps(),
 }
 
 
@@ -733,6 +835,18 @@ def guess_usb_path(text):
     return BROWSE_ROOTS[0]
 
 
+# Advice / opinion questions go to the model (no status dump); judgment questions get live data + the model.
+ADVICE_RE = re.compile(r"\b(should (i|we)|would you|do you think|you think|recommend\w*|suggest\w*|advice|advise|add|"
+                       r"install|what else|worth|any apps|ideas?|which apps?|best apps?|alternatives?)\b", re.I)
+JUDGE_RE = re.compile(r"\b(too (hot|warm|high|full|slow|much|low)|or is it (fine|ok|okay|normal)|"
+                      r"is (it|that|this|my \w+(?: \w+)?) (ok|okay|fine|normal|bad|good|safe|healthy)|"
+                      r"should (i|we) (worry|be worried|be concerned)|worr(y|ied)|concern\w*|why|explain|"
+                      r"what does .{1,40} mean|wrong|problem|issue|overheat\w*)\b", re.I)
+APP_STATUS_RE = re.compile(r"\b(check|status|running|up|down|working|health|healthy|online|offline|doing|alive)\b"
+                           r"|^\s*(my\s+)?apps\s*[.!?]?\s*$", re.I)
+SPACE_RE = re.compile(r"\b(space|free|left|full|capacity|room|how much)\b", re.I)
+
+
 def plan_tools(text):
     t = text.lower().strip()
     m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:gabriel[,:]?\s+)?(?:please\s+)?remember(?:\s+that)?[:,]?\s+(.+)$", text, re.I | re.S)
@@ -753,7 +867,7 @@ def plan_tools(text):
                 return n
         return None
 
-    if re.search(r"\b(restart|reboot|bounce)\b", t):
+    if re.search(r"\b(restart|reboot|bounce)\b", t) and not re.search(r"\b(should (i|we)|do (i|we) need|is it worth|why)\b", t):
         n = mention()
         if n:
             return [("restart_container", {"name": n})]
@@ -766,13 +880,17 @@ def plan_tools(text):
             calls.append(("get_containers", {}))
     if re.search(r"\b(containers?|docker|stacks?)\b", t) and not calls:
         calls.append(("get_containers", {}))
+    if re.search(r"\b(apps?|applications?|immich|jellyfin|vaultwarden|home ?assistant|adguard|photos? backup|password vault)\b", t) \
+            and APP_STATUS_RE.search(t) and not any(c[0] in ("get_container_logs", "restart_container") for c in calls):
+        calls.append(("get_apps", {}))
     if re.search(r"\bmaid\b", t):
         calls.append(("get_maid_bot_status", {}))
     if re.search(r"\b(vitals?|temps?|temperature|hot|cpu|ram|swap|load|uptime|health|healthy|disk|storage|space|"
                  r"ip|ips|network|stats|drive|full|throttl\w*|your body|how are you feeling|how do you feel)\b"
                  r"|\bmemory (usage|use|used|free)\b|\bhow much memory\b", t):
         calls.append(("get_pi_vitals", {}))
-    if re.search(r"\b(usb|files?|folders?|browse|photos|music|movies|taildrop|inbox)\b", t) and not re.search(r"\bmaid\b", t):
+    if re.search(r"\b(usb|files?|folders?|browse|photos|music|movies|taildrop|inbox)\b", t) and not re.search(r"\bmaid\b", t) \
+            and not (SPACE_RE.search(t) and re.search(r"\b(usb|drive|storage|disk)\b", t)):
         calls.append(("browse_usb_files", {"path": guess_usb_path(text)}))
     if re.search(r"\b(tailnet|tailscale|taildrop|devices?|who'?s on|who is on|connected|peers?|iphone|laptop)\b", t) \
             and not re.search(r"\b(services?|systemd|tailscaled)\b", t):
@@ -790,6 +908,134 @@ def plan_tools(text):
 
 # ----------------------------------------------------------------------------- deterministic readouts
 
+def temp_status(t):
+    if t is None:
+        return "unknown"
+    if t < 70:
+        return "normal"
+    if t < 80:
+        return "warm but OK (soft throttle starts around 80°C)"
+    if t < 85:
+        return "HOT: in the soft-throttle range"
+    return "TOO HOT: at the 85°C hard-throttle limit"
+
+
+def ram_status(avail_gib):
+    return "healthy" if avail_gib >= 1.0 else ("tight" if avail_gib >= 0.5 else "LOW")
+
+
+def disk_text(d):
+    """e.g. '431.2 GiB free of 456.0 GiB (94.6% free, 5.4% used), plenty of space'"""
+    if not d:
+        return "not available"
+    free_pct = round(100.0 * d["avail"] / d["total"], 1) if d["total"] else 0.0
+    state = "plenty of space" if free_pct > 20 else ("getting full" if free_pct > 10 else "NEARLY FULL")
+    return "%s GiB free of %s GiB (%.1f%% free, %.1f%% used), %s%s" % (
+        d["avail_gib"], d["total_gib"], free_pct, 100.0 - free_pct, state, "" if d.get("mounted", True) else " (NOT mounted)")
+
+
+def throttle_text(f):
+    return "%s (never throttled)" % f if f == "0x0" else "%s" % f
+
+
+def wants_from_text(text):
+    """Which vitals a pure lookup asked for; None = full readout."""
+    t = (text or "").lower()
+    if re.search(r"\b(vitals?|stats|health|healthy|everything|overall|status|feeling|feel|body|uptime|ip|ips|network)\b", t):
+        return None
+    w = set()
+    if re.search(r"\b(hot|temps?|temperature|warm|cool|thermal|heat|throttl\w*)\b", t):
+        w.add("temp")
+    if re.search(r"\bram\b|\bmemory (usage|use|used|free)\b|\bhow much memory\b|\bfree memory\b", t):
+        w.add("ram")
+    if re.search(r"\bswap\b", t):
+        w.add("swap")
+    if re.search(r"\b(cpu|load|busy|processor)\b", t):
+        w.add("cpu")
+    if re.search(r"\b(usb|drive|external)\b", t):
+        w.add("usb")
+    if re.search(r"\b(sd|sd card|microsd)\b", t):
+        w.add("sd")
+    if re.search(r"\b(disk|storage|space|full)\b", t) and not w & {"usb", "sd"}:
+        w |= {"usb", "sd"}
+    return w or None
+
+
+def vitals_readout(d, want=None):
+    t = d["cpu_temp_c"]
+    cpu = "- **CPU temperature:** %s°C, %s (Pi 5: normal under 70°C, soft-throttles ~80°C, hard limit 85°C)" % (t, temp_status(t))
+    ram = "- **RAM:** %s GiB available of %s GiB (%s used), %s" % (
+        d["ram"]["available_gib"], d["ram"]["total_gib"], bar_pct(d["ram"]["percent"]), ram_status(d["ram"]["available_gib"]))
+    swap = "- **Swap:** %s of %s GiB used" % (d["swap"]["used_gib"], d["swap"]["total_gib"])
+    load = "- **CPU load:** %s%% busy, load %s / %s / %s on %s cores, %s MHz" % (
+        d["cpu_percent"], d["load_avg"][0], d["load_avg"][1], d["load_avg"][2], d.get("cores") or 4, d["cpu_freq_mhz"])
+    sd = "- **SD card:** " + disk_text(d["sd"])
+    usb = "- **USB drive:** " + disk_text(d["usb"])
+    if want:
+        order = [("temp", cpu), ("ram", ram), ("swap", swap), ("cpu", load), ("usb", usb), ("sd", sd)]
+        lines = ["**BlackPi2** (live, %s)" % d["sampled_at"][11:19]] + [ln for k, ln in order if k in want]
+        if "temp" in want:
+            lines.append("- **Throttling:** " + throttle_text(d["throttled"]))
+        return "\n".join(lines)
+    o = d["ollama"]
+    brain = ", ".join("%s (%.1f GiB%s)" % (m["name"], m["size_gib"], ", kept hot" if m["forever"] else "")
+                      for m in o["loaded"]) or ("no model loaded" if o["reachable"] else "Ollama unreachable")
+    flags = []
+    if t is not None and t >= 70:
+        flags.append("CPU temperature is " + temp_status(t))
+    if d["ram"]["available_gib"] < 1.0:
+        flags.append("RAM is " + ram_status(d["ram"]["available_gib"]))
+    for label, dk in (("SD card", d["sd"]), ("USB drive", d["usb"])):
+        if dk and dk["total"] and 100.0 * dk["avail"] / dk["total"] <= 20:
+            flags.append(label + " is getting full")
+    if d["usb"] and not d["usb"]["mounted"]:
+        flags.append("USB drive is NOT mounted")
+    if d["throttled"] not in (None, "0x0"):
+        flags.append("throttling flag is " + str(d["throttled"]))
+    lines = ["**BlackPi2 vitals** (live, %s)" % d["sampled_at"], cpu, load, ram, swap, sd, usb,
+             "- **Uptime:** %s, throttling %s" % (d["uptime"], throttle_text(d["throttled"])),
+             "- **Network:** LAN %s, Tailscale %s" % (d["lan_ip"], d["tailscale_ip"]),
+             "- **Brain:** %s" % brain,
+             "",
+             ("**Verdict:** everything looks normal." if not flags else "**Heads up:** " + "; ".join(flags) + ".")]
+    return "\n".join(lines)
+
+
+def compact_kv(r):
+    """Short key: value live data for the model (no markdown, no URLs) to keep prompts small."""
+    n, d = r["name"], r.get("data")
+    if not r["ok"]:
+        return "%s: FAILED (%s)" % (n, r.get("error") or "blocked")
+    if n == "get_pi_vitals":
+        return "\n".join([
+            "cpu_temperature: %s°C (%s)" % (d["cpu_temp_c"], temp_status(d["cpu_temp_c"])),
+            "throttled_flag: " + throttle_text(d["throttled"]),
+            "cpu_busy: %s%%, load_avg: %s on %s cores" % (d["cpu_percent"], " / ".join(str(x) for x in d["load_avg"]), d.get("cores") or 4),
+            "ram_available: %s GiB of %s GiB (%s used, %s)" % (d["ram"]["available_gib"], d["ram"]["total_gib"],
+                                                              bar_pct(d["ram"]["percent"]), ram_status(d["ram"]["available_gib"])),
+            "swap_used: %s of %s GiB" % (d["swap"]["used_gib"], d["swap"]["total_gib"]),
+            "sd_card: " + disk_text(d["sd"]),
+            "usb_drive: " + disk_text(d["usb"]),
+            "uptime: " + d["uptime"]])
+    if n == "get_apps":
+        return "apps: %d of %d healthy\n" % (d["up"], d["total"]) + "\n".join(
+            "%s (%s): %s" % (a["name"], a["desc"], "up" if a["healthy"] else "DOWN (" + a["main"]["status"] + ")") for a in d["apps"])
+    if n == "get_maid_bot_status":
+        return "maid_bot: %s, inbox waiting %s, taildrop waiting %s\nrecently sorted:\n%s" % (
+            d["active"], d["inbox_count"], d["taildrop_count"],
+            "\n".join("%s %s -> %s" % (x["time"][11:16], x["file"], x["dest"].replace("/mnt/usbdata/", "")) for x in d["recent"][:5]) or "nothing yet")
+    txt = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", r.get("summary") or "").replace("**", "")
+    return txt[:1500]
+
+
+def apps_background():
+    return (OWNER + "'s apps already installed on " + DEVICE + ": " + "; ".join("%s (%s)" % (a[1], a[2]) for a in APPS) +
+            ". Also running: you (Gabriel, on Ollama), Maid Bot (auto-sorts USB files), Tailscale with Taildrop. "
+            "RAM is limited (8 GB shared by these apps and your model), so lightweight Docker apps fit best. "
+            "Do not suggest apps that duplicate what he already has (Pi-hole = AdGuard Home, Plex/Emby = Jellyfin, "
+            "Bitwarden = Vaultwarden, PhotoPrism/Google Photos = Immich, openHAB = Home Assistant).")
+
+
 def bar_pct(p):
     return "?" if p is None else ("%.1f%%" % p if p < 10 else "%.0f%%" % p)
 
@@ -801,27 +1047,17 @@ def summarize(r):
             return "**%s** is turned off in Settings -> Tool Permissions, so I didn't run it." % n.replace("_", " ")
         return "I tried **%s** but it failed: %s" % (n.replace("_", " "), r.get("error"))
     if n == "get_pi_vitals":
-        o = d["ollama"]
-        brain = ", ".join("%s (%.1f GiB%s)" % (m["name"], m["size_gib"], ", kept hot" if m["forever"] else "")
-                          for m in o["loaded"]) or ("no model loaded" if o["reachable"] else "Ollama unreachable")
-        lines = ["**BlackPi2 vitals** (live, %s)" % d["sampled_at"],
-                 "- **CPU:** %s°C, %s%% busy, load %s / %s / %s, %s MHz" % (
-                     d["cpu_temp_c"], d["cpu_percent"], d["load_avg"][0], d["load_avg"][1], d["load_avg"][2],
-                     d["cpu_freq_mhz"]),
-                 "- **RAM:** %s of %s GiB used (%s), %s GiB available" % (
-                     d["ram"]["used_gib"], d["ram"]["total_gib"], bar_pct(d["ram"]["percent"]), d["ram"]["available_gib"]),
-                 "- **Swap:** %s of %s GiB used" % (d["swap"]["used_gib"], d["swap"]["total_gib"])]
-        if d["sd"]:
-            lines.append("- **SD card:** %s of %s GiB used (%s), %s GiB free" % (
-                d["sd"]["used_gib"], d["sd"]["total_gib"], bar_pct(d["sd"]["percent"]), d["sd"]["avail_gib"]))
-        if d["usb"]:
-            lines.append("- **USB drive:** %s of %s GiB used (%s), %s GiB free%s" % (
-                d["usb"]["used_gib"], d["usb"]["total_gib"], bar_pct(d["usb"]["percent"]), d["usb"]["avail_gib"],
-                "" if d["usb"]["mounted"] else " (NOT mounted)"))
-        lines.append("- **Uptime:** %s, throttled flag %s" % (d["uptime"], d["throttled"]))
-        lines.append("- **Network:** LAN %s, Tailscale %s" % (d["lan_ip"], d["tailscale_ip"]))
-        lines.append("- **Brain:** %s" % brain)
-        return "\n".join(lines)
+        return vitals_readout(d)
+    if n == "get_apps":
+        rows = []
+        for a in d["apps"]:
+            extra = ""
+            if a["backing"]:
+                extra = "; backing: " + ", ".join("%s %s" % (b["name"].replace("immich_", ""), "ok" if b["healthy"] else b["state"])
+                                                for b in a["backing"])
+            rows.append("- **%s** (%s): %s, %s%s. [Open](%s)" % (a["name"], a["desc"], "up" if a["healthy"] else "**DOWN**",
+                                                              a["main"]["status"], extra, a["url"]))
+        return ("**Your apps:** %d of %d healthy (checked in %d ms)\n" % (d["up"], d["total"], d["checked_ms"])) + "\n".join(rows)
     if n == "check_services":
         return "**Services**\n" + "\n".join("- %s: **%s**" % (s["name"], s["state"]) for s in d)
     if n == "get_containers":
@@ -833,7 +1069,7 @@ def summarize(r):
     if n == "restart_container":
         return "Restarted **%s** in %ss. It is now: %s." % (d["name"], d["seconds"], d["status"])
     if n == "get_maid_bot_status":
-        rec = "\n".join("- %s: %s -> %s" % (x["time"][11:16], x["file"], x["dest"].replace(USB + "/", ""))
+        rec = "\n".join("- %s: %s -> %s" % (x["time"][11:16], x["file"], x["dest"].replace("/mnt/usbdata/", ""))
                         for x in d["recent"][:5]) or "- nothing sorted yet"
         return ("**Maid Bot:** %s (%s) since %s\n- Inbox: %s file(s) waiting, Taildrop: %s file(s) waiting\n\n"
                 "**Recently sorted**\n%s" % (d["active"], d["sub"], d["since"], d["inbox_count"], d["taildrop_count"], rec))
@@ -910,12 +1146,24 @@ def recent_context(exclude_id):
     pairs = []
     for i, m in enumerate(rows):
         if m["role"] == "assistant" and i > 0 and rows[i - 1]["role"] == "user" and m["content"].strip():
-            pairs.append({"role": "user", "content": rows[i - 1]["content"][:1500]})
-            pairs.append({"role": "assistant", "content": m["content"][:1500]})
+            pairs.append({"role": "user", "content": rows[i - 1]["content"][:800]})
+            pairs.append({"role": "assistant", "content": m["content"][:800]})
     return pairs[-HISTORY_TURNS * 2:]
 
 
 WRITE_TOOLS = {"remember_fact", "forget_fact", "restart_container"}
+
+
+def classify(text, calls):
+    """write | lookup (instant readout, no LLM) | judge (live data + LLM) | advice (LLM + quiet context) | chat (LLM)"""
+    names = {c[0] for c in calls}
+    if names & WRITE_TOOLS:
+        return "write"
+    if JUDGE_RE.search(text):
+        return "judge" if calls else "chat"
+    if ADVICE_RE.search(text):
+        return "advice"
+    return "lookup" if calls else "chat"
 
 
 def respond(text):
@@ -927,61 +1175,81 @@ def respond(text):
         return
     user_id = save_message("user", text)
     yield {"type": "start", "user_id": user_id}
-    calls = plan_tools(text)
-    results = []
-    for name, args in calls:
-        yield {"type": "tool_start", "name": name, "args": args}
-        r = dispatch(name, args, settings)
-        r["summary"] = summarize(r)
-        results.append(r)
-        yield {"type": "tool", "result": r}
-    answer = ""
-    if results:
-        readout = "\n\n".join(r["summary"] for r in results)
-        answer = readout
-        yield {"type": "delta", "text": readout}
-    stats = None
-    need_llm = not results or not all(r["name"] in WRITE_TOOLS for r in results)
-    if need_llm:
-        msgs = [{"role": "system", "content": build_system(settings)}] + recent_context(user_id)
-        if results:
-            live = "\n\n".join(r["summary"] for r in results)
-            msgs.append({"role": "user", "content": text + "\n\nLIVE PI DATA (exact values, fetched just now):\n" + live +
-                         "\n\nThis verified readout is already shown to " + OWNER + " above your reply. Add a brief, warm "
-                         "takeaway in 1-3 sentences (for example whether anything looks concerning, or what to do "
-                         "next). Do not repeat the list and never state a number that is not in LIVE PI DATA."})
-            limit = min(int(settings["num_predict"]), 120)
+    answer, results, stats, saved = "", [], None, False
+
+    def tools_saved():
+        out = [{"name": r["name"], "args": r["args"], "ok": r["ok"], "error": r.get("error"),
+                "data": r.get("data")} for r in results]
+        for t in out:  # keep DB rows small
+            if len(json.dumps(t["data"], default=str)) > 20000:
+                t["data"] = {"truncated": True}
+        return out or None
+
+    try:
+        calls = plan_tools(text)
+        mode = classify(text, calls)
+        if mode == "advice":  # the app list goes in as quiet background, never as a status dump
+            calls = [c for c in calls if c[0] not in ("get_apps", "get_containers", "browse_usb_files")]
+        for name, args in calls:
+            yield {"type": "tool_start", "name": name, "args": args}
+            r = dispatch(name, args, settings)
+            r["summary"] = summarize(r)
+            if name == "get_pi_vitals" and r["ok"] and mode == "lookup":
+                r["summary"] = vitals_readout(r["data"], wants_from_text(text))
+            results.append(r)
+            yield {"type": "tool", "result": r}
+        if mode in ("lookup", "write"):  # instant, exact readout; no model needed
+            answer = "\n\n".join(r["summary"] for r in results)
+            yield {"type": "delta", "text": answer}
         else:
-            msgs.append({"role": "user", "content": text + "\n\n(No live Pi data was fetched for this message, so do not "
-                         "state or list any live system values such as temperatures, RAM, disk, containers or services. "
-                         "Just answer this message.)"})
+            msgs = [{"role": "system", "content": build_system(settings)}] + recent_context(user_id)
             limit = None
-        prefix = "\n\n" if answer else ""
-        try:
+            if mode == "judge":
+                live = "\n".join(compact_kv(r) for r in results)
+                content = (text + "\n\nLIVE PI DATA (exact values, fetched just now):\n" + live +
+                           "\n\nAnswer the question directly in 2-4 sentences using LIVE PI DATA. Values marked normal or "
+                           "healthy ARE fine, so say so plainly; only raise a concern if the data shows one. Speak to " + OWNER + " "
+                           "as 'you'. Never state a number that is not in LIVE PI DATA.")
+                limit = min(int(settings["num_predict"]), 200)
+            elif mode == "advice":
+                live = "\n".join(compact_kv(r) for r in results)
+                content = (text + "\n\nBACKGROUND (do not list statuses): " + apps_background() +
+                           ("\nLIVE PI DATA:\n" + live if live else "") +
+                           "\n\nAnswer the actual question with specific, practical suggestions and a short reason for each. "
+                           "Speak to " + OWNER + " as 'you'. You cannot install anything yourself, so tell him what he would add.")
+            else:
+                content = (text + "\n\n(No live Pi data was fetched for this message, so do not state or list any live "
+                           "system values such as temperatures, RAM, disk, containers or services. Just answer this message.)")
+            msgs.append({"role": "user", "content": content})
             first = True
-            for piece in stream_llm(msgs, settings, limit):
-                if isinstance(piece, dict):
-                    stats = piece
-                    continue
-                if first and prefix:
-                    piece = prefix + piece.lstrip()
-                    first = False
-                elif first:
-                    piece = piece.lstrip()
-                    first = False
-                answer += piece
-                yield {"type": "delta", "text": piece}
-        except Exception as e:  # noqa: BLE001
-            msg = ("\n\n" if answer else "") + "_My local brain (Ollama) didn't answer: %s_" % str(e)[:200]
-            answer += msg
-            yield {"type": "delta", "text": msg}
-    tools_saved = [{"name": r["name"], "args": r["args"], "ok": r["ok"], "error": r.get("error"),
-                    "data": r.get("data")} for r in results]
-    for t in tools_saved:  # keep DB rows small
-        if len(json.dumps(t["data"], default=str)) > 20000:
-            t["data"] = {"truncated": True}
-    aid = save_message("assistant", answer.strip(), tools_saved or None)
-    yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results]}
+            gen = stream_llm(msgs, settings, limit)
+            try:
+                for piece in gen:
+                    if isinstance(piece, dict):
+                        stats = piece
+                        continue
+                    if first:
+                        piece = piece.lstrip()
+                        first = False
+                    answer += piece
+                    yield {"type": "delta", "text": piece}
+            except GeneratorExit:
+                raise
+            except Exception as e:  # noqa: BLE001
+                msg = ("\n\n" if answer else "") + "_My local brain (Ollama) didn't answer: %s_" % str(e)[:200]
+                answer += msg
+                yield {"type": "delta", "text": msg}
+            finally:
+                gen.close()
+        aid = save_message("assistant", answer.strip(), tools_saved())
+        saved = True
+        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results]}
+    finally:
+        if not saved and answer.strip():  # client left mid-stream: keep what was already shown
+            try:
+                save_message("assistant", answer.strip() + "\n\n_(reply interrupted)_", tools_saved())
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def warm_model(settings=None):
@@ -1109,11 +1377,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"memories": list_memories_db(q.get("q", [""])[0].strip() or None)})
                 if p == "/api/settings":
                     return self._json({"settings": get_settings(), "base_persona": BASE_PERSONA,
-                                       "permissions": PERMS, "defaults": DEFAULT_SETTINGS, "owner": OWNER, "device": DEVICE,
-                                       "extra_root": EXTRA_LABEL if EXTRA_ROOT else None, "hub": [
-                                           {"name": a, "url": b, "desc": c} for a, b, c in HUB_LINKS]})
-                if p == "/api/hub":
-                    return self._json(get_hub())
+                                       "permissions": PERMS, "defaults": DEFAULT_SETTINGS, "version": VERSION})
+                if p == "/api/apps":
+                    return self._json(get_apps())
                 if p == "/api/tailscale":
                     return self._json(get_tailnet_status())
                 if p == "/api/files":
@@ -1128,6 +1394,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not found"}, 404)
 
             if method == "POST":
+                if p == "/api/files/upload":
+                    return self._upload(q)
+                if p == "/api/files/mkdir":
+                    b = self._body()
+                    return self._json(make_folder(b.get("root", ""), b.get("path", ""), b.get("name", "")), 201)
                 if p == "/api/chat/stream":
                     return self._stream(self._body().get("message", ""))
                 if p == "/api/chat":
@@ -1176,12 +1447,51 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not found"}, 404)
         except KeyError as e:
             return self._json({"error": str(e).strip("'\"")}, 404)
+        except ReadOnlyError as e:
+            return self._json({"error": str(e)}, 403)
+        except FileExistsError:
+            return self._json({"error": "a file or folder with that name already exists"}, 409)
         except (ValueError, PermissionError, FileNotFoundError) as e:
             return self._json({"error": str(e)}, 400)
         except (BrokenPipeError, ConnectionResetError):
             return None
         except Exception as e:  # noqa: BLE001
             return self._json({"error": str(e)[:300]}, 500)
+
+    def _upload(self, q):
+        root = q.get("root", ["usb-files"])[0]
+        rel = q.get("path", [""])[0]
+        ctype = self.headers.get("Content-Type") or ""
+        try:
+            length = int(self.headers.get("Content-Length"))
+        except (TypeError, ValueError):
+            length = None
+        if ctype.lower().startswith("multipart/form-data"):
+            _writable_dir(root, rel)   # reject read-only/traversal before reading the body
+            if length is None or length > MULTIPART_MAX:
+                raise ValueError("multipart uploads are limited to 32 MB; use raw upload for bigger files")
+            raw = self.rfile.read(length)
+            msg = BytesParser(policy=EMAIL_HTTP).parsebytes(b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + raw)
+            saved = []
+            for part in msg.iter_parts():
+                fn = part.get_filename()
+                if not fn:
+                    continue
+                data = part.get_payload(decode=True) or b""
+                pos = [0]
+
+                def rd(n, data=data, pos=pos):
+                    chunk = data[pos[0]:pos[0] + n]
+                    pos[0] += len(chunk)
+                    return chunk
+                saved.append(save_upload(root, rel, os.path.basename(fn.replace("\\", "/")), rd, len(data)))
+            if not saved:
+                raise ValueError("no file in upload")
+        else:
+            saved = [save_upload(root, rel, q.get("name", [""])[0] or self.headers.get("X-File-Name", ""),
+                                 self.rfile.read, length)]
+        print("upload | %s/%s | %s" % (root, rel, ", ".join("%s (%d B)" % (x["name"], x["size"]) for x in saved)), flush=True)
+        return self._json({"root": root, "dir": rel, "saved": saved}, 201)
 
     def _download(self, root, rel):
         base, real = _jail(root, rel)

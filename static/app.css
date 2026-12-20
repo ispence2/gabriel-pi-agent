@@ -254,3 +254,35 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;heigh
 .row.file .row-main{flex:1}
 .hero-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
 .hero .row-main{min-width:0}
+
+/* ---------- v1.2.0: 4 tabs + Settings gear, Files uploads, System app list */
+.tabbar{grid-template-columns:repeat(4,1fr)}
+.tab{font-size:10.5px;min-height:50px}
+.tab svg{width:23px;height:23px}
+.icon-btn.on{background:var(--gold-soft)}
+.icon-btn svg{width:22px;height:22px}
+.seg.seg2{grid-template-columns:repeat(2,1fr)}
+.sp{margin-top:10px}
+.dot.inline{display:inline-block;margin-right:6px;vertical-align:middle}
+.file-actions{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 12px}
+.file-actions .btn svg{width:16px;height:16px}
+.upload-progress{background:var(--surface);border:1px solid var(--gold-line);border-radius:14px;padding:10px 14px;margin-bottom:12px}
+.upload-progress .meter-top b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:8px}
+.app-row{padding:2px 0 12px}
+.app-row>.row{min-height:60px;justify-content:flex-start}
+.app-title{display:flex;align-items:center;gap:8px}
+.app-btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:0 14px}
+.app-btns .btn{text-decoration:none;min-width:0}
+.backing{margin:10px 14px 0;border:1px solid var(--line);border-radius:12px;background:var(--surface2);overflow:hidden}
+.backing summary{list-style:none;display:flex;justify-content:space-between;align-items:center;min-height:40px;padding:0 12px;font-size:13px;color:var(--text2);cursor:pointer}
+.backing summary::-webkit-details-marker{display:none}
+.backing[open] summary .chev-r{transform:rotate(90deg)}
+.backing .row{min-height:52px;padding:6px 10px 6px 12px;border-top:1px solid var(--line)}
+.backing .row-l{font-size:13.5px}
+.backing .mini-btns .btn{padding:0 9px;font-size:12.5px;min-height:32px}
+
+@media (max-width:430px){.chips{gap:6px}.chip{flex:1 1 auto;justify-content:center;padding:0 8px;font-size:13.5px}.chip svg{display:none}}
+.file-actions{display:grid;grid-template-columns:repeat(3,1fr)}
+.file-actions.two{grid-template-columns:1fr 1fr}
+.file-actions .btn{padding:0 6px;font-size:13px;min-width:0;white-space:nowrap}
+@media (max-width:430px){.file-actions .btn svg{display:none}}
