@@ -2,10 +2,13 @@
 """Gabriel - a private local AI agent whose home and body is a Raspberry Pi 5 (8 GB).
 
 Stdlib only: ThreadingHTTPServer + sqlite3 + urllib. Binds to 127.0.0.1:8888 and is
-published on the tailnet by Tailscale Serve at $GABRIEL_TS_BASE (and :8889 for older Home Screen
-shortcuts). v1.2: one place per job - Chat, Files, System, Memory, Settings.
+published on the tailnet by Tailscale Serve at $GABRIEL_TS_BASE (and :8889 for
+older Home Screen shortcuts). v1.2.0: one place per job - Chat, Files, System, Memory, Settings.
+v2.0.0: native Ollama tool-calling agent loop, live web search/fetch (SSRF-guarded), SQLite FTS5 knowledge base.
 """
+import html
 import http.client
+import ipaddress
 import json
 import mimetypes
 import socket
@@ -18,14 +21,18 @@ import time
 import urllib.error
 import urllib.request
 import shutil
+import ssl
+import urllib.parse
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from email.parser import BytesParser
 from email.policy import HTTP as EMAIL_HTTP
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "1.2.1"
+VERSION = "2.0.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -51,6 +58,8 @@ PERMS = {
     "docker_restart": "Restart a Docker container when you ask by exact name",
     "usb_and_maidbot": "Browse USB files (jailed to /mnt/usbdata/files and /mnt/usbdata/media) and read Maid Bot status",
     "memory_write": "Save and forget memories when you say 'remember ...' or 'forget ...'",
+    "web_access": "Web Search & Fetch: search the web (DuckDuckGo) and read public pages; private, local and Tailnet addresses are always blocked",
+    "knowledge": "Search and save notes in Gabriel's knowledge base (study notes, learned facts, indexed USB docs)",
 }
 TOOL_PERM = {
     "get_pi_vitals": "pi_vitals", "check_services": "pi_vitals", "get_tailnet_status": "pi_vitals",
@@ -61,7 +70,7 @@ TOOL_PERM = {
     "list_memories": None,
 }
 DEFAULT_SETTINGS = {
-    "model": "llama3.2:3b",
+    "model": "qwen2.5:3b",
     "temperature": 0.6,
     "num_ctx": 4096,
     "num_predict": 384,
@@ -99,19 +108,33 @@ BASE_PERSONA = (
     "- " + PI5_GUIDE + "\n"
     "- Use short markdown (bold, short lists) when it helps."
 )
+AGENT_PERSONA = (
+    "You are Gabriel, __OWNER__'s private AI agent, named after the angel Gabriel, God's messenger. You are warm, calm, "
+    "faithful, clear and direct. You live on __DEVICE__, an 8 GB Raspberry Pi 5 with a 512 GB USB drive at /mnt/usbdata, "
+    "and you run fully locally with a small model, so keep answers concise and honest. Speak to __OWNER__ as 'you'.\n"
+    "TOOLS: call a tool only when you need live Pi data, a web lookup, or __OWNER__'s saved knowledge. If a question needs "
+    "several kinds of live data, call every tool needed (you may call more than one at once). Answer advice, opinion "
+    "and general-knowledge questions directly WITHOUT tools. For current events, versions, prices or facts you are not sure "
+    "of, use web_search (then fetch_page if needed); search each part of a two-part question separately and cite source URLs. "
+    "When __OWNER__ mentions his notes, studies, lore or knowledge base, use kb_search (not web_search). Only restart a container "
+    "when __OWNER__ explicitly asks. Live values in earlier messages are stale: call tools again for current status. If fetch_page "
+    "is blocked, say private, local and Tailnet addresses are blocked on purpose for safety; suggest no workaround. Never invent live numbers; "
+    "only state values and statuses a tool returned in this turn.\n"
+    "You CANNOT run shell commands, install or remove apps, schedule tasks or reminders, send messages, or change settings. "
+    "If asked, say so plainly and suggest what __OWNER__ can do.\n"
+    "ALREADY INSTALLED on the Pi (never recommend these or their equivalents): Immich (photos), Jellyfin (media), "
+    "Vaultwarden (passwords), Home Assistant (smart home), AdGuard Home (DNS ad blocking), Maid Bot (file sorter), "
+    "Tailscale/Taildrop, Docker, Ollama (you). For app suggestions, name NEW lightweight self-hosted Docker apps with a "
+    "one-line reason each.\n"
+    "Pi 5 facts: under 70°C is normal, soft throttle ~80°C, hard limit 85°C; throttled 0x0 = never throttled; a few GiB "
+    "of RAM available and some swap use is healthy; a disk with more than 20% free is healthy. Say 'normal' when values are normal.\n"
+    "Use short markdown (bold, short lists) when it helps."
+)
 SEED_MEMORIES = [
     "__OWNER__ is my owner; I am his private AI agent, Gabriel.",
     "I live on __DEVICE__, an 8 GB Raspberry Pi 5 with a 512 GB USB drive mounted at /mnt/usbdata.",
     "__DEVICE__ runs __OWNER__'s Docker homelab apps, Tailscale HTTPS, Taildrop, and Maid Bot (which auto-sorts files dropped on the USB drive).",
 ]
-
-
-def _fill(t):
-    return t.replace("__OWNER__", OWNER).replace("__DEVICE__", DEVICE)
-
-
-BASE_PERSONA = _fill(BASE_PERSONA)
-SEED_MEMORIES = [_fill(m) for m in SEED_MEMORIES]
 # ----------------------------------------------------------------------------- database
 
 def db():
@@ -132,6 +155,18 @@ def init_db():
               id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL,
               created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS knowledge(
+              id INTEGER PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL, path TEXT, tags TEXT,
+              content TEXT NOT NULL, created_at TEXT, updated_at TEXT);
+            CREATE UNIQUE INDEX IF NOT EXISTS knowledge_path ON knowledge(path) WHERE path IS NOT NULL;
+            CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(title, tags, content, content='knowledge', content_rowid='id');
+            CREATE TRIGGER IF NOT EXISTS knowledge_ai AFTER INSERT ON knowledge BEGIN
+              INSERT INTO knowledge_fts(rowid, title, tags, content) VALUES (new.id, new.title, new.tags, new.content); END;
+            CREATE TRIGGER IF NOT EXISTS knowledge_ad AFTER DELETE ON knowledge BEGIN
+              INSERT INTO knowledge_fts(knowledge_fts, rowid, title, tags, content) VALUES ('delete', old.id, old.title, old.tags, old.content); END;
+            CREATE TRIGGER IF NOT EXISTS knowledge_au AFTER UPDATE ON knowledge BEGIN
+              INSERT INTO knowledge_fts(knowledge_fts, rowid, title, tags, content) VALUES ('delete', old.id, old.title, old.tags, old.content);
+              INSERT INTO knowledge_fts(rowid, title, tags, content) VALUES (new.id, new.title, new.tags, new.content); END;
             """
         )
         if not c.execute("SELECT 1 FROM settings WHERE key='_seeded'").fetchone():
@@ -591,7 +626,7 @@ def _cinfo(cmap, name):
 
 
 def get_apps():
-    """The single registry of the 5 active apps: live port probe + container health (System tab + chat tool)."""
+    """The single registry of the owner's 5 active apps: live port probe + container health (System tab + chat tool)."""
     t0 = time.time()
     fut = APP_POOL.submit(get_containers)
     probes = list(APP_POOL.map(lambda a: _probe(a[4]), APPS))
@@ -638,7 +673,6 @@ def get_tailnet_status():
             "taildrop": {"path": MAID_DIRS["taildrop"], "waiting": _count_files(MAID_DIRS["taildrop"])}}
 
 
-# Third, strictly read-only root (shown as "Lore Bibles" in the UI); point it at any notes folder.
 EXTRA_ROOT = os.environ.get("GABRIEL_EXTRA_ROOT", os.path.expanduser("~/lore-bibles"))
 FILE_ROOTS = {"usb-files": USB + "/files", "media": USB + "/media", "lore-bibles": EXTRA_ROOT}
 INLINE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".pdf", ".txt", ".md", ".log", ".json", ".csv",
@@ -973,7 +1007,7 @@ def vitals_readout(d, want=None):
     usb = "- **USB drive:** " + disk_text(d["usb"])
     if want:
         order = [("temp", cpu), ("ram", ram), ("swap", swap), ("cpu", load), ("usb", usb), ("sd", sd)]
-        lines = ["**BlackPi2** (live, %s)" % d["sampled_at"][11:19]] + [ln for k, ln in order if k in want]
+        lines = ["**" + DEVICE + "** (live, %s)" % d["sampled_at"][11:19]] + [ln for k, ln in order if k in want]
         if "temp" in want:
             lines.append("- **Throttling:** " + throttle_text(d["throttled"]))
         return "\n".join(lines)
@@ -992,7 +1026,7 @@ def vitals_readout(d, want=None):
         flags.append("USB drive is NOT mounted")
     if d["throttled"] not in (None, "0x0"):
         flags.append("throttling flag is " + str(d["throttled"]))
-    lines = ["**BlackPi2 vitals** (live, %s)" % d["sampled_at"], cpu, load, ram, swap, sd, usb,
+    lines = ["**" + DEVICE + " vitals** (live, %s)" % d["sampled_at"], cpu, load, ram, swap, sd, usb,
              "- **Uptime:** %s, throttling %s" % (d["uptime"], throttle_text(d["throttled"])),
              "- **Network:** LAN %s, Tailscale %s" % (d["lan_ip"], d["tailscale_ip"]),
              "- **Brain:** %s" % brain,
@@ -1151,23 +1185,739 @@ def recent_context(exclude_id):
     return pairs[-HISTORY_TURNS * 2:]
 
 
-WRITE_TOOLS = {"remember_fact", "forget_fact", "restart_container"}
+# ----------------------------------------------------------------------------- v2.0 Phase 2: web search & page fetch (stdlib only)
+
+WEB_UA_LYNX = "Lynx/2.9.0dev.12 libwww-FM/2.14 SSL-MM/1.4.1"   # DDG Lite serves plain HTML to text browsers
+WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+WEB_TIMEOUT = 10
+FETCH_CAP = 512 * 1024
+BLOCKED_NETS = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+    "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+    "::/128", "::1/128", "::ffff:0:0/96", "64:ff9b::/96", "100::/64", "2001:db8::/32", "fc00::/7", "fe80::/10", "ff00::/8")]
 
 
-def classify(text, calls):
-    """write | lookup (instant readout, no LLM) | judge (live data + LLM) | advice (LLM + quiet context) | chat (LLM)"""
-    names = {c[0] for c in calls}
-    if names & WRITE_TOOLS:
-        return "write"
-    if JUDGE_RE.search(text):
-        return "judge" if calls else "chat"
-    if ADVICE_RE.search(text):
-        return "advice"
-    return "lookup" if calls else "chat"
+def _strip_tags(s):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+
+
+def _unwrap_ddg(href):
+    href = html.unescape(href or "")
+    if href.startswith("//"):
+        href = "https:" + href
+    u = urlparse(href)
+    if u.netloc.endswith("duckduckgo.com") and u.path.startswith("/l/"):
+        target = parse_qs(u.query).get("uddg", [""])[0]
+        if target:
+            return target
+    return href
+
+
+def _parse_ddg_lite(body, n):
+    out = []
+    for m in re.finditer(r"<a[^>]+href=\"([^\"]+)\"[^>]*class='result-link'[^>]*>(.*?)</a>(.*?)(?=class='result-link'|$)", body, re.S):
+        href, title, rest = m.group(1), m.group(2), m.group(3)
+        url = _unwrap_ddg(href)
+        if not url.startswith(("http://", "https://")) or "duckduckgo.com/y.js" in url:
+            continue  # skip ads
+        sn = re.search(r"class='result-snippet'>(.*?)</td>", rest, re.S)
+        out.append({"title": _strip_tags(title)[:200], "url": url, "snippet": _strip_tags(sn.group(1))[:400] if sn else ""})
+        if len(out) >= n:
+            break
+    return out
+
+
+def _ddg_lite(query, n):
+    data = urllib.parse.urlencode({"q": query, "kl": "us-en"}).encode()
+    req = urllib.request.Request("https://lite.duckduckgo.com/lite/", data=data, headers={
+        "User-Agent": WEB_UA_LYNX, "Content-Type": "application/x-www-form-urlencoded", "Accept": "text/html"})
+    with urllib.request.urlopen(req, timeout=WEB_TIMEOUT) as f:
+        status, body = f.status, f.read(FETCH_CAP).decode("utf-8", "replace")
+    if status != 200 or "anomaly" in body.lower():
+        raise RuntimeError("DuckDuckGo asked for a bot check (HTTP %s)" % status)
+    return _parse_ddg_lite(body, n)
+
+
+def _ddg_lite_curl(query, n):
+    rc, out, err = run(["curl", "-s", "--max-time", str(WEB_TIMEOUT), "--max-filesize", str(FETCH_CAP), "-A", WEB_UA,
+                        "--data-urlencode", "q=" + query, "https://lite.duckduckgo.com/lite/"], WEB_TIMEOUT + 2)
+    if rc != 0 or "anomaly" in out.lower():
+        raise RuntimeError("DuckDuckGo (curl) failed or asked for a bot check")
+    return _parse_ddg_lite(out, n)
+
+
+def _marginalia(query, n):
+    req = urllib.request.Request("https://api.marginalia.nu/public/search/%s?count=%d" % (urllib.parse.quote(query), n),
+                                 headers={"User-Agent": WEB_UA})
+    with urllib.request.urlopen(req, timeout=WEB_TIMEOUT) as f:
+        d = json.loads(f.read(FETCH_CAP).decode("utf-8", "replace"))
+    return [{"title": (x.get("title") or "")[:200], "url": x.get("url"), "snippet": _strip_tags(x.get("description") or "")[:400]}
+            for x in d.get("results", [])[:n] if x.get("url")]
+
+
+def web_search(query, max_results=5):
+    query = re.sub(r"\s+", " ", str(query or "")).strip()[:300]
+    if not query:
+        raise ValueError("empty search query")
+    n = max(1, min(8, int(max_results or 5)))
+    errors = []
+    for engine, fn in (("duckduckgo", _ddg_lite), ("duckduckgo-curl", _ddg_lite_curl), ("marginalia", _marginalia)):
+        try:
+            res = fn(query, n)
+            if res:
+                return {"query": query, "engine": engine, "count": len(res), "results": res}
+            errors.append(engine + ": no results")
+        except Exception as e:  # noqa: BLE001
+            errors.append("%s: %s" % (engine, str(e)[:120]))
+    return {"query": query, "engine": None, "count": 0, "results": [], "errors": errors}
+
+
+def _ip_blocked(ip):
+    a = ipaddress.ip_address(ip.split("%")[0])
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    return (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast or a.is_reserved or a.is_unspecified
+            or any(a in n for n in BLOCKED_NETS if n.version == a.version))
+
+
+def _vet_url(url):
+    u = urlparse(str(url or "").strip())
+    if u.scheme not in ("http", "https"):
+        raise PermissionError("only http and https URLs can be fetched")
+    host = u.hostname
+    if not host:
+        raise ValueError("URL has no host")
+    if host.lower() in ("localhost",) or host.lower().endswith((".local", ".localhost", ".internal", ".ts.net", ".lan", ".home.arpa")):
+        raise PermissionError("blocked: %s is a private/local hostname" % host)
+    port = u.port or (443 if u.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        raise ValueError("could not resolve %s" % host)
+    ips = sorted({i[4][0] for i in infos})
+    bad = [ip for ip in ips if _ip_blocked(ip)]
+    if bad or not ips:
+        raise PermissionError("blocked: %s resolves to a private/loopback/link-local/Tailscale address (%s)" % (host, ", ".join(bad[:3])))
+    return u, host, port, ips[0]
+
+
+class _PinnedHTTPS(http.client.HTTPSConnection):
+    """HTTPS to a pre-vetted IP (no second DNS lookup = no DNS-rebinding), still verifying the real hostname's cert."""
+    def __init__(self, ip, host, port, timeout):
+        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+        self._ip = ip
+
+    def connect(self):
+        sock = socket.create_connection((self._ip, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PinnedHTTP(http.client.HTTPConnection):
+    def __init__(self, ip, host, port, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self._ip = ip
+
+    def connect(self):
+        self.sock = socket.create_connection((self._ip, self.port), self.timeout)
+
+
+class _TextExtractor(HTMLParser):
+    SKIP = {"script", "style", "nav", "noscript", "svg", "header", "footer", "form", "iframe", "template", "aside", "button", "select"}
+    BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "table", "ul", "ol", "pre", "blockquote", "dd", "dt"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.skip, self.parts, self.title, self._in_title = 0, [], "", False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skip += 1
+        elif tag == "title":
+            self._in_title = True
+        if tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in ("br", "hr"):
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self.skip:
+            self.skip -= 1
+        elif tag == "title":
+            self._in_title = False
+        if tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+        elif not self.skip:
+            self.parts.append(data)
+
+    def text(self):
+        t = "".join(self.parts)
+        t = re.sub(r"[ \t\r\f\v]+", " ", t)
+        t = re.sub(r"\n\s*\n+", "\n\n", re.sub(r" *\n *", "\n", t))
+        return t.strip()
+
+
+def fetch_page(url, max_chars=5000):
+    max_chars = max(500, min(20000, int(max_chars or 5000)))
+    cur = str(url or "").strip()
+    for _hop in range(4):
+        u, host, port, ip = _vet_url(cur)
+        cls = _PinnedHTTPS if u.scheme == "https" else _PinnedHTTP
+        conn = cls(ip, host, port, WEB_TIMEOUT)
+        path = (u.path or "/") + ("?" + u.query if u.query else "")
+        try:
+            conn.request("GET", path, headers={"User-Agent": WEB_UA, "Accept": "text/html,text/plain;q=0.9,*/*;q=0.5",
+                                               "Accept-Language": "en-US,en;q=0.8", "Accept-Encoding": "identity"})
+            resp = conn.getresponse()
+            if resp.status in (301, 302, 303, 307, 308) and resp.getheader("Location"):
+                cur = urllib.parse.urljoin(cur, resp.getheader("Location"))
+                continue
+            if resp.status >= 400:
+                raise RuntimeError("HTTP %d from %s" % (resp.status, host))
+            ctype = (resp.getheader("Content-Type") or "").lower()
+            raw = resp.read(FETCH_CAP)
+        finally:
+            conn.close()
+        if ctype and not any(x in ctype for x in ("text/", "html", "xml", "json")):
+            raise ValueError("not a text page (%s)" % ctype.split(";")[0])
+        m = re.search(r"charset=([\w-]+)", ctype)
+        body = raw.decode(m.group(1) if m else "utf-8", "replace")
+        if "html" in ctype or "<html" in body[:2000].lower():
+            p = _TextExtractor()
+            try:
+                p.feed(body)
+                p.close()
+            except Exception:  # noqa: BLE001
+                pass
+            title, text = re.sub(r"\s+", " ", p.title).strip(), p.text()
+        else:
+            title, text = "", body.strip()
+        return {"url": cur, "host": host, "title": title[:200], "text": text[:max_chars],
+                "chars": len(text), "truncated": len(text) > max_chars}
+    raise RuntimeError("too many redirects")
+
+# ----------------------------------------------------------------------------- v2.0 Phase 3: knowledge base (SQLite FTS5)
+
+KB_ROOTS = ((USB + "/files", "usb"), (EXTRA_ROOT, "lore-bible"))
+KB_EXT = {".txt", ".md", ".pdf", ".docx"}
+KB_TEXT_CAP = 20000          # chars of text kept per document
+KB_MAX_FILE = {".txt": 2 * 1024 ** 2, ".md": 2 * 1024 ** 2, ".pdf": 10 * 1024 ** 2, ".docx": 10 * 1024 ** 2}
+KB_PDF_PAGES = 30
+KB_MAX_DOCS = 600
+KB_SKIP_DIRS = {"taildrop", "Inbox", "Archives-Installers", "images", "node_modules", ".git"}
+KB_SKIP_DIR_PREFIXES = ("Previous USB contents",)  # pre-format backups (personal laptop files) stay out of the KB
+
+
+def kb_excluded_path(path):
+    """True if any folder component of path is an excluded backup folder."""
+    return any(part.startswith(KB_SKIP_DIR_PREFIXES) for part in str(path or "").split(os.sep)[:-1])
+KB_SOURCES = ("learned", "web", "usb-doc", "note")
+KB_LOCK = threading.Lock()
+STOPWORDS = set("a an and are as at be by can do does for from how i in is it me my of on or please search show tell that the "
+                "this to use uses used what when where which who why with you your about knowledge base kb note notes find look up".split())
+
+
+def _kb_row(r, full=False):
+    d = dict(r)
+    if not full:
+        c = d.pop("content", "") or ""
+        d["preview"] = re.sub(r"\s+", " ", c[:220]).strip()
+        d["chars"] = len(c)
+    return d
+
+
+def kb_save(title, content, tags="", source="learned", path=None):
+    title = re.sub(r"\s+", " ", str(title or "")).strip()[:200]
+    content = str(content or "").strip()[:KB_TEXT_CAP]
+    if not title or not content:
+        raise ValueError("a knowledge note needs a title and content")
+    tags = ",".join(t.strip().lower() for t in re.split(r"[,#]", str(tags or "")) if t.strip())[:300]
+    source = source if source in KB_SOURCES else "learned"
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    with db() as c:
+        row = c.execute("SELECT id FROM knowledge WHERE path=?", (path,)).fetchone() if path else None
+        if row:
+            c.execute("UPDATE knowledge SET title=?, source=?, tags=?, content=?, updated_at=? WHERE id=?",
+                      (title, source, tags, content, now, row["id"]))
+            return {"id": row["id"], "title": title, "updated": True}
+        cur = c.execute("INSERT INTO knowledge(title, source, path, tags, content, created_at, updated_at) VALUES(?,?,?,?,?,?,?)",
+                        (title, source, path, tags, content, now, now))
+        return {"id": cur.lastrowid, "title": title, "updated": False}
+
+
+def fts_query(q):
+    """Turn any user text into a safe FTS5 query: quoted terms OR'ed (BM25 ranks docs matching more terms higher)."""
+    words = re.findall(r"\w+", str(q or "").lower(), re.UNICODE)
+    keep = [w for w in words if w not in STOPWORDS] or words
+    seen, terms = set(), []
+    for w in keep:
+        if w not in seen:
+            seen.add(w)
+            terms.append('"%s"' % w.replace('"', ""))
+    return " OR ".join(terms[:12])
+
+
+def kb_search(query, limit=5, source=None):
+    limit = max(1, min(50, int(limit or 5)))
+    fq = fts_query(query)
+    with db() as c:
+        if not fq:
+            sql = "SELECT id, title, source, tags, path, updated_at, substr(content,1,240) AS snippet FROM knowledge"
+            args = []
+            if source:
+                sql += " WHERE source=?"
+                args.append(source)
+            rows = c.execute(sql + " ORDER BY updated_at DESC LIMIT ?", args + [limit])
+        else:
+            sql = ("SELECT k.id, k.title, k.source, k.tags, k.path, k.updated_at, "
+                   "snippet(knowledge_fts, 2, '', '', ' … ', 24) AS snippet, bm25(knowledge_fts, 5.0, 3.0, 1.0) AS score "
+                   "FROM knowledge_fts JOIN knowledge k ON k.id = knowledge_fts.rowid WHERE knowledge_fts MATCH ?")
+            args = [fq]
+            if source:
+                sql += " AND k.source=?"
+                args.append(source)
+            rows = c.execute(sql + " ORDER BY score LIMIT ?", args + [limit])
+        return [dict(r) for r in rows]
+
+
+def kb_get(kid):
+    with db() as c:
+        r = c.execute("SELECT * FROM knowledge WHERE id=?", (int(kid),)).fetchone()
+        if not r:
+            raise KeyError("knowledge note not found")
+        return dict(r)
+
+
+def kb_delete(kid):
+    with db() as c:
+        r = c.execute("SELECT id, title, source FROM knowledge WHERE id=?", (int(kid),)).fetchone()
+        if not r:
+            raise KeyError("knowledge note not found")
+        c.execute("DELETE FROM knowledge WHERE id=?", (int(kid),))
+        return dict(r)
+
+
+def kb_stats():
+    with db() as c:
+        rows = c.execute("SELECT source, COUNT(*) AS n FROM knowledge GROUP BY source").fetchall()
+    by = {r["source"]: r["n"] for r in rows}
+    return {"total": sum(by.values()), "by_source": by}
+
+
+def _docx_text(path):
+    with zipfile.ZipFile(path) as z:
+        xml = z.read("word/document.xml").decode("utf-8", "replace")
+    xml = re.sub(r"</w:p>", "\n", xml)
+    xml = re.sub(r"<w:tab/>", "\t", xml)
+    return html.unescape(re.sub(r"<[^>]+>", "", xml))
+
+
+def _doc_text(path, ext):
+    if ext in (".txt", ".md"):
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read(KB_TEXT_CAP * 2)
+    if ext == ".pdf":
+        rc, out, err = run(["pdftotext", "-q", "-l", str(KB_PDF_PAGES), "-enc", "UTF-8", path, "-"], 60)
+        if rc != 0:
+            raise RuntimeError("pdftotext failed")
+        return out
+    if ext == ".docx":
+        return _docx_text(path)
+    return ""
+
+
+def kb_index_usb():
+    """Index .txt/.md/.pdf/.docx from the USB files and Lore Bibles into the knowledge base (unchanged files are skipped)."""
+    if not KB_LOCK.acquire(blocking=False):
+        raise RuntimeError("an index run is already in progress")
+    t0 = time.time()
+    st = {"scanned": 0, "indexed": 0, "updated": 0, "unchanged": 0, "skipped": 0, "removed": 0, "errors": [], "skipped_files": []}
+    try:
+        with db() as c:
+            known = {r["path"]: r["updated_at"] for r in c.execute("SELECT path, updated_at FROM knowledge WHERE source='usb-doc' AND path IS NOT NULL")}
+        seen = set()
+        for root, kind in KB_ROOTS:
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in KB_SKIP_DIRS
+                                                     and not d.startswith(KB_SKIP_DIR_PREFIXES))
+                for fn in sorted(filenames):
+                    ext = os.path.splitext(fn)[1].lower()
+                    if ext not in KB_EXT or fn.startswith("."):
+                        continue
+                    full = os.path.join(dirpath, fn)
+                    st["scanned"] += 1
+                    if len(seen) >= KB_MAX_DOCS:
+                        st["skipped"] += 1
+                        continue
+                    try:
+                        s = os.stat(full)
+                    except OSError:
+                        continue
+                    if s.st_size > KB_MAX_FILE[ext]:
+                        st["skipped"] += 1
+                        st["skipped_files"].append("%s (%s, too large)" % (os.path.relpath(full, root), human(s.st_size)))
+                        continue
+                    seen.add(full)
+                    mtime = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s.st_mtime))
+                    if known.get(full) == mtime:
+                        st["unchanged"] += 1
+                        continue
+                    try:
+                        text = re.sub(r"[ \t]+", " ", _doc_text(full, ext)).strip()
+                        text = re.sub(r"\n{3,}", "\n\n", text)
+                        if len(text) < 20:
+                            st["skipped"] += 1
+                            st["skipped_files"].append(os.path.relpath(full, root) + " (no extractable text)")
+                            continue
+                        rel = os.path.relpath(dirpath, root)
+                        tags = [kind, ext.lstrip(".")] + ([] if rel == "." else [rel.split(os.sep)[0].lower()])
+                        title = os.path.splitext(fn)[0]
+                        r = kb_save(title, text[:KB_TEXT_CAP], ",".join(tags), "usb-doc", full)
+                        with db() as c:
+                            c.execute("UPDATE knowledge SET updated_at=? WHERE id=?", (mtime, r["id"]))
+                        st["updated" if r["updated"] else "indexed"] += 1
+                    except Exception as e:  # noqa: BLE001
+                        st["errors"].append("%s: %s" % (fn, str(e)[:120]))
+        gone = [p for p in known if (p not in seen and not os.path.exists(p)) or kb_excluded_path(p)]
+        if gone:
+            with db() as c:
+                for p in gone:
+                    c.execute("DELETE FROM knowledge WHERE path=? AND source='usb-doc'", (p,))
+            st["removed"] = len(gone)
+        st["seconds"] = round(time.time() - t0, 1)
+        st["kb"] = kb_stats()
+        st["skipped_files"] = st["skipped_files"][:20]
+        return st
+    finally:
+        KB_LOCK.release()
+
+
+# ----------------------------------------------------------------------------- v2.0 Phase 1: native tool-calling agent
+
+def _fn(name, desc, props=None, req=None):
+    return {"type": "function", "function": {"name": name, "description": desc,
+            "parameters": {"type": "object", "properties": props or {}, "required": req or []}}}
+
+
+AGENT_TOOLS = [
+    _fn("get_vitals", "Live Pi hardware: CPU temperature, throttling, load, RAM, swap, SD and USB free space. Does NOT include app status."),
+    _fn("get_apps", "Live up/down status of __OWNER__'s 5 apps (Immich, Jellyfin, Vaultwarden, Home Assistant, AdGuard Home). Use when asked if apps are up."),
+    _fn("get_container_logs", "Read the most recent log lines of one Docker container.",
+        {"container": {"type": "string", "description": "exact container name, e.g. jellyfin, immich_server, homeassistant, adguardhome, vaultwarden"},
+         "lines": {"type": "integer", "description": "how many lines (default 30)"}}, ["container"]),
+    _fn("restart_container", "Restart one Docker container. ONLY use when __OWNER__ explicitly asks to restart it.",
+        {"container": {"type": "string", "description": "exact container name"}}, ["container"]),
+    _fn("list_files", "List a folder on the Pi's USB storage.",
+        {"root": {"type": "string", "enum": ["usb-files", "media", "lore-bibles"], "description": "usb-files (USB Files), media, or lore-bibles"},
+         "path": {"type": "string", "description": "sub-folder inside the root, empty for the top"}}, ["root"]),
+    _fn("get_maid_status", "Maid Bot (auto file sorter) status, waiting files, and recent moves."),
+    _fn("get_tailnet", "Tailscale devices on __OWNER__'s tailnet (online/offline) and the Taildrop queue."),
+    _fn("web_search", "Search the public web for current information, docs, or facts you are unsure of. Returns titles, URLs and snippets.",
+        {"query": {"type": "string", "description": "search query"}}, ["query"]),
+    _fn("fetch_page", "Read the text of one public web page (for example a URL from web_search results).",
+        {"url": {"type": "string", "description": "full http(s) URL"}}, ["url"]),
+    _fn("kb_search", "Search __OWNER__'s local knowledge base (his saved study notes, learned facts, lore bibles, USB docs). Always use this when he says knowledge base, KB, or my notes.",
+        {"query": {"type": "string", "description": "keywords to search for"}}, ["query"]),
+    _fn("kb_save", "Save a verified fact or study note to the knowledge base so you remember it later. Use when __OWNER__ asks you to save/learn something.",
+        {"title": {"type": "string"}, "content": {"type": "string"}, "tags": {"type": "string", "description": "comma separated"}}, ["title", "content"]),
+    _fn("memory_save", "Save a lasting personal fact or preference about __OWNER__ (only when he shares one or asks you to remember it).",
+        {"content": {"type": "string"}}, ["content"]),
+]
+AGENT_NAMES = {t["function"]["name"] for t in AGENT_TOOLS}
+
+
+def _fill_owner(o):
+    if isinstance(o, str):
+        return o.replace("__OWNER__", OWNER).replace("__DEVICE__", DEVICE)
+    if isinstance(o, list):
+        return [_fill_owner(x) for x in o]
+    if isinstance(o, dict):
+        return {k: _fill_owner(v) for k, v in o.items()}
+    return o
+
+
+BASE_PERSONA = _fill_owner(BASE_PERSONA)
+AGENT_PERSONA = _fill_owner(AGENT_PERSONA)
+SEED_MEMORIES = _fill_owner(SEED_MEMORIES)
+AGENT_TOOLS = _fill_owner(AGENT_TOOLS)
+AGENT_PERM = {"get_vitals": "pi_vitals", "get_tailnet": "pi_vitals", "get_apps": "docker_inspect",
+              "get_container_logs": "docker_inspect", "restart_container": "docker_restart",
+              "list_files": "usb_and_maidbot", "get_maid_status": "usb_and_maidbot",
+              "web_search": "web_access", "fetch_page": "web_access",
+              "kb_search": "knowledge", "kb_save": "knowledge", "memory_save": "memory_write"}
+MAX_TOOL_ROUNDS = 3
+AGENT_HISTORY_TURNS = 2
+RESTART_ASK_RE = re.compile(r"\b(restart|reboot|bounce|relaunch)\b", re.I)
+
+
+def _arg(a, *names, default=""):
+    for n in names:
+        v = a.get(n)
+        if v not in (None, ""):
+            return v
+    return default
+
+
+def run_agent_tool(name, args, settings, user_text):
+    args = args if isinstance(args, dict) else {}
+    if name not in AGENT_NAMES:
+        return {"name": name, "args": args, "ok": False, "error": "unknown tool"}
+    perm = AGENT_PERM.get(name)
+    if perm and not settings.get("perm_" + perm, True):
+        return {"name": name, "args": args, "ok": False, "blocked": True,
+                "error": "%s has turned off the '%s' permission in Settings" % (OWNER, perm)}
+    if name == "restart_container" and not RESTART_ASK_RE.search(user_text or ""):
+        return {"name": name, "args": args, "ok": False, "blocked": True,
+                "error": "not restarted: %s did not explicitly ask for a restart" % OWNER}
+    try:
+        if name == "get_vitals":
+            data = get_pi_vitals()
+        elif name == "get_apps":
+            data = get_apps()
+        elif name == "get_container_logs":
+            data = get_container_logs(str(_arg(args, "container", "name")), int(_arg(args, "lines", default=30) or 30))
+        elif name == "restart_container":
+            data = restart_container(str(_arg(args, "container", "name")))
+        elif name == "list_files":
+            root = str(_arg(args, "root", default="usb-files"))
+            root = {"usb": "usb-files", "files": "usb-files", "usb files": "usb-files", "lore": "lore-bibles",
+                    "lore bibles": "lore-bibles"}.get(root.lower(), root)
+            data = list_files(root, str(_arg(args, "path", default="")))
+        elif name == "get_maid_status":
+            data = get_maid_bot_status()
+        elif name == "get_tailnet":
+            data = get_tailnet_status()
+        elif name == "web_search":
+            data = web_search(str(_arg(args, "query", "q")), 5)
+        elif name == "fetch_page":
+            data = fetch_page(str(_arg(args, "url")), 5000)
+        elif name == "kb_search":
+            data = kb_search(str(_arg(args, "query", "q")), 5)
+        elif name == "kb_save":
+            data = kb_save(_arg(args, "title"), _arg(args, "content", "text"), _arg(args, "tags"), "learned")
+        elif name == "memory_save":
+            data = add_memory(str(_arg(args, "content", "fact")))
+        return {"name": name, "args": args, "ok": True, "data": data}
+    except Exception as e:  # noqa: BLE001
+        return {"name": name, "args": args, "ok": False, "error": str(e)[:300]}
+
+
+def tool_text_for_model(r):
+    """Compact, exact tool output for the model (keeps the 4K context small)."""
+    n, d = r["name"], r.get("data")
+    if not r["ok"]:
+        return "ERROR: " + str(r.get("error") or "failed")
+    if n == "get_vitals":
+        return compact_kv({"name": "get_pi_vitals", "ok": True, "data": d})
+    if n == "get_apps":
+        return compact_kv(r)
+    if n == "get_maid_status":
+        return compact_kv({"name": "get_maid_bot_status", "ok": True, "data": d})
+    if n == "get_container_logs":
+        return "last %d lines of %s:\n%s" % (d["count"], d["name"], "\n".join(x[:200] for x in d["lines"][-25:]))[:1800]
+    if n == "restart_container":
+        return "restarted %s in %ss; now: %s" % (d["name"], d["seconds"], d["status"])
+    if n == "list_files":
+        rows = ["%s/" % e["name"] if e["is_dir"] else "%s (%s)" % (e["name"], human(e["size"])) for e in d["entries"][:40]]
+        return "%s/%s: %d items\n%s" % (d["root"], d["path"], d["count"], "\n".join(rows))
+    if n == "get_tailnet":
+        return "tailnet %s: %d of %d devices online\n%s" % (d["tailnet"], d["online"], d["total"], "\n".join(
+            "%s (%s): %s" % (x["name"], x["os"], "online" if x["online"] else "offline") for x in d["peers"]))
+    if n == "web_search":
+        if not d["results"]:
+            return "no web results (%s)" % "; ".join(d.get("errors") or [])
+        return "\n".join("[%d] %s\n%s\n%s" % (i + 1, x["title"], x["url"], x["snippet"][:260]) for i, x in enumerate(d["results"]))
+    if n == "fetch_page":
+        return "PAGE %s\nTITLE: %s\n%s" % (d["url"], d["title"], d["text"][:2500])
+    if n == "kb_search":
+        if not d:
+            return "no matching knowledge notes"
+        return "\n".join("#%d %s [%s]: %s" % (x["id"], x["title"], x["source"], re.sub(r"\s+", " ", x["snippet"] or "")[:300]) for x in d)
+    if n == "kb_save":
+        return "saved knowledge note #%d: %s" % (d["id"], d["title"])
+    if n == "memory_save":
+        return "saved memory #%d" % d["id"]
+    return json.dumps(d, default=str)[:1500]
+
+
+def tool_summary(r):
+    """Short human line for the UI tool card header."""
+    n, d = r["name"], r.get("data")
+    if not r["ok"]:
+        return r.get("error") or "failed"
+    if n == "web_search":
+        return "%d results via %s" % (d["count"], d["engine"] or "none")
+    if n == "fetch_page":
+        return "%s (%d chars)" % (d["title"] or d["host"], d["chars"])
+    if n == "kb_search":
+        return "%d notes" % len(d)
+    return "live data"
+
+
+def build_agent_system(settings):
+    mems = list_memories_db()
+    parts = [AGENT_PERSONA]
+    if settings.get("persona_addendum", "").strip():
+        parts.append(OWNER + "'s custom instructions:\n" + settings["persona_addendum"].strip())
+    if mems:
+        parts.append("Your saved memories about " + OWNER + ":\n" + "\n".join("- " + m["content"] for m in reversed(mems))[:2500])
+    return "\n\n".join(parts)
+
+
+def _tool_calls_from_text(txt):
+    """Small models sometimes print a tool call as JSON instead of using the native channel."""
+    t = (txt or "").strip()
+    t = re.sub(r"^~~~\w*|^```\w*|~~~$|```$", "", t).strip()
+    if not t.startswith(("{", "[")):
+        return None
+    try:
+        obj = json.loads(t)
+    except ValueError:
+        return None
+    objs = obj if isinstance(obj, list) else [obj]
+    calls = []
+    for o in objs:
+        if not isinstance(o, dict):
+            return None
+        fn = o.get("function") if isinstance(o.get("function"), dict) else o
+        name = fn.get("name")
+        args = fn.get("arguments", fn.get("parameters", {}))
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = {}
+        if name not in AGENT_NAMES:
+            return None
+        calls.append({"function": {"name": name, "arguments": args if isinstance(args, dict) else {}}})
+    return calls or None
+
+
+def agent_round(messages, settings, use_tools=True, num_predict=None):
+    """One streamed /api/chat call. Yields ('delta', text) | ('calls', [..]) | ('stats', {...}) | ('held', text)."""
+    payload = {"model": settings["model"], "messages": messages, "stream": True, "keep_alive": -1,
+               "options": llm_options(settings, num_predict)}
+    if use_tools:
+        payload["tools"] = AGENT_TOOLS
+    req = urllib.request.Request(OLLAMA + "/api/chat", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+    held, holding, started, calls = "", None, False, []
+    with LLM_LOCK:
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            for raw in resp:
+                if not raw.strip():
+                    continue
+                chunk = json.loads(raw.decode())
+                if chunk.get("error"):
+                    raise RuntimeError(chunk["error"])
+                msg = chunk.get("message") or {}
+                if msg.get("tool_calls"):
+                    calls.extend(msg["tool_calls"])
+                txt = msg.get("content", "")
+                if txt:
+                    if holding is None:
+                        held += txt
+                        s = held.lstrip()
+                        if not s:
+                            continue
+                        holding = use_tools and s[0] in "{[~`"
+                        if not holding:
+                            yield ("delta", held)
+                            held = ""
+                    elif holding:
+                        held += txt
+                    else:
+                        yield ("delta", txt)
+                if chunk.get("done"):
+                    ed = chunk.get("eval_duration") or 0
+                    pd = chunk.get("prompt_eval_duration") or 0
+                    yield ("stats", {"eval_count": chunk.get("eval_count"),
+                                     "tok_per_s": round(chunk.get("eval_count", 0) / (ed / 1e9), 2) if ed else None,
+                                     "prompt_tokens": chunk.get("prompt_eval_count"),
+                                     "prompt_s": round(pd / 1e9, 1), "total_s": round((chunk.get("total_duration") or 0) / 1e9, 1),
+                                     "load_s": round((chunk.get("load_duration") or 0) / 1e9, 1)})
+    if not calls and held:
+        parsed = _tool_calls_from_text(held)
+        if parsed:
+            calls = parsed
+            held = ""
+    if calls:
+        yield ("calls", calls)
+    if held:
+        yield ("held", held)
+
+
+QUICK = {
+    "vitals": {"pi vitals", "check pi vitals", "check my pi vitals", "vitals", "show pi vitals", "pi vitals please"},
+    "apps": {"check my apps", "apps", "my apps", "check apps", "check my apps please"},
+    "usb": {"show my usb storage", "usb storage", "how much space is left on my usb drive", "how much space is left on my usb",
+            "how much space is left on the usb drive", "usb space"},
+    "maid": {"hows maid bot doing", "how is maid bot doing", "maid bot", "maid bot status", "how s maid bot doing"},
+}
+
+
+def quick_intent(text):
+    t = re.sub(r"[^a-z0-9 ]+", "", (text or "").lower().replace("'", "").replace("\u2019", ""))
+    t = re.sub(r"\s+", " ", t).strip()
+    for k, phrases in QUICK.items():
+        if t in phrases:
+            return k
+    return None
+
+
+def memory_shortcut(text):
+    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:gabriel[,:]?\s+)?(?:please\s+)?remember(?:\s+that)?[:,]?\s+(.+)$", text, re.I | re.S)
+    if m and not re.match(r"^(what|when|if|how|why|who|me)\b", m.group(1).strip(), re.I):
+        return ("remember_fact", {"content": m.group(1).strip().rstrip(".!")})
+    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:gabriel[,:]?\s+)?(?:please\s+)?forget(?:\s+that|\s+about)?[:,]?\s+(.+)$", text, re.I | re.S)
+    if m:
+        return ("forget_fact", {"query": m.group(1).strip().rstrip(".!")})
+    return None
+
+
+KB_HINT_RE = re.compile(r"\b(knowledge ?base|my notes|study notes|\bkb\b|my lore|lore bibles?)", re.I)
+URL_RE = re.compile(r"https?://\S+", re.I)
+WEB_HINT_RE = re.compile(r"\b(search|look up|google|check) (the )?(web|internet|online)\b|\bsearch online\b|\bweb search\b", re.I)
+APP_IDEA_RE = re.compile(r"\b(recommend\w*|suggest\w*|should i (add|install|try)|what (else|other)|ideas?|worth adding)\b.*\b(apps?|self-hosted|docker|containers?|services?|homelab)\b"
+                         r"|\b(apps?|self-hosted|docker|homelab)\b.*\b(recommend\w*|suggest\w*|to add|worth adding)\b", re.I | re.S)
+
+
+def agent_hints(text):
+    """Quiet, explicit-intent hints appended to the current turn only (small models follow these reliably)."""
+    h = []
+    if KB_HINT_RE.search(text):
+        h.append("Use kb_search for this.")
+    if URL_RE.search(text) and re.search(r"\b(fetch|open|read|get|load|visit|summari[sz]e|check)\b", text, re.I):
+        h.append("Call fetch_page with that exact URL and report what it returns (even if a similar URL failed before).")
+    if WEB_HINT_RE.search(text):
+        h.append("Use web_search. If the question has two parts, run one separate web_search per part. Answer only from "
+                 "the results and name the source sites.")
+    if APP_IDEA_RE.search(text):
+        h.append(OWNER + " ALREADY HAS Immich, Jellyfin, Vaultwarden, Home Assistant, AdGuard Home, Maid Bot, Tailscale, Docker "
+                 "and Ollama: do not list any of those. Suggest 3-5 NEW lightweight self-hosted apps with a one-line reason each.")
+    return ("\n\n(" + " ".join(h) + ")") if h else ""
+
+
+def agent_context(exclude_id):
+    rows = [m for m in history(AGENT_HISTORY_TURNS * 2 + 6) if m["id"] != exclude_id]
+    pairs = []
+    for i, m in enumerate(rows):
+        if m["role"] == "assistant" and i > 0 and rows[i - 1]["role"] == "user" and m["content"].strip():
+            pairs.append({"role": "user", "content": rows[i - 1]["content"][:500]})
+            content = m["content"][:600]
+            if m.get("tools_used"):
+                names = ", ".join(sorted({t.get("name", "") for t in m["tools_used"]}))
+                content = content[:300] + "\n[that reply used live tools (%s); its live values are now stale]" % names
+            pairs.append({"role": "assistant", "content": content})
+    return pairs[-AGENT_HISTORY_TURNS * 2:]
 
 
 def respond(text):
-    """Generator of SSE-style events for one user turn."""
+    """Generator of SSE-style events for one user turn (v2: fast paths + native tool-calling agent loop)."""
     settings = get_settings()
     text = (text or "").strip()[:4000]
     if not text:
@@ -1179,68 +1929,96 @@ def respond(text):
 
     def tools_saved():
         out = [{"name": r["name"], "args": r["args"], "ok": r["ok"], "error": r.get("error"),
-                "data": r.get("data")} for r in results]
+                "data": r.get("data"), "summary": r.get("short")} for r in results]
         for t in out:  # keep DB rows small
             if len(json.dumps(t["data"], default=str)) > 20000:
                 t["data"] = {"truncated": True}
         return out or None
 
     try:
-        calls = plan_tools(text)
-        mode = classify(text, calls)
-        if mode == "advice":  # the app list goes in as quiet background, never as a status dump
-            calls = [c for c in calls if c[0] not in ("get_apps", "get_containers", "browse_usb_files")]
-        for name, args in calls:
+        quick, mem = quick_intent(text), memory_shortcut(text)
+        if quick or mem:  # instant deterministic path (<0.5 s, no model)
+            name, args = mem if mem else {"vitals": ("get_pi_vitals", {}), "apps": ("get_apps", {}),
+                                          "usb": ("get_pi_vitals", {}), "maid": ("get_maid_bot_status", {})}[quick]
             yield {"type": "tool_start", "name": name, "args": args}
             r = dispatch(name, args, settings)
             r["summary"] = summarize(r)
-            if name == "get_pi_vitals" and r["ok"] and mode == "lookup":
-                r["summary"] = vitals_readout(r["data"], wants_from_text(text))
+            if quick == "usb" and r["ok"]:
+                r["summary"] = vitals_readout(r["data"], {"usb"})
             results.append(r)
             yield {"type": "tool", "result": r}
-        if mode in ("lookup", "write"):  # instant, exact readout; no model needed
-            answer = "\n\n".join(r["summary"] for r in results)
+            answer = r["summary"]
             yield {"type": "delta", "text": answer}
+            stats = {"mode": "instant"}
         else:
-            msgs = [{"role": "system", "content": build_system(settings)}] + recent_context(user_id)
-            limit = None
-            if mode == "judge":
-                live = "\n".join(compact_kv(r) for r in results)
-                content = (text + "\n\nLIVE PI DATA (exact values, fetched just now):\n" + live +
-                           "\n\nAnswer the question directly in 2-4 sentences using LIVE PI DATA. Values marked normal or "
-                           "healthy ARE fine, so say so plainly; only raise a concern if the data shows one. Speak to " + OWNER + " "
-                           "as 'you'. Never state a number that is not in LIVE PI DATA.")
-                limit = min(int(settings["num_predict"]), 200)
-            elif mode == "advice":
-                live = "\n".join(compact_kv(r) for r in results)
-                content = (text + "\n\nBACKGROUND (do not list statuses): " + apps_background() +
-                           ("\nLIVE PI DATA:\n" + live if live else "") +
-                           "\n\nAnswer the actual question with specific, practical suggestions and a short reason for each. "
-                           "Speak to " + OWNER + " as 'you'. You cannot install anything yourself, so tell him what he would add.")
-            else:
-                content = (text + "\n\n(No live Pi data was fetched for this message, so do not state or list any live "
-                           "system values such as temperatures, RAM, disk, containers or services. Just answer this message.)")
-            msgs.append({"role": "user", "content": content})
-            first = True
-            gen = stream_llm(msgs, settings, limit)
-            try:
-                for piece in gen:
-                    if isinstance(piece, dict):
-                        stats = piece
-                        continue
-                    if first:
-                        piece = piece.lstrip()
-                        first = False
-                    answer += piece
-                    yield {"type": "delta", "text": piece}
-            except GeneratorExit:
-                raise
-            except Exception as e:  # noqa: BLE001
-                msg = ("\n\n" if answer else "") + "_My local brain (Ollama) didn't answer: %s_" % str(e)[:200]
-                answer += msg
-                yield {"type": "delta", "text": msg}
-            finally:
-                gen.close()
+            msgs = [{"role": "system", "content": build_agent_system(settings)}] + agent_context(user_id)
+            msgs.append({"role": "user", "content": text + agent_hints(text)})
+            rounds = 0
+            while True:
+                use_tools = rounds < MAX_TOOL_ROUNDS
+                yield {"type": "thinking", "round": rounds + 1}
+                calls, round_text = [], ""
+                gen = agent_round(msgs, settings, use_tools)
+                try:
+                    for kind, val in gen:
+                        if kind == "delta":
+                            if not answer and not round_text:
+                                val = val.lstrip()
+                            round_text += val
+                            answer += val
+                            yield {"type": "delta", "text": val}
+                        elif kind == "held":
+                            sep = "" if not answer else ""
+                            round_text += val
+                            answer += sep + val
+                            yield {"type": "delta", "text": val}
+                        elif kind == "calls":
+                            calls = val
+                        elif kind == "stats":
+                            stats = val
+                finally:
+                    gen.close()
+                if not calls:
+                    break
+                rounds += 1
+                msgs.append({"role": "assistant", "content": round_text, "tool_calls": calls})
+                if round_text.strip():
+                    answer += "\n\n"
+                    yield {"type": "delta", "text": "\n\n"}
+                for call in calls[:4]:
+                    fn = call.get("function") or {}
+                    name, args = fn.get("name", ""), fn.get("arguments") or {}
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except ValueError:
+                            args = {}
+                    yield {"type": "tool_start", "name": name, "args": args, "round": rounds}
+                    r = run_agent_tool(name, args, settings, text)
+                    r["short"] = tool_summary(r)
+                    results.append(r)
+                    yield {"type": "tool", "result": r, "round": rounds}
+                    msgs.append({"role": "tool", "tool_name": name, "content": tool_text_for_model(r)})
+            web = [x for r in results if r["name"] == "web_search" and r["ok"] for x in r["data"]["results"][:2]]
+            if web and not any(x["url"] in answer for x in web):
+                src = "\n\n**Sources:** " + " · ".join("[%s](%s)" % (urlparse(x["url"]).netloc.replace("www.", ""), x["url"]) for x in web[:4])
+                answer += src
+                yield {"type": "delta", "text": src}
+            if stats is not None:
+                stats["tool_rounds"] = rounds
+                stats["mode"] = "agent"
+            if not answer.strip():
+                answer = "_I couldn't put an answer together that time. Try asking a bit differently._"
+                yield {"type": "delta", "text": answer}
+        aid = save_message("assistant", answer.strip(), tools_saved())
+        saved = True
+        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results]}
+    except GeneratorExit:
+        raise
+    except Exception as e:  # noqa: BLE001
+        msg = ("\n\n" if answer else "") + "_My local brain (Ollama) didn't answer: %s_" % str(e)[:200]
+        answer += msg
+        yield {"type": "delta", "text": msg}
         aid = save_message("assistant", answer.strip(), tools_saved())
         saved = True
         yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results]}
@@ -1287,13 +2065,18 @@ def health():
         db_ok = True
     except Exception:  # noqa: BLE001
         db_ok = False
+    try:
+        kb = kb_stats()
+    except Exception:  # noqa: BLE001
+        kb = None
     return {"ok": db_ok and o["reachable"], "version": VERSION, "db": db_ok, "ollama": o,
-            "model": get_settings()["model"]}
+            "model": get_settings()["model"], "knowledge": kb}
 
 
 def export_all():
     return {"exported_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "gabriel_version": VERSION,
-            "settings": get_settings(), "memories": list_memories_db(), "messages": history(100000)}
+            "settings": get_settings(), "memories": list_memories_db(), "messages": history(100000),
+            "knowledge": kb_search("", 50, "learned") + kb_search("", 50, "web") + kb_search("", 50, "note")}
 
 # ----------------------------------------------------------------------------- HTTP
 
@@ -1376,10 +2159,19 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/memories":
                     return self._json({"memories": list_memories_db(q.get("q", [""])[0].strip() or None)})
                 if p == "/api/settings":
-                    return self._json({"settings": get_settings(), "base_persona": BASE_PERSONA,
+                    return self._json({"settings": get_settings(), "base_persona": AGENT_PERSONA,
                                        "permissions": PERMS, "defaults": DEFAULT_SETTINGS, "version": VERSION})
                 if p == "/api/apps":
                     return self._json(get_apps())
+                if p == "/api/knowledge":
+                    src = q.get("source", [""])[0] or None
+                    items = kb_search(q.get("q", [""])[0], int(q.get("limit", ["50"])[0]), src)
+                    for it in items:
+                        it.pop("score", None)
+                    return self._json({"items": items, "stats": kb_stats()})
+                m = re.match(r"^/api/knowledge/(\d+)$", p)
+                if m:
+                    return self._json({"item": kb_get(m.group(1))})
                 if p == "/api/tailscale":
                     return self._json(get_tailnet_status())
                 if p == "/api/files":
@@ -1399,6 +2191,12 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/files/mkdir":
                     b = self._body()
                     return self._json(make_folder(b.get("root", ""), b.get("path", ""), b.get("name", "")), 201)
+                if p == "/api/knowledge/index":
+                    return self._json(kb_index_usb())
+                if p == "/api/knowledge":
+                    b = self._body()
+                    src = b.get("source") if b.get("source") in ("learned", "web", "note") else "note"
+                    return self._json({"item": kb_save(b.get("title"), b.get("content"), b.get("tags", ""), src)}, 201)
                 if p == "/api/chat/stream":
                     return self._stream(self._body().get("message", ""))
                 if p == "/api/chat":
@@ -1440,6 +2238,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not found"}, 404)
 
             if method == "DELETE":
+                m = re.match(r"^/api/knowledge/(\d+)$", p)
+                if m:
+                    return self._json({"deleted": kb_delete(m.group(1))})
                 m = re.match(r"^/api/memories/(\d+)$", p)
                 mid = m.group(1) if m else q.get("id", [None])[0]
                 if p.startswith("/api/memories") and mid:
@@ -1579,3 +2380,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

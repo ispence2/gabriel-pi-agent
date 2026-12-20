@@ -12,7 +12,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
-<link rel="stylesheet" href="/app.css?v=1.2.1">
+<link rel="stylesheet" href="/app.css?v=2.0.0">
 <title>Gabriel</title>
 </head>
 <body>
@@ -104,17 +104,37 @@
       </div>
     </section>
 
-    <!-- MEMORY -->
+    <!-- MEMORY: personal memories + knowledge base (one tab, two views) -->
     <section class="view scroll" id="view-memory">
+      <div class="hub-top"><div class="seg seg2" id="memSeg"><button data-sub="memories" class="on">Memories</button><button data-sub="knowledge">Knowledge</button></div></div>
       <div class="pad">
-        <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="memSearch" type="search" placeholder="Search memories"></div>
-        <div class="card add-mem">
-          <textarea id="memNew" rows="2" placeholder="Teach Gabriel something to remember…"></textarea>
-          <div class="row-end"><button class="btn gold" id="memAddBtn">Save memory</button></div>
+        <div id="mem-memories">
+          <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="memSearch" type="search" placeholder="Search memories"></div>
+          <div class="card add-mem">
+            <textarea id="memNew" rows="2" placeholder="Teach Gabriel something to remember…"></textarea>
+            <div class="row-end"><button class="btn gold" id="memAddBtn">Save memory</button></div>
+          </div>
+          <div class="section-h"><span>Saved memories</span><span class="muted small" id="memCount"></span></div>
+          <div class="card list" id="memList"></div>
+          <div class="foot-note">Tip: in chat, say “remember that …” or “forget …”.</div>
         </div>
-        <div class="section-h"><span>Saved memories</span><span class="muted small" id="memCount"></span></div>
-        <div class="card list" id="memList"></div>
-        <div class="foot-note">Tip: in chat, say “remember that …” or “forget …”.</div>
+        <div id="mem-knowledge" class="hidden">
+          <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="kbSearch" type="search" placeholder="Search knowledge"></div>
+          <div class="file-actions two">
+            <button class="btn small gold" id="kbIndexBtn">Index USB Docs</button>
+            <button class="btn small" id="kbAddBtn">Add Note</button>
+          </div>
+          <div class="kb-status muted small" id="kbStatus"></div>
+          <div class="card add-mem hidden" id="kbAddCard">
+            <input class="text-in" id="kbTitle" type="text" maxlength="200" placeholder="Title (e.g. CompTIA A+: common ports)">
+            <textarea id="kbContent" rows="4" placeholder="The fact or study note Gabriel should know…"></textarea>
+            <input class="text-in" id="kbTags" type="text" maxlength="200" placeholder="Tags (comma separated, optional)">
+            <div class="row-end gap"><button class="btn small ghost" id="kbCancel">Cancel</button><button class="btn small gold" id="kbSave">Save note</button></div>
+          </div>
+          <div class="section-h"><span>Knowledge base</span><span class="muted small" id="kbCount"></span></div>
+          <div class="card list" id="kbList"></div>
+          <div class="foot-note">Gabriel searches this when you ask about your notes, studies or lore. Index USB Docs reads .txt, .md, .pdf and .docx from your USB Files and Lore Bibles.</div>
+        </div>
       </div>
     </section>
 
@@ -161,7 +181,7 @@
           <button class="row link danger" id="clearHistBtn"><span class="row-l">Clear chat history</span></button>
         </div>
 
-        <div class="foot-note" id="aboutNote">Gabriel v1.2.1 runs entirely on BlackPi2.</div>
+        <div class="foot-note" id="aboutNote">Gabriel v2.0.0 runs entirely on BlackPi2.</div>
       </div>
     </section>
   </main>
@@ -182,6 +202,7 @@
   <pre class="logs" id="sheetBody"></pre>
 </div>
 <div class="toast" id="toast"></div>
-<script src="/app.js?v=1.2.1"></script>
+<script src="/app.js?v=2.0.0"></script>
 </body>
 </html>
+

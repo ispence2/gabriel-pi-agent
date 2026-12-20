@@ -3,7 +3,7 @@
 > A private AI agent that lives on a Raspberry Pi 5 and treats the Pi as its body: it chats through a local LLM, reads its own live vitals, manages Docker containers, browses the USB drive, remembers facts, and ships as an installable iPhone-first PWA over Tailscale HTTPS.
 
 ![Python](https://img.shields.io/badge/Python-3.13%20stdlib-3776AB?logo=python&logoColor=white)
-![Ollama](https://img.shields.io/badge/Ollama-llama3.2%3A3b-000000)
+![Ollama](https://img.shields.io/badge/Ollama-qwen2.5%3A3b-000000)
 ![Raspberry Pi](https://img.shields.io/badge/Raspberry%20Pi%205-8%20GB-C51A4A?logo=raspberrypi&logoColor=white)
 ![Tailscale](https://img.shields.io/badge/Tailscale-HTTPS%20Serve-242424?logo=tailscale)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
@@ -14,9 +14,16 @@
 - **Tiny footprint:** about **33-35 MB RSS** in production on a Pi 5, capped by systemd (`MemoryHigh=200M`).
 - **Smart routing (v1.2.1):** simple lookups (apps, temperature, RAM, USB space, Maid Bot) are answered instantly from live data without waiting on the LLM (**~33-42 s -> under 0.5 s**); judgment questions ("is my Pi too hot?") get live data plus Pi 5 thresholds; advice questions ("what apps should I add?") go to the model with the app list as quiet background instead of a status dump.
 - **Grounded answers:** tool results are fetched *before* the model speaks, the prompt carries an explicit CAN / CANNOT list, and partial replies are saved if a stream drops, so the model never invents temperatures, RAM, disk, or container numbers.
-- **Tuned for an 8 GB Pi 5:** `llama3.2:3b` stays loaded permanently (`keep_alive=-1`) at 4K context and **3 CPU threads**, which benchmarked at **3.2-3.6 tok/s vs 2.7 tok/s on 4 threads** because it leaves a core free for the rest of the homelab.
+- **Tuned for an 8 GB Pi 5:** `qwen2.5:3b` stays loaded permanently (`keep_alive=-1`) at 4K context and **3 CPU threads**, which benchmarked at **3.2-3.6 tok/s vs 2.7 tok/s on 4 threads** because it leaves a core free for the rest of the homelab.
 - **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file access is path-jailed (uploads only into the USB roots, the notes root is read-only); every tool is behind a permission toggle.
 - **One place per job:** a four-tab PWA (Chat, Files, System, Memory) plus a Settings gear, designed for the iPhone first, with Home Screen install, safe-area insets, and dark mode. Every app and action has exactly one way to reach it.
+
+## What's new in v2.0.0
+
+- **Model:** `qwen2.5:3b` is the default local model (chosen over `llama3.2:3b` in an A/B benchmark on the Pi: faster tokens/s, lower RAM, cleaner tool calls).
+- **Native 12-tool agent loop (Phase 1):** the model calls Ollama tools itself (`get_vitals`, `get_apps`, `list_files`, `kb_search`, `web_search`, `fetch_page`, ...), can call several tools in parallel, and streams live tool steps plus the reply word by word. Instant shortcuts for simple lookups are kept.
+- **Live web search (Phase 2):** DuckDuckGo search with fallbacks, with source links in answers. `fetch_page` is SSRF-guarded: loopback, private, link-local, Tailscale (`100.64.0.0/10`, `*.ts.net`) and non-HTTP(S) URLs are blocked. Web access can be switched off in Settings.
+- **SQLite FTS5 knowledge base (Phase 3):** indexes `.txt`, `.md`, `.pdf` and `.docx` files from the USB files folder and the notes root, plus saved notes; searched with BM25 ranking via `kb_search`. Folders named `Previous USB contents...` (pre-format backups) are excluded and pruned. The Memory tab has a **Memories | Knowledge** toggle.
 
 ## Architecture
 
@@ -28,8 +35,8 @@ flowchart LR
     subgraph Pi["Raspberry Pi 5 (8 GB)"]
         TS["Tailscale Serve<br/>HTTPS :8889"]
         G["server.py<br/>stdlib HTTP + streaming<br/>127.0.0.1:8888"]
-        DB[("SQLite<br/>memories · chat · settings")]
-        O["Ollama<br/>llama3.2:3b (kept hot)"]
+        DB[("SQLite + FTS5<br/>memories · chat · settings · knowledge")]
+        O["Ollama<br/>qwen2.5:3b (kept hot)"]
         T["Tool layer"]
         SYS["/proc, /sys, systemd"]
         DK["Docker Engine<br/>homelab containers"]
@@ -44,9 +51,11 @@ flowchart LR
     T --> DK
     T -- "jailed browse + upload" --> USB
     T --> MB
+    WEB["Web search / pages<br/>(SSRF-guarded)"]
+    T --> WEB
 ```
 
-**Request flow for a chat message:** intent routing classifies the message as an instant lookup, a judgment question, advice, or plain chat. Lookups run their tools with permission checks and stream the verified readout immediately; judgment and advice questions pass the live data (with Pi 5 temperature and disk thresholds pre-computed) to the local model, which answers the actual question.
+**Request flow for a chat message:** instant lookups are answered directly from live data; other messages go to the native tool-calling agent loop, which calls tools as needed and streams the answer. Legacy routing: classifies the message as an instant lookup, a judgment question, advice, or plain chat. Lookups run their tools with permission checks and stream the verified readout immediately; judgment and advice questions pass the live data (with Pi 5 temperature and disk thresholds pre-computed) to the local model, which answers the actual question.
 
 ## Features
 
@@ -55,7 +64,7 @@ flowchart LR
 | **Chat** | Streaming Markdown replies, code copy buttons, quick actions (Pi Vitals, Apps, USB Storage, Maid Bot), expandable "Live from the Pi" tool cards |
 | **Files** | Browse USB Files, Media, and a read-only notes folder; **Upload here**, **Send to Inbox** (Maid Bot sorts it), **New folder**, inline image/PDF/audio/video preview, and Maid Bot's recent moves |
 | **System** | CPU temperature, load, RAM, swap, SD and USB storage, Tailnet devices and Taildrop queue, core systemd services, and **one unified list of the 5 self-hosted apps** (Immich, Jellyfin, Vaultwarden, Home Assistant, AdGuard Home) with status dot, **Open**, **Logs**, and confirmed **Restart** |
-| **Memory** | Search, add, edit, and delete persistent memories (SQLite); also "remember ..." / "forget ..." in chat |
+| **Memory** | Search, add, edit, and delete persistent memories (SQLite); also "remember ..." / "forget ..." in chat; **Memories / Knowledge** toggle for knowledge-base notes and indexed docs |
 | **Settings (gear)** | Model, temperature, context size, max tokens, warm-model button, persona instructions, five tool permission toggles, JSON export, clear history |
 
 ## API (selected)
@@ -89,7 +98,7 @@ See `server.py` for the full route table (vitals, containers, logs, restarts, me
 
 ```bash
 # On the Pi (Raspberry Pi OS / Debian 13, Python 3.11+, Ollama installed)
-ollama pull llama3.2:3b
+ollama pull qwen2.5:3b
 mkdir -p ~/homelab && git clone https://github.com/ispence2/gabriel-pi-agent ~/homelab/gabriel
 cd ~/homelab/gabriel && cp .env.example .env && nano .env
 
@@ -110,13 +119,15 @@ sudo tailscale serve --bg --https=8889 http://127.0.0.1:8888 # optional second U
 
 ## Changelog
 
+- **v2.0.0** - `qwen2.5:3b`, native 12-tool agent loop with streamed tool steps, DuckDuckGo web search and SSRF-guarded page fetch, SQLite FTS5 knowledge base with a Memories | Knowledge UI.
+
 - **v1.2.1** - smart routing (instant lookups, judgment and advice modes), Pi 5 thresholds and a CAN/CANNOT list in the prompt, partial replies saved on dropped streams. Live test suite went from 2 pass / 4 partial / 3 fail to 8 pass / 1 partial / 0 fail.
 - **v1.2.0** - one place per job: Chat, Files, System, Memory + Settings gear; file uploads, Send to Inbox, New folder; unified 5-app list; Gabriel served at the tailnet root.
 - **v1.1.0** - Hub, Tailnet, and file browser.
 
 ## Tech stack
 
-Python 3 standard library · SQLite (WAL) · streaming HTTP · Ollama · vanilla JavaScript/CSS PWA · systemd · Docker CLI · Tailscale Serve
+Python 3 standard library · SQLite (WAL) + FTS5 · streaming HTTP · Ollama · vanilla JavaScript/CSS PWA · systemd · Docker CLI · Tailscale Serve
 
 ## Related
 

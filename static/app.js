@@ -109,7 +109,7 @@
     clearInterval(state.bodyTimer);
     if (t === "system") { loadSystem(); state.bodyTimer = setInterval(function () { if (!document.hidden) loadSystem(true); }, 15000); }
     if (t === "files") loadFilesTab();
-    if (t === "memory") loadMemories();
+    if (t === "memory") loadMemTab();
     if (t === "settings") loadSettings();
     if (t === "chat") scrollChat(true);
   }
@@ -140,7 +140,7 @@
     var cls = running ? "run" : t.ok ? "" : "err";
     var args = t.args && Object.keys(t.args).length ? " " + esc(JSON.stringify(t.args)) : "";
     d.innerHTML = '<summary><span class="tstate ' + cls + '"></span><span class="tname">' + esc(t.name) + "</span>" +
-      '<span class="muted small">' + (running ? "running…" : t.ok ? "live data" : (t.blocked ? "blocked" : "failed")) + "</span>" +
+      '<span class="muted small tsum">' + (running ? "running…" : t.ok ? esc(t.summary && t.summary.length < 60 ? t.summary : (t.short || "live data")) : (t.blocked ? "blocked" : "failed")) + "</span>" +
       '<svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></summary><pre>' +
       (running ? "" : esc((args ? "args:" + args + "\n\n" : "") + JSON.stringify(t.ok ? t.data : { error: t.error }, null, 2))) + "</pre>";
     return d;
@@ -158,7 +158,7 @@
       head.className = "tools";
       if (tools.length) {
         var pill = document.createElement("div");
-        pill.className = "pill"; pill.innerHTML = ICON_BOLT + "Live from BlackPi2 · " + tools.length + " tool" + (tools.length > 1 ? "s" : "");
+        pill.className = "pill"; pill.innerHTML = ICON_BOLT + "Gabriel used " + tools.length + " tool" + (tools.length > 1 ? "s" : "");
         head.appendChild(pill);
         tools.forEach(function (t) { head.appendChild(toolCard(t)); });
       }
@@ -227,18 +227,21 @@
             parts.forEach(function (p) {
               if (p.indexOf("data: ") !== 0) return;
               var ev; try { ev = JSON.parse(p.slice(6)); } catch (e) { return; }
-              if (ev.type === "tool_start") {
+              if (ev.type === "thinking") {
                 if (!pill) { pill = document.createElement("div"); pill.className = "pill"; head.appendChild(pill); }
-                toolCount++; pill.innerHTML = ICON_BOLT + "Checking BlackPi2…";
+                pill.innerHTML = ICON_BOLT + (toolCount ? "Thinking (step " + ev.round + ")…" : "Thinking…");
+              } else if (ev.type === "tool_start") {
+                if (!pill) { pill = document.createElement("div"); pill.className = "pill"; head.appendChild(pill); }
+                toolCount++; pill.innerHTML = ICON_BOLT + "Calling " + esc(ev.name) + "…";
                 var card = toolCard({ name: ev.name, args: ev.args }, true); running[ev.name] = card; head.appendChild(card);
               } else if (ev.type === "tool") {
                 var c2 = toolCard(ev.result); var old = running[ev.result.name];
                 if (old) head.replaceChild(c2, old); else head.appendChild(c2);
-                pill.innerHTML = ICON_BOLT + "Live from BlackPi2 · " + toolCount + " tool" + (toolCount > 1 ? "s" : "");
-              } else if (ev.type === "delta") { acc += ev.text; queue(); }
+                pill.innerHTML = ICON_BOLT + "Gabriel used " + toolCount + " tool" + (toolCount > 1 ? "s" : "");
+              } else if (ev.type === "delta") { acc += ev.text; queue(); if (pill && !toolCount) { pill.remove(); pill = null; } }
               else if (ev.type === "done") {
                 var meta = document.createElement("div"); meta.className = "meta";
-                var st = ev.stats; meta.textContent = "Just now" + (st && st.tok_per_s ? " · " + st.tok_per_s + " tok/s" : "");
+                var st = ev.stats; meta.textContent = "Just now" + (st && st.tok_per_s ? " · " + st.tok_per_s + " tok/s" : "") + (st && st.total_s ? " · " + st.total_s + "s" : "") + (st && st.mode === "instant" ? " · instant" : "");
                 bubble.appendChild(meta);
               } else if (ev.type === "error") { acc += "\n\n_" + ev.error + "_"; queue(); }
             });
@@ -393,7 +396,7 @@
     }
   });
   function openLogs(name) {
-    state.logsFor = name;
+    state.logsFor = name; $("#sheetRefresh").classList.remove("hidden");
     $("#sheetTitle").textContent = name; $("#sheetSub").textContent = "Last 30 log lines"; $("#sheetBody").textContent = "Loading…";
     $("#sheet").classList.remove("hidden"); $("#sheetBackdrop").classList.remove("hidden");
     api("/api/containers/" + encodeURIComponent(name) + "/logs?lines=30").then(function (j) {
@@ -401,7 +404,7 @@
       var pre = $("#sheetBody"); pre.scrollTop = pre.scrollHeight;
     }).catch(function (e) { $("#sheetBody").textContent = "Couldn't load logs: " + e.message; });
   }
-  function closeSheet() { $("#sheet").classList.add("hidden"); $("#sheetBackdrop").classList.add("hidden"); }
+  function closeSheet() { $("#sheet").classList.add("hidden"); $("#sheetBackdrop").classList.add("hidden"); $("#sheetRefresh").classList.remove("hidden"); }
   $("#sheetClose").addEventListener("click", closeSheet);
   $("#sheetBackdrop").addEventListener("click", closeSheet);
   $("#sheetRefresh").addEventListener("click", function () { if (state.logsFor) openLogs(state.logsFor); });
@@ -438,6 +441,74 @@
     else if (e.target.closest("[data-save]")) {
       var val = card.querySelector("textarea").value.trim(); if (!val) return toast("Memory can't be empty");
       api("/api/memories/" + id, { method: "PUT", body: { content: val } }).then(function () { toast("Memory updated"); loadMemories(); }).catch(function (e3) { toast(e3.message); });
+    }
+  });
+
+
+  // ---------- MEMORY tab: Memories | Knowledge (v2.0)
+  var mx = { sub: "memories", kb: [], kbTimer: null };
+  function setMemSub(sub) {
+    mx.sub = sub;
+    $$("#memSeg button").forEach(function (b) { b.classList.toggle("on", b.dataset.sub === sub); });
+    $("#mem-memories").classList.toggle("hidden", sub !== "memories");
+    $("#mem-knowledge").classList.toggle("hidden", sub !== "knowledge");
+    loadMemTab();
+  }
+  $("#memSeg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) setMemSub(b.dataset.sub); });
+  function loadMemTab() { return mx.sub === "knowledge" ? loadKnowledge() : loadMemories(); }
+  var SRC_LABEL = { learned: "learned", web: "web", "usb-doc": "usb-doc", note: "note" };
+  function kbStatsText(st) {
+    if (!st) return "";
+    var by = st.by_source || {};
+    return st.total + " notes" + Object.keys(by).map(function (k) { return " · " + by[k] + " " + k; }).join("");
+  }
+  function loadKnowledge() {
+    var q = $("#kbSearch").value.trim();
+    return api("/api/knowledge?limit=100" + (q ? "&q=" + encodeURIComponent(q) : "")).then(function (j) {
+      mx.kb = j.items;
+      $("#kbCount").textContent = (q ? j.items.length + " match" + (j.items.length === 1 ? "" : "es") + " · " : "") + kbStatsText(j.stats);
+      $("#kbList").innerHTML = j.items.length ? j.items.map(function (k) {
+        var src = SRC_LABEL[k.source] || k.source;
+        return '<div class="mem kb-item" data-id="' + k.id + '"><div class="kb-top"><span class="kb-badge ' + esc(k.source) + '">' + esc(src) + '</span><div class="kb-title">' + esc(k.title) + "</div></div>" +
+          '<div class="kb-snip">' + esc((k.snippet || "").replace(/\s+/g, " ").slice(0, 220)) + "</div>" +
+          '<div class="mem-foot"><span class="muted small">#' + k.id + (k.tags ? " · " + esc(k.tags) : "") + '</span><div class="mini-btns"><button class="btn small ghost" data-view>View</button><button class="btn small ghost warn" data-del>Delete</button></div></div></div>';
+      }).join("") : '<div class="row"><span class="muted">' + (q ? "No knowledge matches." : "Nothing learned yet. Tap Index USB Docs or Add Note.") + "</span></div>";
+    }).catch(function (e) { toast(e.message); });
+  }
+  $("#kbSearch").addEventListener("input", function () { clearTimeout(mx.kbTimer); mx.kbTimer = setTimeout(loadKnowledge, 250); });
+  $("#kbIndexBtn").addEventListener("click", function (e) {
+    var btn = e.currentTarget; if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = "Indexing…"; $("#kbStatus").textContent = "Reading your USB Files and Lore Bibles…";
+    api("/api/knowledge/index", { method: "POST", body: {} }).then(function (j) {
+      $("#kbStatus").textContent = "Indexed " + j.indexed + " new, " + j.updated + " updated, " + j.unchanged + " unchanged, " + j.skipped + " skipped" +
+        (j.removed ? ", " + j.removed + " removed" : "") + " in " + j.seconds + "s · " + kbStatsText(j.kb);
+      toast((j.indexed + j.updated) + " docs indexed"); loadKnowledge();
+    }).catch(function (e2) { $("#kbStatus").textContent = "Index failed: " + e2.message; })
+      .then(function () { btn.disabled = false; btn.textContent = "Index USB Docs"; });
+  });
+  $("#kbAddBtn").addEventListener("click", function () { $("#kbAddCard").classList.toggle("hidden"); if (!$("#kbAddCard").classList.contains("hidden")) $("#kbTitle").focus(); });
+  $("#kbCancel").addEventListener("click", function () { $("#kbAddCard").classList.add("hidden"); });
+  $("#kbSave").addEventListener("click", function () {
+    var t = $("#kbTitle").value.trim(), c = $("#kbContent").value.trim();
+    if (!t || !c) return toast("Add a title and the note");
+    api("/api/knowledge", { method: "POST", body: { title: t, content: c, tags: $("#kbTags").value.trim(), source: "learned" } }).then(function () {
+      $("#kbTitle").value = ""; $("#kbContent").value = ""; $("#kbTags").value = ""; $("#kbAddCard").classList.add("hidden");
+      toast("Saved to knowledge"); loadKnowledge();
+    }).catch(function (e) { toast(e.message); });
+  });
+  $("#kbList").addEventListener("click", function (e) {
+    var card = e.target.closest(".kb-item"); if (!card) return;
+    var id = card.dataset.id, item = mx.kb.filter(function (k) { return String(k.id) === id; })[0] || {};
+    if (e.target.closest("[data-del]")) {
+      if (!confirm("Delete this knowledge note?\n\n" + item.title)) return;
+      api("/api/knowledge/" + id, { method: "DELETE" }).then(function () { toast("Note deleted"); loadKnowledge(); }).catch(function (e2) { toast(e2.message); });
+    } else if (e.target.closest("[data-view]") || e.target.closest(".kb-title")) {
+      state.logsFor = null; $("#sheetRefresh").classList.add("hidden");
+      $("#sheetTitle").textContent = item.title || "Note"; $("#sheetSub").textContent = (item.source || "") + (item.path ? " · " + item.path.replace("/mnt/usbdata/files/", "USB/").replace(/\/lore-bibles\//, "/Lore/") : "");
+      $("#sheetBody").textContent = "Loading…";
+      $("#sheet").classList.remove("hidden"); $("#sheetBackdrop").classList.remove("hidden");
+      api("/api/knowledge/" + id).then(function (j) { $("#sheetBody").textContent = j.item.content; $("#sheetBody").scrollTop = 0; })
+        .catch(function (e3) { $("#sheetBody").textContent = "Couldn't load: " + e3.message; });
     }
   });
 
@@ -615,3 +686,4 @@
   loadHistory();
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadHealth(); if (state.tab === "system") loadSystem(true); } });
 })();
+
