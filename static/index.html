@@ -12,7 +12,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
-<link rel="stylesheet" href="/app.css?v=2.2.0">
+<link rel="stylesheet" href="/app.css?v=2.2.1">
 <title>Gabriel</title>
 </head>
 <body>
@@ -22,7 +22,7 @@
       <img class="avatar" src="/icon-192.png" alt="">
       <div class="brand-text">
         <div class="title" id="viewTitle">Gabriel</div>
-        <div class="sub"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span><button class="engine-pill hidden" id="enginePill" aria-label="Brain mode: open Settings"></button></div>
+        <div class="sub"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span><button class="engine-pill hidden" id="enginePill" aria-label="Brain mode"></button></div>
       </div>
     </div>
     <div class="top-actions">
@@ -43,6 +43,7 @@
           <p>I'm Gabriel, living right here on BlackPi2. Ask me anything, or check on my body with a quick action.</p>
         </div>
       </div>
+      <button type="button" class="jump-btn hidden" id="jumpBtn" aria-label="Scroll to latest message"><svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button>
       <div class="composer-wrap">
         <div class="chips" id="chips">
           <button class="chip" data-q="Pi Vitals"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Pi Vitals</button>
@@ -269,11 +270,11 @@
 <div class="sheet hidden" id="sheet" role="dialog" aria-modal="true">
   <div class="grabber"></div>
   <div class="sheet-h"><div><div class="sheet-title" id="sheetTitle"></div><div class="muted small" id="sheetSub"></div></div>
-    <div class="gap-row"><button class="btn small ghost" id="sheetRefresh">Refresh</button><button class="btn small" id="sheetClose">Done</button></div></div>
+    <div class="gap-row"><button class="btn small ghost" id="sheetCopy">Copy</button><button class="btn small ghost" id="sheetRefresh">Refresh</button><button class="btn small" id="sheetClose">Done</button></div></div>
   <pre class="logs" id="sheetBody"></pre>
 </div>
-<div class="toast" id="toast"></div>
-<script src="/app.js?v=2.2.0"></script>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js?v=2.2.1"></script>
 </body>
 </html>
 

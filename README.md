@@ -18,6 +18,17 @@
 - **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file access is path-jailed (uploads only into the USB roots, the notes root is read-only); every tool is behind a permission toggle.
 - **One place per job:** a four-tab PWA (Chat, Files, System, Memory) plus a Settings gear, designed for the iPhone first, with Home Screen install, safe-area insets, and dark mode. Every app and action has exactly one way to reach it.
 
+## What's new in v2.2.1 (UI polish + everyday QoL)
+
+- **Copy everywhere:** a one-tap **Copy** button under every message (yours and Gabriel's) with a "Copied" checkmark, plus the existing code-block Copy button, now with an icon and a friendly language label (e.g. "Python", "Bash"). Copying uses the Clipboard API and falls back to `execCommand` where it isn't available. Memory cards get a small copy icon, file rows get a copy-path button, and the note/log sheet gets **Copy**.
+- **Composer:** auto-grows up to about 6 lines (then scrolls inside), resizes right after a paste, stays at 16 px so iOS Safari doesn't zoom, and tapping Send keeps the keyboard open. On desktop, Enter sends and Shift+Enter adds a new line. The Send button is 44x44 px and turns into **Stop** while Gabriel replies; stopping keeps the partial text and leaves the composer usable.
+- **Retry / Edit:** **Retry** on the latest reply regenerates it (the old turn is removed first, so history has no duplicates). **Edit** on your messages loads the text back into the composer.
+- **Scroll-to-latest button** appears when you scroll up. While a reply streams, scrolling up stops auto-follow, and the button gets a gold ring when new text arrives.
+- **Engine pill:** shows **Turbo · Gemini** or **Local · Qwen**. Tapping it switches Turbo on or off if an API key is saved; if not, it opens Settings -> Turbo Brain.
+- **Markdown:** tables scroll sideways on phones and keep whole words intact, multi-line blockquotes render as one quote, and the skill / Auto-RAG context lines are collapsible pills.
+- **Toasts** now appear just above the composer and tab bar. Desktop shortcuts: `/` or `Cmd/Ctrl+K` focuses the chat box, and `Esc` closes Settings or a sheet. Touch targets are larger, and there's a wider layout on desktop. Still vanilla HTML/CSS/JS and still 4 bottom tabs + Settings gear.
+- API: `POST /api/history/drop-last-turn` (used by Retry).
+
 ## What's new in v2.2.0 (Skills + Auto-RAG + Gemini)
 
 - **Skills / playbooks**: a `skills` table with 4 built-in playbooks (CompTIA A+ Tutor, Homelab Troubleshooter, Lore Helper, Daily Brief). A fast intent router (`match_skill`, ~1 ms warm) scores whole-word/phrase triggers with a threshold so ordinary chat doesn't trigger a skill, then adds a compact `[Active Skill: ...]` block to that turn only (Local and Turbo modes).
@@ -79,7 +90,7 @@ flowchart LR
 
 | Tab | What it does |
 | --- | --- |
-| **Chat** | Streaming Markdown replies, code copy buttons, quick actions (Pi Vitals, Apps, USB Storage, Maid Bot), expandable "Live from the Pi" tool cards |
+| **Chat** | Streaming Markdown replies, copy buttons on messages and code blocks, Retry, Edit/reuse, Stop, quick actions (Pi Vitals, Apps, USB Storage, Maid Bot), expandable "Live from the Pi" tool cards |
 | **Files** | Browse USB Files, Media, and a read-only notes folder; **Upload here**, **Send to Inbox** (Maid Bot sorts it), **New folder**, inline image/PDF/audio/video preview, and Maid Bot's recent moves |
 | **System** | CPU temperature, load, RAM, swap, SD and USB storage, Tailnet devices and Taildrop queue, core systemd services, and **one unified list of the 5 self-hosted apps** (Immich, Jellyfin, Vaultwarden, Home Assistant, AdGuard Home) with status dot, **Open**, **Logs**, and confirmed **Restart**; a **Routines** view with enable switches, Run now, last results, and + Add Routine |
 | **Memory** | Search, add, edit, and delete persistent memories (SQLite); also "remember ..." / "forget ..." in chat; **Memories / Knowledge** toggle for knowledge-base notes and indexed docs |
@@ -143,6 +154,7 @@ sudo tailscale serve --bg --https=8889 http://127.0.0.1:8888 # optional second U
 
 ## Changelog
 
+- **v2.2.1** - UI polish + QoL: copy buttons on messages/code/memories/files/notes, auto-growing composer, Stop, Retry, Edit/reuse, scroll-to-latest, engine pill toggle, scrollable tables, desktop shortcuts.
 - **v2.2.0** - Skills/playbooks + router + save_skill, Fabric starter pack importer, Auto-RAG context pre-fetch, Gemini free tier as default Turbo preset, Memory **Memories | Knowledge | Skills**.
 - **v2.1.0** - Standalone Bundle: local routines + scheduler, free ntfy push alerts, optional OpenAI-compatible Turbo Brain with automatic local fallback, handoff knowledge notes, System **Status | Routines** toggle, Local/Turbo pill.
 - **v2.0.0** - `qwen2.5:3b`, native 12-tool agent loop with streamed tool steps, DuckDuckGo web search and SSRF-guarded page fetch, SQLite FTS5 knowledge base with a Memories | Knowledge UI.

@@ -38,7 +38,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -3457,6 +3457,14 @@ class Handler(BaseHTTPRequestHandler):
                     with db() as c:
                         n = c.execute("DELETE FROM messages").rowcount
                     return self._json({"cleared": n})
+                if p == "/api/history/drop-last-turn":
+                    # v2.2.1: Retry/Regenerate — remove the latest user turn and its reply, return the prompt to resend
+                    with db() as c:
+                        u = c.execute("SELECT id, content FROM messages WHERE role='user' ORDER BY id DESC LIMIT 1").fetchone()
+                        if not u:
+                            return self._json({"dropped": 0, "content": ""})
+                        n = c.execute("DELETE FROM messages WHERE id>=?", (u["id"],)).rowcount
+                    return self._json({"dropped": n, "content": u["content"]})
                 if p == "/api/memories":
                     b = self._body()
                     if b.get("id"):

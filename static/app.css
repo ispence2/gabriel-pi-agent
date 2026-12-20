@@ -341,3 +341,115 @@ code.topic{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace
 .ctx-note span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ctx-note svg{width:13px;height:13px;color:var(--gold)}
 .hint a{color:var(--gold);text-decoration:underline}
+
+/* ---------- v2.2.1: UI polish + QoL (copy/paste, message actions, jump button, tables, toasts) */
+:root{ --muted:#9a958a; }
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.composer textarea:focus-visible,.search input:focus-visible{outline:0}
+@media (hover:hover){
+  .icon-btn:hover{background:var(--surface2)}
+  .btn:hover{border-color:var(--gold-line)}
+  .btn.gold:hover{filter:brightness(1.06)}
+  .chip:hover,.pills button:hover:not(.on){border-color:var(--gold-line);color:var(--text)}
+  .tab:hover:not(.active){color:var(--text2)}
+  .msg-act:hover,.file-copy:hover{color:var(--text);background:var(--surface2)}
+  .engine-pill:hover{border-color:var(--gold-line)}
+}
+@media (min-width:900px){#app{max-width:820px}.bubble{max-width:78%}.msg.assistant .bubble{max-width:88%}}
+
+/* header engine pill: 44px hit area without growing the header */
+.sub{overflow:visible}
+.engine-pill{position:relative;display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:3px 9px;font-size:11.5px;transition:background .2s,border-color .2s,color .2s}
+.engine-pill::before{content:"";position:absolute;inset:-10px -4px}
+.engine-pill svg{width:11px;height:11px;fill:currentColor;stroke:none}
+.engine-pill:disabled{opacity:.6}
+
+/* chat layout */
+#view-chat{position:absolute}
+.msg{flex-direction:column;align-items:flex-start;margin:0 0 12px}
+.msg.user{align-items:flex-end}
+.msg .bubble{-webkit-user-select:text;user-select:text}
+.msg-acts{display:flex;gap:2px;margin-top:3px;padding:0 2px}
+.msg.no-acts .msg-acts,.msg.streaming .msg-acts{display:none}
+.msg-act{display:inline-flex;align-items:center;gap:5px;min-height:32px;min-width:44px;padding:0 9px;border-radius:9px;color:var(--muted);font-size:12.5px;font-weight:600}
+.msg-act svg{width:14px;height:14px}
+.msg-act.copied{color:var(--ok)}
+.msg-act:active{background:var(--surface2)}
+@media (pointer:coarse){.msg-act{min-height:36px}}
+
+/* code blocks */
+.code-h{padding:2px 4px 2px 12px;min-height:40px}
+.code-lang{font-weight:650;letter-spacing:.02em;text-transform:none}
+.code-h button{display:inline-flex;align-items:center;gap:5px;min-height:36px;min-width:44px;padding:0 10px}
+.code-h button svg{width:14px;height:14px}
+.code-h button.copied{color:var(--ok)}
+.code pre{-webkit-overflow-scrolling:touch}
+
+/* markdown: tables, quotes, inline code, links */
+.tbl-wrap{margin:6px 0 10px;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line2);border-radius:12px;max-width:100%}
+.md table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.4}
+.md th,.md td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:normal;word-break:normal;hyphens:manual}
+.md td{min-width:64px}
+.md td code{white-space:nowrap}
+.md th{background:var(--surface2);color:var(--gold);font-weight:650;white-space:nowrap}
+.md tbody tr:last-child td{border-bottom:0}
+.md tbody tr:nth-child(even) td{background:rgba(255,255,255,.02)}
+.md blockquote{margin:6px 0 10px;padding:6px 12px;border-left:3px solid var(--gold);border-radius:0 10px 10px 0;background:var(--gold-soft);color:var(--text2)}
+.md code{color:#f1d9a4;overflow-wrap:anywhere}
+.md a{text-underline-offset:2px;overflow-wrap:anywhere}
+.md a:hover{border-bottom-color:var(--gold)}
+
+/* tool + auto-context / skill pills as neat collapsibles */
+.tool summary{min-height:44px}
+.ctx-note{display:block;margin:0 0 6px}
+.ctx-note summary{list-style:none;display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:30px;padding:3px 10px;border-radius:999px;background:var(--bg2);border:1px solid var(--line2);cursor:pointer;font-size:12px;color:var(--muted)}
+.ctx-note summary::-webkit-details-marker{display:none}
+.ctx-note summary span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctx-note summary .chev{width:13px;height:13px;margin-left:2px;transition:transform .2s;flex:none}
+.ctx-note[open] summary .chev{transform:rotate(90deg)}
+.ctx-note.skill summary{color:var(--text2);border-color:var(--gold-line)}
+.ctx-note .ctx-full{margin-top:6px;padding:8px 10px;border-radius:10px;background:var(--bg2);border:1px solid var(--line);font-size:12.5px;color:var(--text2);white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* jump-to-latest button */
+.jump-btn{position:absolute;left:50%;margin-left:-22px;bottom:calc(var(--cw, 120px) + 10px);width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(38,38,44,.96);border:1px solid var(--line2);color:var(--text);box-shadow:0 6px 20px rgba(0,0,0,.45);z-index:4;animation:fade .18s}
+.jump-btn.fresh{border-color:var(--gold);color:var(--gold)}
+.jump-btn:active{transform:scale(.94)}
+
+/* composer */
+.composer{padding:4px 4px 4px 16px}
+.composer textarea{overflow-y:hidden;max-height:148px;-webkit-overflow-scrolling:touch}
+.send{width:44px;height:44px}
+.send.stop{background:var(--surface3);color:var(--bad);box-shadow:inset 0 0 0 1px rgba(236,93,85,.45)}
+.chip{min-height:40px}
+@media (pointer:coarse){.chip{min-height:44px}}
+
+/* segmented controls & pills: bigger touch targets */
+.seg{padding:3px}
+.seg button{min-height:40px}
+.pills button{min-height:40px}
+@media (pointer:coarse){.seg button,.pills button{min-height:42px}}
+.btn.small{min-height:40px}
+@media (pointer:coarse){.btn.small{min-height:42px}}
+.btn.icon-only{min-width:42px;padding:0 10px;color:var(--muted)}
+.btn.icon-only svg{width:16px;height:16px}
+.btn.icon-only.copied,.file-copy.copied{color:var(--ok)}
+.crumbs button{min-height:36px}
+
+/* files: copy-path */
+.file-line{display:flex;align-items:stretch}
+.file-line>a{flex:1;min-width:0}
+.file-copy{flex:none;width:46px;display:grid;place-items:center;color:var(--muted);border-left:1px solid var(--line)}
+.file-copy svg{width:17px;height:17px}
+.file-copy:active{background:var(--surface2)}
+
+/* sheet */
+.sheet-h .btn.small{min-height:40px}
+.sheet .logs{-webkit-user-select:text;user-select:text}
+
+/* toasts: float above the composer / bottom nav, never over the header */
+.toast{top:auto;bottom:calc(var(--tb, 58px) + var(--cw, 120px) + 12px);transform:translateX(-50%) translateY(10px);box-shadow:0 8px 28px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.toast.show{transform:translateX(-50%)}
+body:not(.on-chat) .toast{bottom:calc(var(--sb) + 76px)}
+body.kb .toast{bottom:calc(var(--sb) + 84px)}
+
+@media (prefers-reduced-motion:reduce){*{animation-duration:.001s!important;transition-duration:.001s!important}}

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.2.0";
+  var APP_VERSION = "2.2.1";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -57,6 +57,20 @@
     s = s.replace(/\u0000(\d+)\u0000/g, function (_, i) { return "<code>" + esc(codes[+i]) + "</code>"; });
     return s;
   }
+  var LANG_LABEL = { js: "JavaScript", javascript: "JavaScript", ts: "TypeScript", typescript: "TypeScript", py: "Python", python: "Python", sh: "Shell", bash: "Bash", shell: "Shell", zsh: "Shell", json: "JSON", html: "HTML", css: "CSS", md: "Markdown", markdown: "Markdown", sql: "SQL", yaml: "YAML", yml: "YAML", xml: "XML", c: "C", cpp: "C++", "c++": "C++", cs: "C#", java: "Java", go: "Go", rs: "Rust", rust: "Rust", ps1: "PowerShell", powershell: "PowerShell", dockerfile: "Dockerfile", txt: "Text", text: "Text", diff: "Diff" };
+  function isTableSep(l) { return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(l) || /^\s*\|\s*:?-{2,}:?\s*\|\s*$/.test(l); }
+  function splitRow(l) {
+    var t = l.trim().replace(/^\|/, "").replace(/\|$/, ""), cells = [], cur = "", inCode = false;
+    for (var k = 0; k < t.length; k++) {
+      var ch = t[k];
+      if (ch === BT) inCode = !inCode;
+      if (ch === "\\" && t[k + 1] === "|") { cur += "|"; k++; continue; }
+      if (ch === "|" && !inCode) { cells.push(cur); cur = ""; continue; }
+      cur += ch;
+    }
+    cells.push(cur);
+    return cells;
+  }
   function md(src) {
     var lines = String(src || "").replace(/\r/g, "").split("\n");
     var out = [], i = 0, para = [], list = null;
@@ -71,13 +85,30 @@
         i++;
         while (i < lines.length && !(new RegExp("^\\s*" + (mark === "~~~" ? "~~~" : BT + BT + BT) + "\\s*$").test(lines[i]))) { buf.push(lines[i]); i++; }
         i++;
-        out.push('<div class="code"><div class="code-h"><span>' + esc(lang || "text") + '</span><button type="button" class="copy">Copy</button></div><pre><code>' + esc(buf.join("\n")) + "</code></pre></div>");
+        out.push('<div class="code"><div class="code-h"><span class="code-lang">' + esc(LANG_LABEL[lang.toLowerCase()] || lang || "text") + '</span><button type="button" class="copy" aria-label="Copy code">' + ICON_COPY + "<span>Copy</span></button></div><pre><code>" + esc(buf.join("\n")) + "</code></pre></div>");
         continue;
       }
       if (/^\s*$/.test(l)) { flushPara(); flushList(); i++; continue; }
       if ((m = l.match(/^(#{1,3})\s+(.*)$/))) { flushPara(); flushList(); out.push("<h" + m[1].length + ">" + inline(m[2]) + "</h" + m[1].length + ">"); i++; continue; }
       if (/^\s*([-*_])\s*\1\s*\1\s*$/.test(l)) { flushPara(); flushList(); out.push("<hr>"); i++; continue; }
-      if ((m = l.match(/^\s*>\s?(.*)$/))) { flushPara(); flushList(); out.push("<blockquote>" + inline(m[1]) + "</blockquote>"); i++; continue; }
+      if ((m = l.match(/^\s*>\s?(.*)$/))) {
+        flushPara(); flushList();
+        var q = [m[1]]; i++;
+        while (i < lines.length && (m = lines[i].match(/^\s*>\s?(.*)$/))) { q.push(m[1]); i++; }
+        out.push("<blockquote>" + q.map(function (x) { return x.trim() ? inline(x) : ""; }).join("<br>") + "</blockquote>");
+        continue;
+      }
+      if (l.indexOf("|") >= 0 && i + 1 < lines.length && isTableSep(lines[i + 1]) && /\|/.test(l)) {
+        flushPara(); flushList();
+        var aligns = splitRow(lines[i + 1]).map(function (c) { c = c.trim(); return /^:-+:$/.test(c) ? "center" : /^-+:$/.test(c) ? "right" : /^:-+$/.test(c) ? "left" : ""; });
+        var heads = splitRow(l), rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].trim() && lines[i].indexOf("|") >= 0) { rows.push(splitRow(lines[i])); i++; }
+        var cell = function (tag, txt, k) { return "<" + tag + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : "") + ">" + inline(txt.trim()) + "</" + tag + ">"; };
+        out.push('<div class="tbl-wrap"><table><thead><tr>' + heads.map(function (h, k) { return cell("th", h, k); }).join("") + "</tr></thead><tbody>" +
+          rows.map(function (r) { return "<tr>" + heads.map(function (_, k) { return cell("td", r[k] == null ? "" : r[k], k); }).join("") + "</tr>"; }).join("") + "</tbody></table></div>");
+        continue;
+      }
       if ((m = l.match(/^\s*[-*+•]\s+(.*)$/))) { flushPara(); if (!list || list.t !== "ul") { flushList(); list = { t: "ul", items: [] }; } list.items.push(m[1]); i++; continue; }
       if ((m = l.match(/^\s*\d+[.)]\s+(.*)$/))) { flushPara(); if (!list || list.t !== "ol") { flushList(); list = { t: "ol", items: [] }; } list.items.push(m[1]); i++; continue; }
       if (list && /^\s{2,}\S/.test(l)) { list.items[list.items.length - 1] += " " + l.trim(); i++; continue; }
@@ -88,13 +119,51 @@
   }
   document.addEventListener("click", function (e) {
     var b = e.target.closest(".copy");
-    if (!b) return;
-    var code = b.closest(".code").querySelector("code").textContent;
-    var done = function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1400); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, function () { fallbackCopy(code); done(); });
-    else { fallbackCopy(code); done(); }
+    if (b) {
+      var code = b.closest(".code").querySelector("code").textContent;
+      copyText(code).then(function (ok) { if (ok) { flashCopied(b); toast("Code copied"); } else toast("Couldn't copy — long-press the code to copy"); });
+      return;
+    }
+    var mb = e.target.closest(".msg-act");
+    if (mb) onMsgAction(mb);
   });
-  function fallbackCopy(t) { var ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e) {} ta.remove(); }
+  function fallbackCopy(t) {
+    var ta = document.createElement("textarea"), ok = false, ae = document.activeElement;
+    ta.value = t; ta.setAttribute("readonly", ""); ta.setAttribute("aria-hidden", "true");
+    ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px";
+    document.body.appendChild(ta);
+    try {
+      var sel = window.getSelection(), range = document.createRange();
+      ta.contentEditable = "true"; ta.readOnly = false;
+      range.selectNodeContents(ta); sel.removeAllRanges(); sel.addRange(range);
+      ta.setSelectionRange(0, String(t).length);
+      ok = document.execCommand("copy");
+      sel.removeAllRanges();
+    } catch (e) { ok = false; }
+    ta.remove();
+    if (ae && ae.focus && ae !== document.body) { try { ae.focus({ preventScroll: true }); } catch (e2) {} }
+    return ok;
+  }
+  // v2.2.1: one copy path for every Copy button (Clipboard API on secure origins, execCommand fallback elsewhere)
+  function copyText(t) {
+    t = String(t == null ? "" : t);
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+      return navigator.clipboard.writeText(t).then(function () { return true; }, function () { return fallbackCopy(t); });
+    }
+    return Promise.resolve(fallbackCopy(t));
+  }
+  var ICON_COPY = svg('<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>');
+  var ICON_CHECK = svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>');
+  var ICON_RETRY = svg('<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>');
+  var ICON_EDIT = svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>');
+  function flashCopied(b, label) {
+    if (!b) return;
+    if (b._orig == null) b._orig = b.innerHTML;
+    b.innerHTML = ICON_CHECK + (label === false ? "" : "<span>Copied</span>");
+    b.classList.add("copied");
+    clearTimeout(b._t);
+    b._t = setTimeout(function () { b.innerHTML = b._orig; b.classList.remove("copied"); }, 1500);
+  }
 
   // ---------- navigation: 4 tabs + Settings gear (v1.2.0: one place per job)
   var TITLES = { chat: "Gabriel", files: "Files", system: "System", memory: "Memory", settings: "Settings" };
@@ -108,6 +177,8 @@
     $("#newChatBtn").classList.toggle("hidden", t !== "chat");
     $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files");
     $("#settingsBtn").classList.toggle("on", t === "settings");
+    document.body.classList.toggle("on-chat", t === "chat");
+    if (t === "chat") setTimeout(updateJump, 0); else $("#jumpBtn").classList.add("hidden");
     $("#settingsBtn").setAttribute("aria-label", t === "settings" ? "Close settings" : "Settings");
     $("#enginePill").classList.toggle("hidden", t !== "chat" || !state.engine);
     clearInterval(state.bodyTimer);
@@ -135,10 +206,32 @@
 
   // ---------- chat
   var msgs = $("#messages");
+  // v2.2.1: follow the stream only while the reader is at the bottom; otherwise show a jump button
+  var stick = true;
+  function distFromBottom() { var s = $("#chatScroll"); return s.scrollHeight - s.scrollTop - s.clientHeight; }
+  function updateJump() {
+    var away = distFromBottom() > 160 && $("#messages").children.length > 0;
+    $("#jumpBtn").classList.toggle("hidden", !away || state.tab !== "chat");
+    $("#jumpBtn").classList.toggle("fresh", !!state.newWhileAway && away);
+  }
   function scrollChat(force) {
     var s = $("#chatScroll");
-    if (force || s.scrollHeight - s.scrollTop - s.clientHeight < 160) s.scrollTop = s.scrollHeight;
+    if (force) { stick = true; state.newWhileAway = false; }
+    if (stick) s.scrollTop = s.scrollHeight;
+    else if (state.busy) state.newWhileAway = true;
+    updateJump();
   }
+  (function () {
+    var s = $("#chatScroll"), lastTop = s.scrollTop;
+    s.addEventListener("scroll", function () {
+      var top = s.scrollTop, d = distFromBottom();
+      if (d < 40) { stick = true; state.newWhileAway = false; }
+      else if (top < lastTop - 2) stick = false;   // reader scrolled up
+      lastTop = top;
+      updateJump();
+    }, { passive: true });
+    $("#jumpBtn").addEventListener("click", function () { stick = true; state.newWhileAway = false; s.scrollTo({ top: s.scrollHeight, behavior: "smooth" }); updateJump(); });
+  })();
   function toolCard(t, running) {
     var d = document.createElement("details");
     d.className = "tool";
@@ -173,8 +266,66 @@
       b.appendChild(body);
       if (m.created_at) { var meta = document.createElement("div"); meta.className = "meta"; meta.textContent = fmtTime(m.created_at); b.appendChild(meta); }
     }
+    row._raw = m.content || "";
+    if (m.id) row.dataset.id = m.id;
+    row.appendChild(msgActions(m.role));
     msgs.appendChild(row);
+    refreshMsgActions();
     return row;
+  }
+  function msgActions(role) {
+    var a = document.createElement("div");
+    a.className = "msg-acts";
+    a.innerHTML = '<button type="button" class="msg-act" data-act="copy" aria-label="Copy message">' + ICON_COPY + "<span>Copy</span></button>" +
+      (role === "user" ? '<button type="button" class="msg-act" data-act="edit" aria-label="Edit and reuse message">' + ICON_EDIT + "<span>Edit</span></button>"
+                       : '<button type="button" class="msg-act" data-act="retry" aria-label="Regenerate reply">' + ICON_RETRY + "<span>Retry</span></button>");
+    return a;
+  }
+  function rawOf(row) {
+    if (!row) return "";
+    if (row.classList.contains("user")) return row.querySelector(".bubble").textContent;
+    return row._raw || "";
+  }
+  function refreshMsgActions() {
+    var rows = $$(".msg", msgs);
+    var lastA = null;
+    for (var i = rows.length - 1; i >= 0; i--) { if (rows[i].classList.contains("assistant")) { lastA = rows[i]; break; } }
+    rows.forEach(function (r) {
+      var retry = r.querySelector('[data-act="retry"]');
+      // only when that reply is the very last message, so Retry never drops a newer unanswered question
+      if (retry) retry.classList.toggle("hidden", r !== lastA || r !== rows[rows.length - 1] || state.busy || r.classList.contains("streaming"));
+      var empty = !rawOf(r).trim();
+      var cp = r.querySelector('[data-act="copy"]');
+      if (cp) cp.classList.toggle("hidden", empty);
+      r.classList.toggle("no-acts", empty && (!retry || retry.classList.contains("hidden")));
+    });
+  }
+  function fillComposer(text) {
+    input.value = text;
+    autosize();
+    if (state.tab !== "chat") setTab("chat");
+    try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+  function onMsgAction(b) {
+    var row = b.closest(".msg"), act = b.dataset.act;
+    if (act === "copy") {
+      copyText(rawOf(row)).then(function (ok) { if (ok) { flashCopied(b); toast("Copied to clipboard"); } else toast("Couldn't copy — long-press the message to copy"); });
+    } else if (act === "edit") {
+      fillComposer(rawOf(row));
+      toast("Message loaded — edit it and send");
+    } else if (act === "retry") {
+      if (state.busy) return;
+      var prev = row.previousElementSibling;
+      while (prev && !prev.classList.contains("user")) prev = prev.previousElementSibling;
+      if (!prev) return toast("Nothing to retry");
+      var text = rawOf(prev);
+      b.disabled = true;
+      api("/api/history/drop-last-turn", { method: "POST", body: {} }).then(function (j) {
+        if (j.content) text = j.content;
+        return loadHistory();
+      }).then(function () { send(text); }).catch(function (e) { b.disabled = false; toast("Retry failed: " + e.message); });
+    }
   }
   function fmtTime(s) {
     var d = new Date(String(s).replace(" ", "T"));
@@ -190,18 +341,29 @@
     }).catch(function (e) { toast(e.message); });
   }
   var input = $("#input"), sendBtn = $("#sendBtn");
-  function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 132) + "px"; }
+  function autosize() {
+    input.style.height = "auto";
+    var max = 6 * 22 + 16;   // ~6 lines, then scroll inside
+    var h = Math.min(input.scrollHeight, max);
+    input.style.height = h + "px";
+    input.style.overflowY = input.scrollHeight > max ? "auto" : "hidden";
+    updateJump();
+  }
   input.addEventListener("input", autosize);
+  input.addEventListener("paste", function () { setTimeout(autosize, 0); setTimeout(autosize, 60); });
   input.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && window.matchMedia("(hover: hover)").matches) { e.preventDefault(); send(); }
   });
   $("#composer").addEventListener("submit", function (e) { e.preventDefault(); if (state.busy) stop(); else send(); });
+  sendBtn.addEventListener("pointerdown", function (e) { if (document.activeElement === input) e.preventDefault(); });  // keep the iOS keyboard open
   $$(".chip").forEach(function (c) { c.addEventListener("click", function () { if (!state.busy) send(c.dataset.q); }); });
   function setBusy(b) {
     state.busy = b;
     sendBtn.classList.toggle("stop", b);
     sendBtn.innerHTML = b ? svg('<rect x="7" y="7" width="10" height="10" rx="2"/>') : svg('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>');
     sendBtn.setAttribute("aria-label", b ? "Stop" : "Send");
+    sendBtn.title = b ? "Stop generating" : "Send";
+    refreshMsgActions();
   }
   function stop() { if (state.ctrl) state.ctrl.abort(); }
   function send(text) {
@@ -212,12 +374,14 @@
     $("#chatEmpty").classList.add("hidden");
     addMessage({ role: "user", content: text });
     var row = addMessage({ role: "assistant", content: "" });
+    row.classList.add("streaming");
+    refreshMsgActions();
     var bubble = row.querySelector(".bubble"), head = bubble.querySelector(".tools"), body = bubble.querySelector(".md");
     body.innerHTML = '<div class="typing"><i></i><i></i><i></i></div>';
     scrollChat(true);
     setBusy(true);
-    var acc = "", pending = false, toolCount = 0, pill = null, running = {};
-    function render() { pending = false; body.innerHTML = md(acc) || '<div class="typing"><i></i><i></i><i></i></div>'; scrollChat(); }
+    var acc = "", pending = false, finished = false, toolCount = 0, pill = null, running = {};
+    function render() { pending = false; row._raw = acc; body.innerHTML = md(acc) || (finished ? "" : '<div class="typing"><i></i><i></i><i></i></div>'); scrollChat(); }
     function queue() { if (!pending) { pending = true; requestAnimationFrame(render); } }
     var ctrl = new AbortController(); state.ctrl = ctrl;
     fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text }), signal: ctrl.signal })
@@ -244,8 +408,7 @@
                 if (old) head.replaceChild(c2, old); else head.appendChild(c2);
                 pill.innerHTML = ICON_BOLT + "Gabriel used " + toolCount + " tool" + (toolCount > 1 ? "s" : "");
               } else if (ev.type === "skill" || ev.type === "context") {
-                var cn = document.createElement("div"); cn.className = "ctx-note " + ev.type;
-                cn.innerHTML = (ev.type === "skill" ? ICON_SKILL : ICON_CTX) + "<span>" + esc(ev.text) + "</span>"; head.appendChild(cn);
+                head.appendChild(ctxNote(ev.type, ev.text));
               } else if (ev.type === "notice") {
                 var nt = document.createElement("div"); nt.className = "notice"; nt.textContent = ev.text; head.appendChild(nt);
               } else if (ev.type === "delta") { acc += ev.text; queue(); if (pill && !toolCount) { pill.remove(); pill = null; } }
@@ -264,7 +427,22 @@
         if (e.name === "AbortError") { acc += (acc ? "\n\n" : "") + "_Stopped._"; }
         else { acc += (acc ? "\n\n" : "") + "_Couldn't reach Gabriel: " + e.message + "_"; }
       })
-      .then(function () { render(); setBusy(false); state.ctrl = null; loadHealth(); });
+      .then(function () {
+        finished = true;
+        render(); setBusy(false); state.ctrl = null;
+        row.classList.remove("streaming");
+        if (!acc.trim() && !head.children.length) row.remove();
+        refreshMsgActions();
+        loadHealth();
+        if (!stick) updateJump();
+      });
+  }
+  function ctxNote(type, text) {
+    var d = document.createElement("details");
+    d.className = "ctx-note " + type;
+    d.innerHTML = "<summary>" + (type === "skill" ? ICON_SKILL : ICON_CTX) + "<span>" + esc(text) + "</span>" + ICON_CHEV.replace("<svg", '<svg class="chev"') + "</summary>" +
+      '<div class="ctx-full">' + esc(text) + "</div>";
+    return d;
   }
   $("#newChatBtn").addEventListener("click", function () {
     if (state.busy) return;
@@ -418,6 +596,10 @@
   $("#sheetClose").addEventListener("click", closeSheet);
   $("#sheetBackdrop").addEventListener("click", closeSheet);
   $("#sheetRefresh").addEventListener("click", function () { if (state.logsFor) openLogs(state.logsFor); });
+  $("#sheetCopy").addEventListener("click", function (e) {
+    var b = e.currentTarget;
+    copyText($("#sheetBody").textContent).then(function (ok) { if (ok) flashCopied(b); toast(ok ? "Copied to clipboard" : "Couldn't copy"); });
+  });
 
 
   // ---------- memory
@@ -430,7 +612,7 @@
     $("#memCount").textContent = list.length + (q ? " of " + state.memories.length : "");
     $("#memList").innerHTML = list.length ? list.map(function (m) {
       return '<div class="mem" data-id="' + m.id + '"><div class="mem-text">' + esc(m.content) + '</div><div class="mem-foot"><span class="muted small">#' + m.id + " · " + esc(fmtTime(m.created_at)) +
-        '</span><div class="mini-btns"><button class="btn small ghost" data-edit>Edit</button><button class="btn small ghost warn" data-del>Delete</button></div></div></div>';
+        '</span><div class="mini-btns"><button class="btn small ghost icon-only" data-copy aria-label="Copy memory">' + ICON_COPY + '</button><button class="btn small ghost" data-edit>Edit</button><button class="btn small ghost warn" data-del>Delete</button></div></div></div>';
     }).join("") : '<div class="row"><span class="muted">' + (q ? "No memories match." : "No memories yet.") + "</span></div>";
   }
   $("#memSearch").addEventListener("input", renderMemories);
@@ -682,7 +864,7 @@
         var rel = (j.path ? j.path + "/" : "") + e.name;
         if (e.is_dir) return '<button class="row file link" data-path="' + esc(rel) + '"><span class="f-ic dir">' + svg(FILE_ICON.dir) + '</span><div class="row-main"><div class="row-l">' + esc(e.name) + '</div><div class="row-sub">' + (e.items == null ? "" : e.items + " item" + (e.items === 1 ? "" : "s") + " · ") + esc(e.mtime) + "</div></div>" + CHEV_R + "</button>";
         var href = "/api/files/download?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(rel);
-        return '<a class="row file link" href="' + href + '" target="_blank" rel="noopener"><span class="f-ic">' + svg(FILE_ICON[kindOf(e.ext)]) + '</span><div class="row-main"><div class="row-l">' + esc(e.name) + '</div><div class="row-sub">' + hsize(e.size) + " · " + esc(e.mtime) + "</div></div></a>";
+        return '<div class="file-line"><a class="row file link" href="' + href + '" target="_blank" rel="noopener"><span class="f-ic">' + svg(FILE_ICON[kindOf(e.ext)]) + '</span><div class="row-main"><div class="row-l">' + esc(e.name) + '</div><div class="row-sub">' + hsize(e.size) + " · " + esc(e.mtime) + '</div></div></a><button type="button" class="file-copy" data-copy-path="' + esc(ROOT_LABEL[root] + "/" + rel) + '" aria-label="Copy path of ' + esc(e.name) + '">' + ICON_COPY + "</button></div>";
       }).join("");
       if (!j.entries.length) rows += '<div class="row"><span class="muted">This folder is empty.</span></div>';
       if (j.truncated) rows += '<div class="row"><span class="muted">Showing the first 500 items.</span></div>';
@@ -691,7 +873,10 @@
   }
   $("#fileRoots").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) loadFiles(b.dataset.root, ""); });
   $("#crumbs").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) loadFiles(fx.root, b.dataset.path); });
-  $("#fileList").addEventListener("click", function (e) { var b = e.target.closest("button[data-path]"); if (b) { loadFiles(fx.root, b.dataset.path); $("#view-files").scrollTop = 0; } });
+  $("#fileList").addEventListener("click", function (e) {
+    var cp = e.target.closest("[data-copy-path]");
+    if (cp) { e.preventDefault(); var pth = cp.dataset.copyPath; copyText(pth).then(function (ok) { if (ok) flashCopied(cp, false); toast(ok ? "Path copied: " + pth : "Couldn't copy"); }); return; }
+    var b = e.target.closest("button[data-path]"); if (b) { loadFiles(fx.root, b.dataset.path); $("#view-files").scrollTop = 0; } });
 
   function uploadOne(file, target, idx, total) {
     return new Promise(function (resolve, reject) {
@@ -760,17 +945,49 @@
 
 
   // ---------- v2.1: brain mode pill (Local / Turbo) in the Chat header
+  function brainName(model) {
+    var m = String(model || "");
+    if (/gemini/i.test(m)) return "Gemini";
+    if (/qwen/i.test(m)) return "Qwen";
+    if (/llama/i.test(m)) return "Llama";
+    if (/gpt/i.test(m)) return "GPT";
+    if (/claude/i.test(m)) return "Claude";
+    if (/grok/i.test(m)) return "Grok";
+    if (/deepseek/i.test(m)) return "DeepSeek";
+    if (/mistral|mixtral/i.test(m)) return "Mistral";
+    return m.split(":")[0] || "model";
+  }
   function renderEngine(info) {
     if (!info || !info.label) return;
     state.engine = info;
     var p = $("#enginePill");
-    p.textContent = info.label;
-    p.classList.toggle("turbo", info.engine === "turbo");
+    var turbo = info.engine === "turbo";
+    p.innerHTML = (turbo ? ICON_BOLT : "") + "<span>" + (turbo ? "Turbo · " : "Local · ") + esc(brainName(info.model)) + "</span>";
+    p.title = info.label;
+    p.setAttribute("aria-label", (turbo ? "Turbo Brain: " : "Local brain: ") + info.model + ". Tap to switch.");
+    p.classList.toggle("turbo", turbo);
     p.classList.toggle("hidden", state.tab !== "chat");
   }
-  $("#enginePill").addEventListener("click", function () {
-    setTab("settings");
+  function openTurboSettings() {
+    if (state.tab !== "settings") setTab("settings");
     setTimeout(function () { var t = $("#turboSection"); if (t) t.scrollIntoView({ block: "start", behavior: "smooth" }); }, 300);
+  }
+  // v2.2.1: tapping the pill switches Turbo on/off when a key is saved; otherwise it opens Settings → Turbo Brain
+  $("#enginePill").addEventListener("click", function () {
+    var p = $("#enginePill");
+    var go = function (meta) {
+      if (!meta || !meta.turbo_api_key_set) { openTurboSettings(); toast("Add a Turbo Brain API key in Settings"); return; }
+      var on = !(state.engine && state.engine.engine === "turbo");
+      if (!on && !(state.settings && state.settings.turbo_enabled)) { openTurboSettings(); return; }
+      p.disabled = true;
+      saveSettings({ turbo_enabled: on }, on ? "Turbo Brain on" : "Turbo off · local brain").then(function () {
+        p.disabled = false;
+        var cb = $("#turboEnabled"); if (cb) cb.checked = !!(state.settings && state.settings.turbo_enabled);
+        loadHealth();
+      });
+    };
+    if (state.meta && typeof state.meta.turbo_api_key_set === "boolean") go(state.meta);
+    else api("/api/settings").then(function (j) { state.meta = j; state.settings = j.settings; go(j); }).catch(function () { openTurboSettings(); });
   });
 
   // ---------- v2.1: SYSTEM tab = Status | Routines
@@ -909,8 +1126,7 @@
   $("#ntfyEnabled").addEventListener("change", function (e) { saveSettings({ ntfy_enabled: e.target.checked }, "Push alerts " + (e.target.checked ? "on" : "off")); });
   $("#ntfyCopy").addEventListener("click", function () {
     var t = (state.settings || {}).ntfy_topic || ""; if (!t) return;
-    var done = function () { toast("Topic copied"); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function () { fallbackCopy(t); done(); }); else { fallbackCopy(t); done(); }
+    copyText(t).then(function (ok) { toast(ok ? "Topic copied" : "Couldn't copy — long-press the topic to copy"); });
   });
   $("#ntfyServerSave").addEventListener("click", function () { saveSettings({ ntfy_server: $("#ntfyServer").value.trim() }, "ntfy server saved"); });
   $("#ntfyTest").addEventListener("click", function (e) {
@@ -945,6 +1161,45 @@
     }).catch(function (e2) { $("#turboStatus").textContent = "❌ " + e2.message; }).then(function () { b.disabled = false; b.textContent = "Test Connection"; });
   });
 
+
+  // ---------- v2.2.1: desktop keyboard shortcuts
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      if (!$("#sheet").classList.contains("hidden")) { closeSheet(); return; }
+      if (state.tab === "settings") { setTab(state.prevTab || "chat"); return; }
+      return;
+    }
+    var ae = document.activeElement, typing = ae && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable);
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K")) {
+      e.preventDefault();
+      if (state.tab !== "chat") setTab("chat");
+      input.focus();
+      return;
+    }
+    if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      if (state.tab !== "chat") setTab("chat");
+      input.focus();
+    }
+  });
+
+  // ---------- v2.2.1: copy buttons in Memory (memories) — added without clutter via a small icon button
+  $("#memList").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-copy]"); if (!b) return;
+    var card = b.closest(".mem"), id = card && card.dataset.id;
+    var mem = state.memories.filter(function (m) { return String(m.id) === id; })[0];
+    if (mem) copyText(mem.content).then(function (ok) { if (ok) flashCopied(b, false); toast(ok ? "Memory copied" : "Couldn't copy"); });
+  }, true);
+
+  // keep the jump button + toasts anchored just above the composer as it grows
+  (function () {
+    var cw = $(".composer-wrap");
+    function setCw() { $("#view-chat").style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--tb", $("#tabbar").offsetHeight + "px"); }
+    if (window.ResizeObserver) new ResizeObserver(setCw).observe(cw);
+    window.addEventListener("resize", setCw);
+    setCw();
+  })();
+  document.body.classList.toggle("on-chat", state.tab === "chat");
 
   // ---------- boot
   loadHealth(); setInterval(function () { if (!document.hidden) loadHealth(); }, 30000);
