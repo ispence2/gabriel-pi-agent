@@ -106,8 +106,9 @@
     $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files");
     $("#settingsBtn").classList.toggle("on", t === "settings");
     $("#settingsBtn").setAttribute("aria-label", t === "settings" ? "Close settings" : "Settings");
+    $("#enginePill").classList.toggle("hidden", t !== "chat" || !state.engine);
     clearInterval(state.bodyTimer);
-    if (t === "system") { loadSystem(); state.bodyTimer = setInterval(function () { if (!document.hidden) loadSystem(true); }, 15000); }
+    if (t === "system") { loadSysTab(); state.bodyTimer = setInterval(function () { if (!document.hidden) loadSysTab(true); }, 15000); }
     if (t === "files") loadFilesTab();
     if (t === "memory") loadMemTab();
     if (t === "settings") loadSettings();
@@ -115,7 +116,7 @@
   }
   $$(".tab").forEach(function (b) { b.addEventListener("click", function () { setTab(b.dataset.tab); }); });
   $("#settingsBtn").addEventListener("click", function () { setTab("settings"); });
-  $("#refreshBtn").addEventListener("click", function () { if (state.tab === "system") loadSystem(); else loadFilesTab(); });
+  $("#refreshBtn").addEventListener("click", function () { if (state.tab === "system") loadSysTab(); else loadFilesTab(); });
 
 
   // ---------- status
@@ -124,7 +125,8 @@
       var loaded = (h.ollama.loaded || []).map(function (m) { return m.name; });
       var dot = $("#statusDot");
       dot.className = "dot " + (h.ok && loaded.length ? "ok live" : h.ok ? "warn" : "bad");
-      $("#statusText").textContent = !h.ollama.reachable ? "Brain offline" : loaded.length ? "Online · " + loaded[0] + " ready" : "Online · brain asleep";
+      $("#statusText").textContent = !h.ollama.reachable ? "Brain offline" : loaded.length ? "Online" : "Online · brain asleep";
+      if (h.engine && h.engine.label) renderEngine(h.engine);
     }).catch(function () { $("#statusDot").className = "dot bad"; $("#statusText").textContent = "Can't reach BlackPi2"; });
   }
 
@@ -238,10 +240,12 @@
                 var c2 = toolCard(ev.result); var old = running[ev.result.name];
                 if (old) head.replaceChild(c2, old); else head.appendChild(c2);
                 pill.innerHTML = ICON_BOLT + "Gabriel used " + toolCount + " tool" + (toolCount > 1 ? "s" : "");
+              } else if (ev.type === "notice") {
+                var nt = document.createElement("div"); nt.className = "notice"; nt.textContent = ev.text; head.appendChild(nt);
               } else if (ev.type === "delta") { acc += ev.text; queue(); if (pill && !toolCount) { pill.remove(); pill = null; } }
               else if (ev.type === "done") {
                 var meta = document.createElement("div"); meta.className = "meta";
-                var st = ev.stats; meta.textContent = "Just now" + (st && st.tok_per_s ? " · " + st.tok_per_s + " tok/s" : "") + (st && st.total_s ? " · " + st.total_s + "s" : "") + (st && st.mode === "instant" ? " · instant" : "");
+                var st = ev.stats; meta.textContent = "Just now" + (st && st.tok_per_s ? " · " + st.tok_per_s + " tok/s" : "") + (st && st.total_s ? " · " + st.total_s + "s" : "") + (st && st.mode === "instant" ? " · instant" : "") + (st && st.engine === "turbo" ? " · Turbo" : "") + (st && st.turbo_fallback ? " · local fallback" : "");
                 bubble.appendChild(meta);
               } else if (ev.type === "error") { acc += "\n\n_" + ev.error + "_"; queue(); }
             });
@@ -456,7 +460,7 @@
   }
   $("#memSeg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) setMemSub(b.dataset.sub); });
   function loadMemTab() { return mx.sub === "knowledge" ? loadKnowledge() : loadMemories(); }
-  var SRC_LABEL = { learned: "learned", web: "web", "usb-doc": "usb-doc", note: "note" };
+  var SRC_LABEL = { learned: "learned", web: "web", "usb-doc": "usb-doc", note: "note", handoff: "handoff" };
   function kbStatsText(st) {
     if (!st) return "";
     var by = st.by_source || {};
@@ -515,7 +519,11 @@
   // ---------- settings
   function rangeFill(el) { var p = (el.value - el.min) / (el.max - el.min) * 100; el.style.setProperty("--p", p + "%"); }
   function saveSettings(patch, msg) {
-    return api("/api/settings", { method: "POST", body: patch }).then(function (j) { state.settings = j.settings; renderSettings(); toast(msg || "Saved"); })
+    return api("/api/settings", { method: "POST", body: patch }).then(function (j) {
+      state.settings = j.settings;
+      if (state.meta && j.engine) { state.meta.engine = j.engine; state.meta.turbo_api_key_set = j.turbo_api_key_set; state.meta.turbo_api_key_hint = j.turbo_api_key_hint; }
+      renderSettings(); toast(msg || "Saved");
+    })
       .catch(function (e) { toast("Not saved: " + e.message); renderSettings(); });
   }
   function loadSettings() {
@@ -544,7 +552,7 @@
       return '<label class="row"><div class="row-main" style="white-space:normal"><div class="row-l">' + esc(k) + '</div><div class="row-sub" style="white-space:normal">' + esc(meta.permissions[k]) +
         '</div></div><span class="switch"><input type="checkbox" data-perm="' + k + '"' + (s["perm_" + k] ? " checked" : "") + "><span></span></span></label>";
     }).join("");
-    $("#aboutNote").textContent = "Gabriel v" + (meta.version || "") + " runs entirely on BlackPi2.";
+    renderV21Settings();
   }
   $("#setModel").addEventListener("change", function (e) { saveSettings({ model: e.target.value }, "Model set to " + e.target.value); });
   $("#setTemp").addEventListener("input", function (e) { $("#tempVal").textContent = Number(e.target.value).toFixed(2); rangeFill(e.target); });
@@ -680,10 +688,195 @@
   $("#maidUploadBtn").addEventListener("click", function () { startUpload({ root: "usb-files", path: "Inbox", label: "Inbox", inbox: true }); });
   $("#maidBrowseInbox").addEventListener("click", function () { fx.root = "usb-files"; fx.path = "Inbox"; setFilesSub("browse"); });
 
+
+  // ---------- v2.1: brain mode pill (Local / Turbo) in the Chat header
+  function renderEngine(info) {
+    if (!info || !info.label) return;
+    state.engine = info;
+    var p = $("#enginePill");
+    p.textContent = info.label;
+    p.classList.toggle("turbo", info.engine === "turbo");
+    p.classList.toggle("hidden", state.tab !== "chat");
+  }
+  $("#enginePill").addEventListener("click", function () {
+    setTab("settings");
+    setTimeout(function () { var t = $("#turboSection"); if (t) t.scrollIntoView({ block: "start", behavior: "smooth" }); }, 300);
+  });
+
+  // ---------- v2.1: SYSTEM tab = Status | Routines
+  var sx = { sub: "status", routines: [], runs: [], editing: null };
+  var KIND_LABEL = { system_health: "Health check", kb_reindex: "KB re-index", ai_prompt: "AI prompt", lore_sync: "Lore sync" };
+  function setSysSub(sub) {
+    sx.sub = sub;
+    $$("#sysSeg button").forEach(function (b) { b.classList.toggle("on", b.dataset.sub === sub); });
+    $("#sys-status").classList.toggle("hidden", sub !== "status");
+    $("#sys-routines").classList.toggle("hidden", sub !== "routines");
+    loadSysTab();
+  }
+  $("#sysSeg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) setSysSub(b.dataset.sub); });
+  function loadSysTab(silent) { return sx.sub === "routines" ? loadRoutines(silent) : loadSystem(silent); }
+  function fmtWhen(s) {
+    if (!s) return "never";
+    var d = new Date(String(s).replace(" ", "T"));
+    if (isNaN(d.getTime())) return s;
+    var now = new Date(), tm = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    var day = function (off) { var x = new Date(now); x.setDate(now.getDate() + off); return x.toDateString(); };
+    if (d.toDateString() === day(0)) return "today " + tm;
+    if (d.toDateString() === day(1)) return "tomorrow " + tm;
+    if (d.toDateString() === day(-1)) return "yesterday " + tm;
+    return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " " + tm;
+  }
+  function rtCard(r) {
+    var st = r.running ? "running" : (r.last_status || "");
+    var sub = esc(r.schedule) + " · " + esc(KIND_LABEL[r.kind] || r.kind) + (r.notify ? " · push" : "") +
+      (r.enabled ? (r.next_run ? " · next " + esc(fmtWhen(r.next_run)) : "") : " · paused");
+    var last = r.running ? '<span class="rt-badge running">running</span><span class="muted small">working on it…</span>'
+      : r.last_run_at ? '<span class="rt-badge ' + esc(st) + '">' + esc(st) + '</span><span class="muted small">' + esc(fmtWhen(r.last_run_at)) + "</span>"
+      : '<span class="muted small">Not run yet</span>';
+    return '<div class="card rt" data-id="' + r.id + '">' +
+      '<div class="row"><div class="row-main"><div class="row-l">' + esc(r.name) + '</div><div class="row-sub">' + sub + "</div></div>" +
+      '<span class="switch"><input type="checkbox" aria-label="Enabled" data-rt-toggle="' + r.id + '"' + (r.enabled ? " checked" : "") + "><span></span></span></div>" +
+      '<div class="rt-last" data-rt-view="' + r.id + '"><div class="rt-top">' + last + "</div>" + (r.last_summary ? '<div class="rt-sum">' + esc(r.last_summary) + "</div>" : "") + "</div>" +
+      '<div class="rt-actions"><button class="btn small gold" data-rt-run="' + r.id + '"' + (r.running ? " disabled" : "") + ">" + (r.running ? "Running…" : "Run now") + "</button>" +
+      '<button class="btn small" data-rt-edit="' + r.id + '">Edit</button><button class="btn small ghost warn" data-rt-del="' + r.id + '">Delete</button></div></div>';
+  }
+  function loadRoutines(silent) {
+    if (silent && (sx.editing !== null || sx.runBusy)) return Promise.resolve();
+    return api("/api/routines").then(function (j) {
+      sx.routines = j.routines; sx.runs = j.runs;
+      $("#rtCount").textContent = j.routines.filter(function (r) { return r.enabled; }).length + " of " + j.routines.length + " on";
+      $("#rtList").innerHTML = j.routines.length ? j.routines.map(rtCard).join("") : '<div class="card"><div class="row"><span class="muted">No routines yet. Tap + Add Routine.</span></div></div>';
+    }).catch(function (e) { if (!silent) toast("Routines failed: " + e.message); });
+  }
+  function rtById(id) { return sx.routines.filter(function (r) { return String(r.id) === String(id); })[0]; }
+  function openSheetText(title, sub, text) {
+    state.logsFor = null; $("#sheetRefresh").classList.add("hidden");
+    $("#sheetTitle").textContent = title; $("#sheetSub").textContent = sub; $("#sheetBody").textContent = text; $("#sheetBody").scrollTop = 0;
+    $("#sheet").classList.remove("hidden"); $("#sheetBackdrop").classList.remove("hidden");
+  }
+  function runLine(x) { return (x.started_at || "").slice(5, 16) + " · " + (x.routine_name || "#" + x.routine_id) + " · " + x.status + (x.notified ? " · pushed" : "") + "\n" + (x.summary || "") + "\n"; }
+  function showRtForm(r) {
+    sx.editing = r ? r.id : 0;
+    $("#rtFormTitle").textContent = r ? "Edit routine" : "New routine";
+    $("#rtName").value = r ? r.name : "";
+    $("#rtKind").value = r ? r.kind : "system_health";
+    $("#rtSchedule").value = r ? r.schedule : "daily 08:00";
+    $("#rtPrompt").value = r ? (r.prompt || "") : "";
+    $("#rtNotify").checked = r ? !!r.notify : true;
+    $("#rtPrompt").classList.toggle("hidden", $("#rtKind").value !== "ai_prompt");
+    $("#rtForm").classList.remove("hidden");
+    $("#rtName").focus();
+  }
+  function hideRtForm() { sx.editing = null; $("#rtForm").classList.add("hidden"); }
+  $("#rtAddBtn").addEventListener("click", function () { if (sx.editing === 0) hideRtForm(); else showRtForm(null); });
+  $("#rtCancel").addEventListener("click", hideRtForm);
+  $("#rtKind").addEventListener("change", function () { $("#rtPrompt").classList.toggle("hidden", $("#rtKind").value !== "ai_prompt"); });
+  $("#rtSave").addEventListener("click", function () {
+    var body = { name: $("#rtName").value.trim(), kind: $("#rtKind").value, schedule: $("#rtSchedule").value.trim(),
+      prompt: $("#rtPrompt").value.trim(), notify: $("#rtNotify").checked };
+    if (!body.name) return toast("Give the routine a name");
+    var req = sx.editing ? api("/api/routines/" + sx.editing, { method: "PATCH", body: body }) : api("/api/routines", { method: "POST", body: Object.assign(body, { enabled: true }) });
+    req.then(function () { toast(sx.editing ? "Routine updated" : "Routine added"); hideRtForm(); loadRoutines(); }).catch(function (e) { toast(e.message); });
+  });
+  $("#rtHistBtn").addEventListener("click", function () {
+    api("/api/routines").then(function (j) {
+      openSheetText("Recent runs", j.runs.length + " most recent", j.runs.length ? j.runs.map(runLine).join("\n") : "No runs yet.");
+    }).catch(function (e) { toast(e.message); });
+  });
+  $("#rtList").addEventListener("change", function (e) {
+    var id = e.target.dataset.rtToggle; if (!id) return;
+    api("/api/routines/" + id, { method: "PATCH", body: { enabled: e.target.checked } })
+      .then(function (j) { toast(j.routine.name + (j.routine.enabled ? " on" : " paused")); loadRoutines(); })
+      .catch(function (e2) { toast(e2.message); loadRoutines(); });
+  });
+  $("#rtList").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-rt-run],[data-rt-edit],[data-rt-del],[data-rt-view]"); if (!b) return;
+    var d = b.dataset;
+    if (d.rtRun) {
+      b.disabled = true; b.textContent = "Running…"; sx.runBusy = true;
+      api("/api/routines/" + d.rtRun + "/run", { method: "POST", body: {} })
+        .then(function (j) { toast(j.run.routine_name + ": " + j.run.status + (j.run.notified ? " · pushed" : "")); })
+        .catch(function (e2) { toast("Run failed: " + e2.message); })
+        .then(function () { sx.runBusy = false; loadRoutines(); });
+    } else if (d.rtEdit) { showRtForm(rtById(d.rtEdit)); }
+    else if (d.rtDel) {
+      var r = rtById(d.rtDel);
+      if (!confirm("Delete the routine \"" + (r ? r.name : "") + "\"?")) return;
+      api("/api/routines/" + d.rtDel, { method: "DELETE" }).then(function () { toast("Routine deleted"); loadRoutines(); }).catch(function (e3) { toast(e3.message); });
+    } else if (d.rtView) {
+      var rv = rtById(d.rtView); if (!rv) return;
+      var runs = sx.runs.filter(function (x) { return String(x.routine_id) === String(rv.id); });
+      openSheetText(rv.name, rv.schedule + " · " + (KIND_LABEL[rv.kind] || rv.kind) + " · last " + fmtWhen(rv.last_run_at),
+        (rv.last_summary || "Not run yet.") + (runs.length > 1 ? "\n\n— Earlier runs —\n" + runs.slice(1).map(runLine).join("\n") : ""));
+    }
+  });
+
+  // ---------- v2.1: Settings - ntfy push alerts + Turbo Brain
+  function renderV21Settings() {
+    var s = state.settings, meta = state.meta; if (!s || !meta) return;
+    $("#ntfyEnabled").checked = !!s.ntfy_enabled;
+    $("#ntfyTopic").textContent = s.ntfy_topic || "(not set)";
+    if (document.activeElement !== $("#ntfyServer")) $("#ntfyServer").value = s.ntfy_server || "";
+    var pr = meta.turbo_presets || {};
+    if (!$("#turboPreset").options.length) $("#turboPreset").innerHTML = Object.keys(pr).map(function (k) { return '<option value="' + esc(k) + '">' + esc(pr[k].label) + "</option>"; }).join("");
+    $("#turboEnabled").checked = !!s.turbo_enabled;
+    if (!state.turboDirty) { $("#turboPreset").value = s.turbo_preset; $("#turboBase").value = s.turbo_base_url || ""; $("#turboModel").value = s.turbo_model || ""; }
+    $("#turboKeyHint").textContent = meta.turbo_api_key_set ? "Saved " + meta.turbo_api_key_hint : "No key saved";
+    $("#turboKey").placeholder = meta.turbo_api_key_set ? "Saved — paste a new key to replace" : "Paste API key";
+    turboKeyLink();
+    $("#turboSub").textContent = s.turbo_enabled ? (meta.turbo_api_key_set ? "On · " + s.turbo_model + " · falls back to local" : "On, but no API key yet — using local") : "Off · free local " + s.model;
+    renderEngine(meta.engine);
+    var eng = meta.engine || {};
+    $("#aboutNote").textContent = "Gabriel v" + (meta.version || "") + (eng.engine === "turbo" ? " · thinking with Turbo (" + eng.model + "), tools on BlackPi2." : " runs entirely on BlackPi2.");
+  }
+  function turboKeyLink() {
+    var p = (state.meta && state.meta.turbo_presets || {})[$("#turboPreset").value] || {};
+    $("#turboKeyLink").innerHTML = p.keys ? 'Get a key: <a href="' + esc(p.keys) + '" target="_blank" rel="noopener">' + esc(p.keys.replace("https://", "")) + "</a>" : "Any OpenAI-compatible /chat/completions API with tool calling.";
+  }
+  $("#ntfyEnabled").addEventListener("change", function (e) { saveSettings({ ntfy_enabled: e.target.checked }, "Push alerts " + (e.target.checked ? "on" : "off")); });
+  $("#ntfyCopy").addEventListener("click", function () {
+    var t = (state.settings || {}).ntfy_topic || ""; if (!t) return;
+    var done = function () { toast("Topic copied"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function () { fallbackCopy(t); done(); }); else { fallbackCopy(t); done(); }
+  });
+  $("#ntfyServerSave").addEventListener("click", function () { saveSettings({ ntfy_server: $("#ntfyServer").value.trim() }, "ntfy server saved"); });
+  $("#ntfyTest").addEventListener("click", function (e) {
+    var b = e.currentTarget; b.disabled = true; b.textContent = "Sending…";
+    api("/api/ntfy/test", { method: "POST", body: {} }).then(function (j) { toast(j.ok ? "Test push sent (HTTP " + j.status + ")" : "Push failed (HTTP " + j.status + ")"); })
+      .catch(function (e2) { toast("Push failed: " + e2.message); }).then(function () { b.disabled = false; b.textContent = "Send Test Push"; });
+  });
+  $("#turboPreset").addEventListener("change", function (e) {
+    state.turboDirty = true;
+    var p = (state.meta.turbo_presets || {})[e.target.value] || {};
+    if (e.target.value !== "custom") { $("#turboBase").value = p.base_url || ""; $("#turboModel").value = p.model || ""; }
+    turboKeyLink();
+  });
+  ["#turboBase", "#turboModel"].forEach(function (id) { $(id).addEventListener("input", function () { state.turboDirty = true; }); });
+  $("#turboEnabled").addEventListener("change", function (e) {
+    var on = e.target.checked;
+    saveSettings({ turbo_enabled: on }, on ? (state.meta.turbo_api_key_set ? "Turbo Brain on" : "Turbo on — add an API key to use it") : "Turbo off · local brain");
+  });
+  $("#turboSave").addEventListener("click", function () {
+    var patch = { turbo_preset: $("#turboPreset").value, turbo_base_url: $("#turboBase").value.trim(), turbo_model: $("#turboModel").value.trim() };
+    var k = $("#turboKey").value.trim(); if (k) patch.turbo_api_key = k;
+    saveSettings(patch, "Turbo settings saved").then(function () { $("#turboKey").value = ""; state.turboDirty = false; renderV21Settings(); });
+  });
+  $("#turboClear").addEventListener("click", function () {
+    if (!confirm("Remove the saved API key? Gabriel will use the local model.")) return;
+    $("#turboKey").value = ""; saveSettings({ turbo_api_key_clear: true }, "API key cleared");
+  });
+  $("#turboTest").addEventListener("click", function (e) {
+    var b = e.currentTarget; b.disabled = true; b.textContent = "Testing…"; $("#turboStatus").textContent = "Testing the saved settings…";
+    api("/api/turbo/test", { method: "POST", body: {} }).then(function (j) {
+      $("#turboStatus").textContent = j.ok ? "✅ Connected to " + j.model + " in " + j.latency_ms + " ms" : "❌ " + (j.error || "failed");
+    }).catch(function (e2) { $("#turboStatus").textContent = "❌ " + e2.message; }).then(function () { b.disabled = false; b.textContent = "Test Connection"; });
+  });
+
+
   // ---------- boot
   loadHealth(); setInterval(function () { if (!document.hidden) loadHealth(); }, 30000);
   api("/api/settings").then(function (j) { state.meta = j; state.settings = j.settings; }).catch(function () {});
   loadHistory();
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadHealth(); if (state.tab === "system") loadSystem(true); } });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadHealth(); if (state.tab === "system") loadSysTab(true); } });
 })();
 

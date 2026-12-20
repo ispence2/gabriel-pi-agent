@@ -18,6 +18,14 @@
 - **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file access is path-jailed (uploads only into the USB roots, the notes root is read-only); every tool is behind a permission toggle.
 - **One place per job:** a four-tab PWA (Chat, Files, System, Memory) plus a Settings gear, designed for the iPhone first, with Home Screen install, safe-area insets, and dark mode. Every app and action has exactly one way to reach it.
 
+## What's new in v2.1.0 (Standalone Bundle)
+
+- **Local routines + scheduler:** a lightweight background scheduler (60 s tick, Pi local time, one worker so chat is never blocked) runs routines such as a nightly knowledge re-index, a morning Pi health & backup check, an optional daily CompTIA A+ study quiz, and an rclone-based Google Drive lore sync. Runs are logged in SQLite (`routines` and `routine_runs`), missed daily slots catch up within 6 h, and a new `routines` chat tool can list routines or run one on request. The System tab has a **Status | Routines** toggle.
+- **Free iPhone push alerts with ntfy:** routine results can be pushed to a private, randomly generated ntfy topic (`gabriel-pi-<16 hex>`), with a **Send Test Push** button in Settings.
+- **Optional Turbo Brain:** flip a switch in Settings to let any OpenAI-compatible API (Groq, OpenRouter, xAI, OpenAI, Gemini, or custom) do the thinking with the **same native tools**, streamed over SSE. If the cloud call fails for any reason (bad key, rate limit, network, timeout), Gabriel shows a short notice and finishes the turn on the local model. The API key never leaves the server: GET endpoints only return `turbo_api_key_set` and a masked hint. Off by default, so the default cost stays $0.
+- **Handoff knowledge notes:** a new `handoff` knowledge source for reference notes seeded from outside the app.
+- A small **Local / Turbo** pill in the Chat header shows which brain is active and opens Settings.
+
 ## What's new in v2.0.0
 
 - **Model:** `qwen2.5:3b` is the default local model (chosen over `llama3.2:3b` in an A/B benchmark on the Pi: faster tokens/s, lower RAM, cleaner tool calls).
@@ -63,9 +71,9 @@ flowchart LR
 | --- | --- |
 | **Chat** | Streaming Markdown replies, code copy buttons, quick actions (Pi Vitals, Apps, USB Storage, Maid Bot), expandable "Live from the Pi" tool cards |
 | **Files** | Browse USB Files, Media, and a read-only notes folder; **Upload here**, **Send to Inbox** (Maid Bot sorts it), **New folder**, inline image/PDF/audio/video preview, and Maid Bot's recent moves |
-| **System** | CPU temperature, load, RAM, swap, SD and USB storage, Tailnet devices and Taildrop queue, core systemd services, and **one unified list of the 5 self-hosted apps** (Immich, Jellyfin, Vaultwarden, Home Assistant, AdGuard Home) with status dot, **Open**, **Logs**, and confirmed **Restart** |
+| **System** | CPU temperature, load, RAM, swap, SD and USB storage, Tailnet devices and Taildrop queue, core systemd services, and **one unified list of the 5 self-hosted apps** (Immich, Jellyfin, Vaultwarden, Home Assistant, AdGuard Home) with status dot, **Open**, **Logs**, and confirmed **Restart**; a **Routines** view with enable switches, Run now, last results, and + Add Routine |
 | **Memory** | Search, add, edit, and delete persistent memories (SQLite); also "remember ..." / "forget ..." in chat; **Memories / Knowledge** toggle for knowledge-base notes and indexed docs |
-| **Settings (gear)** | Model, temperature, context size, max tokens, warm-model button, persona instructions, five tool permission toggles, JSON export, clear history |
+| **Settings (gear)** | Model, temperature, context size, max tokens, warm-model button, persona instructions, tool permission toggles, iPhone push alerts (ntfy), optional Turbo Brain cloud API, JSON export, clear history |
 
 ## API (selected)
 
@@ -83,6 +91,11 @@ flowchart LR
 | GET | `/api/memories` | List and search memories |
 | GET | `/api/settings` | Settings, persona, permissions |
 | GET | `/api/export` | Export chat + memories as JSON |
+| GET / POST | `/api/routines` | List routines with recent runs / create a routine |
+| PATCH / DELETE | `/api/routines/{id}` | Enable, disable, or edit a routine / delete it |
+| POST | `/api/routines/{id}/run` | Run a routine now and return its summary |
+| POST | `/api/ntfy/test` | Send a test push to the configured ntfy topic |
+| POST | `/api/turbo/test` | Check the optional cloud API settings |
 
 See `server.py` for the full route table (vitals, containers, logs, restarts, memory edits, settings updates).
 
@@ -92,6 +105,7 @@ See `server.py` for the full route table (vitals, containers, logs, restarts, me
 - **Files:** every path is resolved with `realpath` and must stay inside an allowed root; uploads and new folders are only allowed in the USB roots, and the notes root is strictly read-only.
 - **Containers:** names are validated against a strict regex before any `docker` call; restarts require an exact container name and a confirmation in the UI.
 - **Permissions:** each tool family (vitals, Docker inspect, Docker restart, USB/Maid Bot, memory writes) can be switched off in Settings.
+- **Cloud key (optional Turbo Brain):** stored only in the local SQLite database (keep it `chmod 600`), never returned by any GET endpoint, and scrubbed from logs, stream events, and error messages.
 - **Secrets:** none in the code. Site-specific values come from `.env` (see `.env.example`), which is git-ignored.
 
 ## Install
@@ -119,6 +133,7 @@ sudo tailscale serve --bg --https=8889 http://127.0.0.1:8888 # optional second U
 
 ## Changelog
 
+- **v2.1.0** - Standalone Bundle: local routines + scheduler, free ntfy push alerts, optional OpenAI-compatible Turbo Brain with automatic local fallback, handoff knowledge notes, System **Status | Routines** toggle, Local/Turbo pill.
 - **v2.0.0** - `qwen2.5:3b`, native 12-tool agent loop with streamed tool steps, DuckDuckGo web search and SSRF-guarded page fetch, SQLite FTS5 knowledge base with a Memories | Knowledge UI.
 
 - **v1.2.1** - smart routing (instant lookups, judgment and advice modes), Pi 5 thresholds and a CAN/CANNOT list in the prompt, partial replies saved on dropped streams. Live test suite went from 2 pass / 4 partial / 3 fail to 8 pass / 1 partial / 0 fail.

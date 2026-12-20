@@ -5,6 +5,8 @@ Stdlib only: ThreadingHTTPServer + sqlite3 + urllib. Binds to 127.0.0.1:8888 and
 published on the tailnet by Tailscale Serve at $GABRIEL_TS_BASE (and :8889 for
 older Home Screen shortcuts). v1.2.0: one place per job - Chat, Files, System, Memory, Settings.
 v2.0.0: native Ollama tool-calling agent loop, live web search/fetch (SSRF-guarded), SQLite FTS5 knowledge base.
+v2.1.0: standalone bundle - handoff knowledge notes, local routines + scheduler with free ntfy push alerts, and an
+optional "Turbo Brain" (any OpenAI-compatible cloud API) that always falls back to the local model.
 """
 import html
 import http.client
@@ -20,19 +22,21 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import secrets
 import shutil
 import ssl
 import urllib.parse
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from email.parser import BytesParser
 from email.policy import HTTP as EMAIL_HTTP
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -60,6 +64,7 @@ PERMS = {
     "memory_write": "Save and forget memories when you say 'remember ...' or 'forget ...'",
     "web_access": "Web Search & Fetch: search the web (DuckDuckGo) and read public pages; private, local and Tailnet addresses are always blocked",
     "knowledge": "Search and save notes in Gabriel's knowledge base (study notes, learned facts, indexed USB docs)",
+    "routines": "List your routines and run one on request from chat (schedules are edited in System > Routines)",
 }
 TOOL_PERM = {
     "get_pi_vitals": "pi_vitals", "check_services": "pi_vitals", "get_tailnet_status": "pi_vitals",
@@ -75,6 +80,13 @@ DEFAULT_SETTINGS = {
     "num_ctx": 4096,
     "num_predict": 384,
     "persona_addendum": "",
+    "ntfy_server": "https://ntfy.sh",
+    "ntfy_topic": "",
+    "ntfy_enabled": True,
+    "turbo_enabled": False,
+    "turbo_preset": "groq",
+    "turbo_base_url": "https://api.groq.com/openai/v1",
+    "turbo_model": "llama-3.3-70b-versatile",
 }
 for _p in PERMS:
     DEFAULT_SETTINGS["perm_" + _p] = True
@@ -120,7 +132,8 @@ AGENT_PERSONA = (
     "when __OWNER__ explicitly asks. Live values in earlier messages are stale: call tools again for current status. If fetch_page "
     "is blocked, say private, local and Tailnet addresses are blocked on purpose for safety; suggest no workaround. Never invent live numbers; "
     "only state values and statuses a tool returned in this turn.\n"
-    "You CANNOT run shell commands, install or remove apps, schedule tasks or reminders, send messages, or change settings. "
+    "You CANNOT run shell commands, install or remove apps, create or edit schedules (__OWNER__ does that in System > Routines), "
+    "send messages, or change settings. The routines tool can list routines or run one now when he asks. "
     "If asked, say so plainly and suggest what __OWNER__ can do.\n"
     "ALREADY INSTALLED on the Pi (never recommend these or their equivalents): Immich (photos), Jellyfin (media), "
     "Vaultwarden (passwords), Home Assistant (smart home), AdGuard Home (DNS ad blocking), Maid Bot (file sorter), "
@@ -205,6 +218,12 @@ def save_settings(data):
     if not isinstance(data, dict):
         raise ValueError("settings must be an object")
     clean = {}
+    if "turbo_api_key" in data or data.get("turbo_api_key_clear"):
+        key = "" if data.get("turbo_api_key_clear") else str(data.get("turbo_api_key") or "").strip()
+        if key and (len(key) < 8 or len(key) > 300 or not re.match(r"^[\x21-\x7e]+$", key)):
+            raise ValueError("that API key doesn't look right (no spaces, 8-300 characters)")
+        if key or data.get("turbo_api_key_clear"):
+            set_turbo_key(key)
     for k, v in data.items():
         if k not in DEFAULT_SETTINGS:
             continue
@@ -224,7 +243,31 @@ def save_settings(data):
             clean[k] = int(min(2048, max(64, int(v))))
         elif k == "persona_addendum":
             clean[k] = str(v)[:3000]
-        elif k.startswith("perm_"):
+        elif k == "ntfy_server":
+            v = str(v or "").strip().rstrip("/")
+            if not re.match(r"^https?://[A-Za-z0-9.-]+(:\d+)?(/[A-Za-z0-9._~/-]*)?$", v) or len(v) > 200:
+                raise ValueError("ntfy server must be an http(s) URL like https://ntfy.sh")
+            clean[k] = v
+        elif k == "ntfy_topic":
+            v = str(v or "").strip()
+            if not re.match(r"^[A-Za-z0-9_-]{8,64}$", v):
+                raise ValueError("ntfy topic must be 8-64 letters, numbers, - or _ (keep it long and unguessable)")
+            clean[k] = v
+        elif k == "turbo_preset":
+            if v not in TURBO_PRESETS:
+                raise ValueError("unknown Turbo preset")
+            clean[k] = v
+        elif k == "turbo_base_url":
+            v = str(v or "").strip().rstrip("/")
+            if v and (not re.match(r"^https://[A-Za-z0-9.-]+(:\d+)?(/[A-Za-z0-9._~/-]*)?$", v) or len(v) > 200):
+                raise ValueError("Base URL must be an https:// URL like https://api.groq.com/openai/v1")
+            clean[k] = v
+        elif k == "turbo_model":
+            v = str(v or "").strip()
+            if v and not TURBO_MODEL_RE.match(v):
+                raise ValueError("model name has unexpected characters")
+            clean[k] = v
+        elif k in ("ntfy_enabled", "turbo_enabled") or k.startswith("perm_"):
             clean[k] = bool(v)
     with db() as c:
         for k, v in clean.items():
@@ -1416,7 +1459,7 @@ KB_SKIP_DIR_PREFIXES = ("Previous USB contents",)  # pre-format backups (persona
 def kb_excluded_path(path):
     """True if any folder component of path is an excluded backup folder."""
     return any(part.startswith(KB_SKIP_DIR_PREFIXES) for part in str(path or "").split(os.sep)[:-1])
-KB_SOURCES = ("learned", "web", "usb-doc", "note")
+KB_SOURCES = ("learned", "web", "usb-doc", "note", "handoff")
 KB_LOCK = threading.Lock()
 STOPWORDS = set("a an and are as at be by can do does for from how i in is it me my of on or please search show tell that the "
                 "this to use uses used what when where which who why with you your about knowledge base kb note notes find look up".split())
@@ -1627,6 +1670,9 @@ AGENT_TOOLS = [
         {"title": {"type": "string"}, "content": {"type": "string"}, "tags": {"type": "string", "description": "comma separated"}}, ["title", "content"]),
     _fn("memory_save", "Save a lasting personal fact or preference about __OWNER__ (only when he shares one or asks you to remember it).",
         {"content": {"type": "string"}}, ["content"]),
+    _fn("routines", "__OWNER__'s scheduled routines (health check, KB re-index, study quiz, lore sync): list them with last results, or run one now when he asks.",
+        {"action": {"type": "string", "enum": ["list", "run"], "description": "list (default) or run"},
+         "name": {"type": "string", "description": "routine name to run, e.g. Morning Pi Health"}}, []),
 ]
 AGENT_NAMES = {t["function"]["name"] for t in AGENT_TOOLS}
 
@@ -1649,7 +1695,8 @@ AGENT_PERM = {"get_vitals": "pi_vitals", "get_tailnet": "pi_vitals", "get_apps":
               "get_container_logs": "docker_inspect", "restart_container": "docker_restart",
               "list_files": "usb_and_maidbot", "get_maid_status": "usb_and_maidbot",
               "web_search": "web_access", "fetch_page": "web_access",
-              "kb_search": "knowledge", "kb_save": "knowledge", "memory_save": "memory_write"}
+              "kb_search": "knowledge", "kb_save": "knowledge", "memory_save": "memory_write",
+              "routines": "routines"}
 MAX_TOOL_ROUNDS = 3
 AGENT_HISTORY_TURNS = 2
 RESTART_ASK_RE = re.compile(r"\b(restart|reboot|bounce|relaunch)\b", re.I)
@@ -1702,9 +1749,27 @@ def run_agent_tool(name, args, settings, user_text):
             data = kb_save(_arg(args, "title"), _arg(args, "content", "text"), _arg(args, "tags"), "learned")
         elif name == "memory_save":
             data = add_memory(str(_arg(args, "content", "fact")))
+        elif name == "routines":
+            data = routines_tool(str(_arg(args, "action", default="list")), str(_arg(args, "name", "routine")), user_text)
         return {"name": name, "args": args, "ok": True, "data": data}
     except Exception as e:  # noqa: BLE001
         return {"name": name, "args": args, "ok": False, "error": str(e)[:300]}
+
+
+RUN_ASK_RE = re.compile(r"\b(run|start|trigger|do|kick off|fire)\b", re.I)
+
+
+def routines_tool(action, name, user_text):
+    data = routines_list()
+    if action != "run":
+        return {"routines": data["routines"]}
+    if not RUN_ASK_RE.search(user_text or ""):
+        raise ValueError("not run: %s did not ask to run a routine" % OWNER)
+    words = set(re.findall(r"\w+", (name or user_text or "").lower())) - STOPWORDS - {"routine", "run", "now"}
+    best = max(data["routines"], key=lambda x: len(words & set(re.findall(r"\w+", x["name"].lower()))), default=None)
+    if not best or not (words & set(re.findall(r"\w+", best["name"].lower()))):
+        raise ValueError("no routine matches %r; routines: %s" % (name, ", ".join(x["name"] for x in data["routines"])))
+    return {"run": submit_routine(best["id"], "chat").result(timeout=1500)}
 
 
 def tool_text_for_model(r):
@@ -1742,6 +1807,13 @@ def tool_text_for_model(r):
         return "saved knowledge note #%d: %s" % (d["id"], d["title"])
     if n == "memory_save":
         return "saved memory #%d" % d["id"]
+    if n == "routines":
+        if d.get("run"):
+            x = d["run"]
+            return "ran %s (%s, %ss):\n%s" % (x["routine_name"], x["status"], x["seconds"], x["summary"][:1500])
+        return "\n".join("%s [%s, %s, %s] last: %s %s" % (x["name"], x["schedule"], "on" if x["enabled"] else "off",
+                          "push" if x["notify"] else "no push", x["last_run_at"] or "never",
+                          re.sub(r"\s+", " ", (x["last_summary"] or ""))[:160]) for x in d["routines"])
     return json.dumps(d, default=str)[:1500]
 
 
@@ -1951,33 +2023,69 @@ def respond(text):
             yield {"type": "delta", "text": answer}
             stats = {"mode": "instant"}
         else:
-            msgs = [{"role": "system", "content": build_agent_system(settings)}] + agent_context(user_id)
+            sysmsg = build_agent_system(settings)
+            engine = "turbo" if turbo_ready(settings) else "local"
+            if engine == "turbo":
+                sysmsg += ("\n\nRight now you are thinking with a cloud model (%s) through the optional Turbo Brain; "
+                           "your tools still run live on %s." % (settings["turbo_model"], DEVICE))
+            msgs = [{"role": "system", "content": sysmsg}] + agent_context(user_id)
             msgs.append({"role": "user", "content": text + agent_hints(text)})
             rounds = 0
+            yield {"type": "engine", **engine_info(settings)} if engine == "turbo" else {"type": "engine", **engine_info(dict(settings, turbo_enabled=False))}
             while True:
                 use_tools = rounds < MAX_TOOL_ROUNDS
                 yield {"type": "thinking", "round": rounds + 1}
                 calls, round_text = [], ""
-                gen = agent_round(msgs, settings, use_tools)
-                try:
-                    for kind, val in gen:
-                        if kind == "delta":
-                            if not answer and not round_text:
-                                val = val.lstrip()
-                            round_text += val
-                            answer += val
-                            yield {"type": "delta", "text": val}
-                        elif kind == "held":
-                            sep = "" if not answer else ""
-                            round_text += val
-                            answer += sep + val
-                            yield {"type": "delta", "text": val}
-                        elif kind == "calls":
-                            calls = val
-                        elif kind == "stats":
-                            stats = val
-                finally:
-                    gen.close()
+                if engine == "turbo":
+                    try:
+                        for kind, val in turbo_round(msgs, settings, use_tools):
+                            if kind == "delta":
+                                if not answer and not round_text:
+                                    val = val.lstrip()
+                                    if not val:
+                                        continue
+                                round_text += val
+                                answer += val
+                                yield {"type": "delta", "text": val}
+                            elif kind == "calls":
+                                calls = val
+                            elif kind == "stats":
+                                stats = val
+                    except TurboError as e:
+                        why = _scrub(str(e))
+                        print("turbo | fallback to local: %s" % why, flush=True)
+                        engine = "local"
+                        note = "Cloud API unavailable — falling back to local %s" % settings["model"]
+                        yield {"type": "notice", "text": note, "reason": why}
+                        yield {"type": "engine", **engine_info(dict(settings, turbo_enabled=False)), "fallback": True}
+                        if round_text.strip():
+                            answer += "\n\n"
+                            yield {"type": "delta", "text": "\n\n"}
+                        calls, round_text = [], ""
+                        stats = {"turbo_fallback": why}
+                if engine == "local":
+                    fb = stats.get("turbo_fallback") if isinstance(stats, dict) else None
+                    gen = agent_round(msgs, settings, use_tools)
+                    try:
+                        for kind, val in gen:
+                            if kind == "delta":
+                                if not answer and not round_text:
+                                    val = val.lstrip()
+                                round_text += val
+                                answer += val
+                                yield {"type": "delta", "text": val}
+                            elif kind == "held":
+                                round_text += val
+                                answer += val
+                                yield {"type": "delta", "text": val}
+                            elif kind == "calls":
+                                calls = val
+                            elif kind == "stats":
+                                stats = val
+                    finally:
+                        gen.close()
+                    if fb and isinstance(stats, dict):
+                        stats["turbo_fallback"] = fb
                 if not calls:
                     break
                 rounds += 1
@@ -2007,6 +2115,7 @@ def respond(text):
             if stats is not None:
                 stats["tool_rounds"] = rounds
                 stats["mode"] = "agent"
+                stats["engine"] = engine
             if not answer.strip():
                 answer = "_I couldn't put an answer together that time. Try asking a bit differently._"
                 yield {"type": "delta", "text": answer}
@@ -2069,14 +2178,600 @@ def health():
         kb = kb_stats()
     except Exception:  # noqa: BLE001
         kb = None
+    s = get_settings()
     return {"ok": db_ok and o["reachable"], "version": VERSION, "db": db_ok, "ollama": o,
-            "model": get_settings()["model"], "knowledge": kb}
+            "model": s["model"], "engine": engine_info(s), "knowledge": kb,
+            "scheduler": {"last_tick": SCHED_STATE["last_tick"]}}
 
 
 def export_all():
     return {"exported_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "gabriel_version": VERSION,
             "settings": get_settings(), "memories": list_memories_db(), "messages": history(100000),
-            "knowledge": kb_search("", 50, "learned") + kb_search("", 50, "web") + kb_search("", 50, "note")}
+            "knowledge": kb_search("", 50, "learned") + kb_search("", 50, "web") + kb_search("", 50, "note") + kb_search("", 50, "handoff")}
+
+# ----------------------------------------------------------------------------- v2.1: optional Turbo Brain (OpenAI-compatible cloud API)
+
+TURBO_PRESETS = {
+    "groq": {"label": "Groq (free tier)", "base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile",
+             "keys": "https://console.groq.com/keys"},
+    "openrouter": {"label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "model": "google/gemini-2.5-flash",
+                   "keys": "https://openrouter.ai/settings/keys"},
+    "xai": {"label": "xAI (Grok)", "base_url": "https://api.x.ai/v1", "model": "grok-3-mini", "keys": "https://console.x.ai"},
+    "openai": {"label": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini",
+               "keys": "https://platform.openai.com/api-keys"},
+    "gemini": {"label": "Google Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+               "model": "gemini-2.5-flash", "keys": "https://aistudio.google.com/apikey"},
+    "custom": {"label": "Custom (OpenAI-compatible)", "base_url": "", "model": "", "keys": ""},
+}
+TURBO_KEY = "_turbo_api_key"          # '_' keys never leave the server (get_settings skips them)
+TURBO_CONNECT_TIMEOUT = 20
+TURBO_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/@+-]{1,120}$")
+
+
+def turbo_key():
+    with db() as c:
+        r = c.execute("SELECT value FROM settings WHERE key=?", (TURBO_KEY,)).fetchone()
+    try:
+        return json.loads(r["value"]) if r else ""
+    except ValueError:
+        return ""
+
+
+def turbo_key_public():
+    k = turbo_key()
+    return {"turbo_api_key_set": bool(k), "turbo_api_key_hint": ("••••" + k[-4:]) if len(k) >= 8 else ("••••" if k else "")}
+
+
+def set_turbo_key(value):
+    with db() as c:
+        if value:
+            c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (TURBO_KEY, json.dumps(value)))
+        else:
+            c.execute("DELETE FROM settings WHERE key=?", (TURBO_KEY,))
+
+
+def turbo_ready(settings):
+    return bool(settings.get("turbo_enabled") and settings.get("turbo_base_url") and settings.get("turbo_model") and turbo_key())
+
+
+def _scrub(text, key=None):
+    t = str(text or "")
+    key = key if key is not None else turbo_key()
+    if key and len(key) >= 4:
+        t = t.replace(key, "••••")
+    return re.sub(r"(sk|gsk|xai|AIza)[-_A-Za-z0-9]{8,}", "••••", t)
+
+
+class TurboError(Exception):
+    pass
+
+
+def _turbo_error(e):
+    if isinstance(e, urllib.error.HTTPError):
+        why = {400: "bad request (check the model name)", 401: "invalid API key", 403: "access denied for this key/model",
+               404: "model or URL not found", 408: "timed out", 429: "rate limit or quota reached"}.get(e.code)
+        return TurboError("HTTP %d%s" % (e.code, (" - " + why) if why else (" - provider error" if e.code >= 500 else "")))
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        return TurboError("timed out")
+    if isinstance(e, urllib.error.URLError):
+        return TurboError("network error (%s)" % _scrub(getattr(e, "reason", e))[:80])
+    return TurboError(_scrub(e)[:120] or e.__class__.__name__)
+
+
+def _to_openai_messages(msgs):
+    out, pending = [], []
+    for m in msgs:
+        role = m.get("role")
+        if role == "assistant" and m.get("tool_calls"):
+            calls, pending = [], []
+            for i, c in enumerate(m["tool_calls"]):
+                fn = c.get("function") or {}
+                cid = c.get("id") or "call_%d_%d" % (len(out), i)
+                args = fn.get("arguments") or {}
+                calls.append({"id": cid, "type": "function",
+                              "function": {"name": fn.get("name", ""), "arguments": args if isinstance(args, str) else json.dumps(args)}})
+                pending.append(cid)
+            out.append({"role": "assistant", "content": m.get("content") or None, "tool_calls": calls})
+        elif role == "tool":
+            cid = pending.pop(0) if pending else "call_x"
+            out.append({"role": "tool", "tool_call_id": cid, "content": m.get("content", "")})
+        else:
+            out.append({"role": role, "content": m.get("content", "")})
+    return out
+
+
+def _turbo_request(settings, payload, stream):
+    key = turbo_key()
+    if not key:
+        raise TurboError("no API key saved")
+    url = settings["turbo_base_url"].rstrip("/") + "/chat/completions"
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key, "User-Agent": "Gabriel/" + VERSION,
+               "Accept": "text/event-stream" if stream else "application/json"}
+    if "openrouter.ai" in url:
+        headers.update({"HTTP-Referer": "https://github.com/ispence2/gabriel-pi-agent", "X-Title": "Gabriel"})
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    try:
+        return urllib.request.urlopen(req, timeout=TURBO_CONNECT_TIMEOUT)
+    except Exception as e:  # noqa: BLE001
+        raise _turbo_error(e) from None
+
+
+def turbo_round(messages, settings, use_tools=True, num_predict=None):
+    """Same event protocol as agent_round, but via the cloud API (OpenAI-compatible SSE + native tools)."""
+    payload = {"model": settings["turbo_model"], "messages": _to_openai_messages(messages), "stream": True,
+               "temperature": float(settings.get("temperature", 0.6)), "max_tokens": max(1024, int(num_predict or 0))}
+    if use_tools:
+        payload["tools"] = AGENT_TOOLS
+        payload["tool_choice"] = "auto"
+    t0 = time.time()
+    resp = _turbo_request(settings, payload, True)
+    calls, first, n_chunks = {}, None, 0
+    try:
+        with resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except ValueError:
+                    continue
+                if chunk.get("error"):
+                    raise TurboError("provider error")
+                for ch in chunk.get("choices") or []:
+                    d = ch.get("delta") or {}
+                    if d.get("content"):
+                        first = first or time.time()
+                        n_chunks += 1
+                        yield ("delta", d["content"])
+                    for tc in d.get("tool_calls") or []:
+                        slot = calls.setdefault(tc.get("index", len(calls)), {"id": None, "name": "", "args": ""})
+                        slot["id"] = tc.get("id") or slot["id"]
+                        fn = tc.get("function") or {}
+                        slot["name"] += fn.get("name") or ""
+                        slot["args"] += fn.get("arguments") or ""
+    except TurboError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise _turbo_error(e) from None
+    out = []
+    for i in sorted(calls):
+        c = calls[i]
+        try:
+            args = json.loads(c["args"]) if c["args"].strip() else {}
+        except ValueError:
+            args = {}
+        if c["name"]:
+            out.append({"id": c["id"] or "call_%d" % i, "function": {"name": c["name"], "arguments": args}})
+    yield ("stats", {"engine": "turbo", "model": settings["turbo_model"], "total_s": round(time.time() - t0, 1),
+                     "first_token_s": round(first - t0, 1) if first else None, "chunks": n_chunks})
+    if out:
+        yield ("calls", out)
+
+
+def turbo_complete(prompt, settings, max_tokens=600, system=None):
+    msgs = [{"role": "system", "content": system or "You are Gabriel, a private AI tutor and agent. Be accurate and concise."},
+            {"role": "user", "content": prompt}]
+    payload = {"model": settings["turbo_model"], "messages": msgs, "stream": False, "max_tokens": max_tokens,
+               "temperature": float(settings.get("temperature", 0.6))}
+    resp = _turbo_request(settings, payload, False)
+    try:
+        with resp:
+            d = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception as e:  # noqa: BLE001
+        raise _turbo_error(e) from None
+    try:
+        return (d["choices"][0]["message"]["content"] or "").strip()
+    except (KeyError, IndexError, TypeError):
+        raise TurboError("unexpected reply from provider") from None
+
+
+def turbo_test():
+    s = get_settings()
+    if not turbo_key():
+        return {"ok": False, "error": "No API key saved yet - paste one and tap Save first."}
+    if not s.get("turbo_base_url") or not s.get("turbo_model"):
+        return {"ok": False, "error": "Set a Base URL and Model first."}
+    t0 = time.time()
+    try:
+        reply = turbo_complete("Reply with exactly: OK", s, max_tokens=8, system="You are a connectivity test. Reply with exactly: OK")
+        return {"ok": True, "model": s["turbo_model"], "base_url": s["turbo_base_url"], "latency_ms": int((time.time() - t0) * 1000),
+                "reply": _scrub(reply)[:40]}
+    except TurboError as e:
+        return {"ok": False, "model": s["turbo_model"], "base_url": s["turbo_base_url"], "error": _scrub(str(e))}
+
+
+def engine_info(settings=None):
+    s = settings or get_settings()
+    if turbo_ready(s):
+        return {"engine": "turbo", "label": "Turbo · " + s["turbo_model"], "model": s["turbo_model"]}
+    return {"engine": "local", "label": "Local · " + s["model"], "model": s["model"]}
+
+
+
+# ----------------------------------------------------------------------------- v2.1: local routines + ntfy push alerts
+
+ROUTINE_KINDS = {
+    "system_health": "Pi health & backup check (CPU temp, RAM, SD/USB space, 5 apps, last nightly backup)",
+    "kb_reindex": "Re-index USB docs and Lore Bibles into the knowledge base",
+    "ai_prompt": "Ask Gabriel a prompt and keep/push the answer",
+    "lore_sync": "Pull Lore Bibles from Google Drive (rclone) and re-index",
+}
+SCHEDULE_RE = re.compile(r"^\s*(?:daily\s+([01]?\d|2[0-3]):([0-5]\d)|every\s+(\d{1,3})\s*([mh]))\s*$", re.I)
+LORE_SYNC_SCRIPT = os.path.expanduser(os.environ.get("GABRIEL_LORE_SYNC", "~/homelab/scripts/sync_lore_rclone.sh"))
+BACKUP_DIR = os.path.expanduser(os.environ.get("GABRIEL_BACKUP_DIR", "~/homelab/backups/nightly"))
+DAILY_CATCHUP = timedelta(hours=6)     # a daily slot missed while Gabriel was down still runs if within 6 h
+ROUTINE_POOL = ThreadPoolExecutor(max_workers=1)   # routines run one at a time, never on the chat thread
+ROUTINE_BUSY = set()
+ROUTINE_BUSY_LOCK = threading.Lock()
+SCHED_STATE = {"started_at": None, "last_tick": None, "ticks": 0}
+TS_FMT = "%Y-%m-%d %H:%M:%S"
+STARTER_ROUTINES = [
+    ("Nightly KB Re-Index", "kb_reindex", "daily 03:30", "", 0, 1),
+    ("Morning Pi Health & Backup Check", "system_health", "daily 07:30", "", 1, 1),
+    ("Daily CompTIA A+ Study Quiz", "ai_prompt", "daily 18:00",
+     "Write 3 short multiple-choice CompTIA A+ V15 practice questions (mix Core 1 220-1201 and Core 2 220-1202; "
+     "favor networking ports and hardware identification). Number them 1-3 with options A-D, then give an 'Answer key' "
+     "line with the letter and a one-sentence reason for each. Keep it under 180 words. Do not call any tools.", 1, 0),
+]
+
+
+def now_local():
+    return datetime.now().replace(microsecond=0)
+
+
+def _parse_ts(s):
+    try:
+        return datetime.strptime(str(s)[:19], TS_FMT) if s else None
+    except ValueError:
+        return None
+
+
+def parse_schedule(s):
+    m = SCHEDULE_RE.match(str(s or ""))
+    if not m:
+        raise ValueError("schedule must look like 'daily 07:30', 'every 6h' or 'every 30m'")
+    if m.group(1) is not None:
+        return ("daily", int(m.group(1)), int(m.group(2)))
+    n, unit = int(m.group(3)), m.group(4).lower()
+    mins = n * 60 if unit == "h" else n
+    if mins < 15 or mins > 7 * 24 * 60:
+        raise ValueError("an 'every' schedule must be between 15m and 168h")
+    return ("every", mins)
+
+
+def normalize_schedule(s):
+    p = parse_schedule(s)
+    if p[0] == "daily":
+        return "daily %02d:%02d" % (p[1], p[2])
+    return ("every %dh" % (p[1] // 60)) if p[1] % 60 == 0 else ("every %dm" % p[1])
+
+
+def routine_next_run(r, now=None):
+    """Next time a routine should run. A value <= now means it is due."""
+    now = now or now_local()
+    p = parse_schedule(r["schedule"])
+    ref = _parse_ts(r.get("last_run_at")) or _parse_ts(r.get("created_at")) or now
+    if p[0] == "every":
+        return ref + timedelta(minutes=p[1])
+    last_slot = now.replace(hour=p[1], minute=p[2], second=0)
+    if last_slot > now:
+        last_slot -= timedelta(days=1)
+    if last_slot > ref and now - last_slot <= DAILY_CATCHUP:
+        return last_slot          # due now (on time, or catching up a slot missed while Gabriel was down)
+    return last_slot + timedelta(days=1)
+
+
+def routine_due(r, now=None):
+    now = now or now_local()
+    return routine_next_run(r, now) <= now
+
+
+def _routine_row(r):
+    d = dict(r)
+    d["notify"], d["enabled"] = bool(d["notify"]), bool(d["enabled"])
+    try:
+        d["next_run"] = routine_next_run(d).strftime(TS_FMT) if d["enabled"] else None
+    except ValueError:
+        d["next_run"] = None
+    with ROUTINE_BUSY_LOCK:
+        d["running"] = d["id"] in ROUTINE_BUSY
+    return d
+
+
+def routines_list():
+    with db() as c:
+        rows = [_routine_row(r) for r in c.execute("SELECT * FROM routines ORDER BY id")]
+        runs = [dict(r) for r in c.execute(
+            "SELECT rr.*, r.name AS routine_name FROM routine_runs rr LEFT JOIN routines r ON r.id = rr.routine_id "
+            "ORDER BY rr.id DESC LIMIT 20")]
+    for x in runs:
+        x["notified"] = bool(x["notified"])
+    return {"routines": rows, "runs": runs, "kinds": ROUTINE_KINDS,
+            "scheduler": dict(SCHED_STATE, tick_seconds=60, timezone=time.strftime("%Z"))}
+
+
+def routine_get(rid):
+    with db() as c:
+        r = c.execute("SELECT * FROM routines WHERE id=?", (int(rid),)).fetchone()
+    if not r:
+        raise KeyError("routine not found")
+    return _routine_row(r)
+
+
+def _routine_clean(b, partial=False):
+    out = {}
+    if "name" in b or not partial:
+        name = re.sub(r"\s+", " ", str(b.get("name") or "")).strip()[:80]
+        if not name:
+            raise ValueError("a routine needs a name")
+        out["name"] = name
+    if "kind" in b or not partial:
+        if b.get("kind") not in ROUTINE_KINDS:
+            raise ValueError("kind must be one of: " + ", ".join(ROUTINE_KINDS))
+        out["kind"] = b["kind"]
+    if "schedule" in b or not partial:
+        out["schedule"] = normalize_schedule(b.get("schedule"))
+    if "prompt" in b or not partial:
+        out["prompt"] = str(b.get("prompt") or "").strip()[:2000]
+    for k in ("notify", "enabled"):
+        if k in b or not partial:
+            out[k] = 1 if b.get(k, k == "enabled") else 0
+    return out
+
+
+def routine_create(b):
+    d = _routine_clean(b if isinstance(b, dict) else {})
+    if d["kind"] == "ai_prompt" and not d["prompt"]:
+        raise ValueError("an AI prompt routine needs a prompt")
+    with db() as c:
+        cur = c.execute("INSERT INTO routines(name, kind, schedule, prompt, notify, enabled, created_at) VALUES(?,?,?,?,?,?,?)",
+                        (d["name"], d["kind"], d["schedule"], d["prompt"], d["notify"], d["enabled"], now_local().strftime(TS_FMT)))
+        rid = cur.lastrowid
+    return routine_get(rid)
+
+
+def routine_update(rid, b):
+    routine_get(rid)
+    d = _routine_clean(b if isinstance(b, dict) else {}, partial=True)
+    if not d:
+        raise ValueError("nothing to update")
+    with db() as c:
+        c.execute("UPDATE routines SET %s WHERE id=?" % ", ".join("%s=?" % k for k in d), list(d.values()) + [int(rid)])
+    return routine_get(rid)
+
+
+def routine_delete(rid):
+    r = routine_get(rid)
+    with db() as c:
+        c.execute("DELETE FROM routine_runs WHERE routine_id=?", (int(rid),))
+        c.execute("DELETE FROM routines WHERE id=?", (int(rid),))
+    return {"id": r["id"], "name": r["name"]}
+
+
+def _latest_backup():
+    try:
+        days = sorted((d for d in os.listdir(BACKUP_DIR) if re.match(r"^\d{4}-\d{2}-\d{2}$", d)), reverse=True)
+    except OSError as e:
+        return None, "backup folder not readable (%s)" % e.strerror
+    for d in days:
+        full = os.path.join(BACKUP_DIR, d)
+        try:
+            files = [os.path.join(full, f) for f in os.listdir(full)]
+        except OSError:
+            continue
+        if files:
+            newest = max(os.path.getmtime(f) for f in files)
+            return {"folder": d, "files": len(files), "age_h": round((time.time() - newest) / 3600, 1),
+                    "at": time.strftime("%a %H:%M", time.localtime(newest))}, None
+    return None, "no nightly backups found"
+
+
+def routine_system_health(r):
+    v = get_pi_vitals()
+    apps = (get_apps() or {}).get("apps") or []
+    bk, bk_err = _latest_backup()
+    warn = []
+    t = v.get("cpu_temp_c")
+    if t is not None and t >= 75:
+        warn.append("CPU hot (%.0f°C)" % t)
+    if v.get("throttled") not in (None, "0x0"):
+        warn.append("throttle flag %s" % v["throttled"])
+    if (v.get("ram") or {}).get("available_gib", 99) < 0.7:
+        warn.append("low RAM")
+    for key, label in (("sd", "SD"), ("usb", "USB")):
+        dk = v.get(key) or {}
+        if not dk.get("mounted", True):
+            warn.append("%s not mounted" % label)
+        elif dk.get("percent", 0) >= 85:
+            warn.append("%s %s%% full" % (label, dk.get("percent")))
+    down = [a["name"] for a in apps if not a.get("up")]
+    if down:
+        warn.append("down: " + ", ".join(down))
+    if bk is None:
+        warn.append(bk_err)
+    elif bk["age_h"] > 30:
+        warn.append("last backup %.0fh old" % bk["age_h"])
+    lines = [
+        "CPU %s, throttled %s" % (("%.0f°C" % t) if t is not None else "?", v.get("throttled")),
+        "RAM %.1f GiB free of %.1f" % ((v.get("ram") or {}).get("available_gib", 0), (v.get("ram") or {}).get("total_gib", 0)),
+        "SD %.0f GiB free · USB %.0f GiB free" % ((v.get("sd") or {}).get("avail_gib", 0), (v.get("usb") or {}).get("avail_gib", 0)),
+        "Apps %d/%d up" % (len(apps) - len(down), len(apps)),
+        ("Backup %s (%s, %.0fh ago)" % (bk["folder"], bk["at"], bk["age_h"])) if bk else ("Backup: " + bk_err),
+    ]
+    head = ("⚠️ Needs a look: " + "; ".join(warn)) if warn else "✅ All normal"
+    return ("warn" if warn else "ok"), head + "\n" + "\n".join(lines)
+
+
+def routine_kb_reindex(r):
+    st = kb_index_usb()
+    s = "Indexed %d new, %d updated, %d unchanged, %d removed · knowledge base now %d docs (%.1fs)" % (
+        st["indexed"], st["updated"], st["unchanged"], st["removed"], st["kb"]["total"], st["seconds"])
+    if st["errors"]:
+        return "warn", s + "\nErrors: " + "; ".join(st["errors"][:3])
+    return "ok", s
+
+
+def routine_lore_sync(r):
+    if not os.path.isfile(LORE_SYNC_SCRIPT):
+        return "error", "lore sync script not found: %s" % LORE_SYNC_SCRIPT
+    p = subprocess.run([LORE_SYNC_SCRIPT], capture_output=True, text=True, timeout=1200)
+    out = [x for x in (p.stdout + "\n" + p.stderr).splitlines() if x.strip()]
+    s = "\n".join(out[-4:]) or "(no output)"
+    if p.returncode != 0:
+        return "error", s
+    return ("warn" if "not set up yet" in s else "ok"), s
+
+
+def llm_complete(prompt, settings=None, num_predict=450):
+    """One non-streaming answer without tools (routines). Returns (text, engine_label)."""
+    settings = settings or get_settings()
+    if turbo_ready(settings):
+        try:
+            return turbo_complete(prompt, settings, max_tokens=max(600, num_predict)), "Turbo " + settings["turbo_model"]
+        except TurboError as e:
+            print("routine | turbo failed (%s) - using local" % _scrub(str(e)), flush=True)
+    msgs = [{"role": "system", "content": "You are Gabriel, a private AI tutor and agent. Be accurate and concise."},
+            {"role": "user", "content": prompt}]
+    payload = {"model": settings["model"], "messages": msgs, "stream": False, "keep_alive": -1,
+               "options": llm_options(settings, num_predict)}
+    with LLM_LOCK:
+        r = ollama_json("/api/chat", payload, timeout=900)
+    if not r or not (r.get("message") or {}).get("content"):
+        raise RuntimeError("the local model did not answer")
+    return r["message"]["content"].strip(), "local " + settings["model"]
+
+
+def routine_ai_prompt(r):
+    if not (r.get("prompt") or "").strip():
+        return "error", "this routine has no prompt"
+    text, engine = llm_complete(r["prompt"])
+    return "ok", text[:3800] + "\n\n_(%s)_" % engine
+
+
+ROUTINE_RUNNERS = {"system_health": routine_system_health, "kb_reindex": routine_kb_reindex,
+                   "ai_prompt": routine_ai_prompt, "lore_sync": routine_lore_sync}
+
+
+def ntfy_settings():
+    s = get_settings()
+    return (s.get("ntfy_server") or "https://ntfy.sh").rstrip("/"), s.get("ntfy_topic") or "", bool(s.get("ntfy_enabled"))
+
+
+def ntfy_send(title, message, priority=3, tags=None, force=False):
+    server, topic, enabled = ntfy_settings()
+    if not topic:
+        raise ValueError("no ntfy topic is set")
+    if not enabled and not force:
+        raise ValueError("push alerts are turned off in Settings")
+    body = json.dumps({"topic": topic, "title": str(title)[:200], "message": str(message)[:3800],
+                       "priority": int(priority), "tags": list(tags or [])}).encode()
+    req = urllib.request.Request(server + "/", data=body, method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": "Gabriel/" + VERSION})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return resp.status
+
+
+def _run_routine_now(rid, trigger):
+    r = routine_get(rid)
+    started = now_local().strftime(TS_FMT)
+    with db() as c:
+        run_id = c.execute("INSERT INTO routine_runs(routine_id, started_at, status, summary, notified) VALUES(?,?,?,?,0)",
+                           (r["id"], started, "running", "(%s run)" % trigger)).lastrowid
+    t0 = time.time()
+    try:
+        status, summary = ROUTINE_RUNNERS[r["kind"]](r)
+    except Exception as e:  # noqa: BLE001
+        status, summary = "error", "failed: %s" % str(e)[:300]
+    notified, push_err = False, None
+    if r["notify"]:
+        try:
+            _, _, enabled = ntfy_settings()
+            if enabled:
+                icon = {"ok": "white_check_mark", "warn": "warning", "error": "x"}.get(status, "bell")
+                ntfy_send("Gabriel · " + r["name"], summary, 4 if status != "ok" else 3, [icon])
+                notified = True
+        except Exception as e:  # noqa: BLE001
+            push_err = str(e)[:120]
+    fin = now_local().strftime(TS_FMT)
+    full = summary + (("\n(push failed: %s)" % push_err) if push_err else "")
+    with db() as c:
+        c.execute("UPDATE routine_runs SET finished_at=?, status=?, summary=?, notified=? WHERE id=?",
+                  (fin, status, full[:4000], 1 if notified else 0, run_id))
+        c.execute("UPDATE routines SET last_run_at=?, last_status=?, last_summary=? WHERE id=?",
+                  (started, status, full[:4000], r["id"]))
+        c.execute("DELETE FROM routine_runs WHERE routine_id=? AND id NOT IN "
+                  "(SELECT id FROM routine_runs WHERE routine_id=? ORDER BY id DESC LIMIT 30)", (r["id"], r["id"]))
+    print("routine | %s | %s | %s | %.1fs | push=%s" % (r["name"], trigger, status, time.time() - t0, notified), flush=True)
+    return {"id": run_id, "routine_id": r["id"], "routine_name": r["name"], "trigger": trigger, "started_at": started,
+            "finished_at": fin, "seconds": round(time.time() - t0, 1), "status": status, "summary": full, "notified": notified}
+
+
+def _run_guarded(rid, trigger):
+    try:
+        return _run_routine_now(rid, trigger)
+    finally:
+        with ROUTINE_BUSY_LOCK:
+            ROUTINE_BUSY.discard(int(rid))
+
+
+def submit_routine(rid, trigger="manual"):
+    rid = int(rid)
+    routine_get(rid)
+    with ROUTINE_BUSY_LOCK:
+        if rid in ROUTINE_BUSY:
+            raise ValueError("that routine is already running or queued")
+        ROUTINE_BUSY.add(rid)
+    return ROUTINE_POOL.submit(_run_guarded, rid, trigger)
+
+
+def scheduler_loop():
+    SCHED_STATE["started_at"] = now_local().strftime(TS_FMT)
+    time.sleep(20)   # let the model warm up first
+    while True:
+        try:
+            now = now_local()
+            SCHED_STATE["last_tick"] = now.strftime(TS_FMT)
+            SCHED_STATE["ticks"] += 1
+            with db() as c:
+                rows = [dict(r) for r in c.execute("SELECT * FROM routines WHERE enabled=1")]
+            for r in rows:
+                try:
+                    if routine_due(r, now):
+                        submit_routine(r["id"], "scheduled")
+                except ValueError:
+                    pass
+        except Exception as e:  # noqa: BLE001
+            print("scheduler | error: %s" % str(e)[:200], flush=True)
+        time.sleep(60 - datetime.now().second % 60 or 60)
+
+
+def init_v21():
+    with db() as c:
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS routines(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL, schedule TEXT NOT NULL,
+              prompt TEXT NOT NULL DEFAULT '', notify INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
+              last_run_at TEXT, last_status TEXT, last_summary TEXT, created_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS routine_runs(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, routine_id INTEGER NOT NULL, started_at TEXT NOT NULL,
+              finished_at TEXT, status TEXT NOT NULL, summary TEXT, notified INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS routine_runs_rid ON routine_runs(routine_id, id);
+            """
+        )
+        c.execute("UPDATE routine_runs SET status='error', summary='interrupted by a restart', finished_at=started_at "
+                  "WHERE status='running'")
+        if c.execute("SELECT COUNT(*) FROM routines").fetchone()[0] == 0:
+            ts = now_local().strftime(TS_FMT)
+            c.executemany("INSERT INTO routines(name, kind, schedule, prompt, notify, enabled, created_at) VALUES(?,?,?,?,?,?,?)",
+                          [x + (ts,) for x in STARTER_ROUTINES])
+        if not c.execute("SELECT 1 FROM settings WHERE key='ntfy_topic'").fetchone():
+            c.execute("INSERT INTO settings(key, value) VALUES('ntfy_topic', ?)", (json.dumps("gabriel-pi-" + secrets.token_hex(8)),))
+
 
 # ----------------------------------------------------------------------------- HTTP
 
@@ -2160,7 +2855,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"memories": list_memories_db(q.get("q", [""])[0].strip() or None)})
                 if p == "/api/settings":
                     return self._json({"settings": get_settings(), "base_persona": AGENT_PERSONA,
-                                       "permissions": PERMS, "defaults": DEFAULT_SETTINGS, "version": VERSION})
+                                       "permissions": PERMS, "defaults": DEFAULT_SETTINGS, "version": VERSION,
+                                       "turbo_presets": TURBO_PRESETS, "engine": engine_info(), **turbo_key_public()})
                 if p == "/api/apps":
                     return self._json(get_apps())
                 if p == "/api/knowledge":
@@ -2180,6 +2876,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._download(q.get("root", [""])[0], q.get("path", [""])[0])
                 if p == "/api/ollama":
                     return self._json(ollama_runtime())
+                if p == "/api/routines":
+                    return self._json(routines_list())
                 if p == "/api/export":
                     fn = "gabriel-export-%s.json" % time.strftime("%Y%m%d-%H%M")
                     return self._json(export_all(), extra={"Content-Disposition": 'attachment; filename="%s"' % fn})
@@ -2223,12 +2921,29 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json({"memory": update_memory(b["id"], b.get("content"))})
                     return self._json({"memory": add_memory(b.get("content"))}, 201)
                 if p == "/api/settings":
-                    return self._json({"settings": save_settings(self._body())})
+                    return self._json({"settings": save_settings(self._body()), "engine": engine_info(), **turbo_key_public()})
+                if p == "/api/turbo/test":
+                    return self._json(turbo_test())
                 m = re.match(r"^/api/containers/([^/]+)/restart$", p)
                 if m:
                     return self._json(restart_container(unquote(m.group(1))))
                 if p == "/api/ollama/warm":
                     return self._json(warm_model())
+                if p == "/api/routines":
+                    return self._json({"routine": routine_create(self._body())}, 201)
+                m = re.match(r"^/api/routines/(\d+)/run$", p)
+                if m:
+                    return self._json({"run": submit_routine(m.group(1), "manual").result(timeout=1500)})
+                if p == "/api/ntfy/test":
+                    srv, topic, _ = ntfy_settings()
+                    st = ntfy_send("Gabriel test push", "Push alerts from %s are working. 🙌" % DEVICE, 3, ["white_check_mark"], force=True)
+                    return self._json({"ok": 200 <= st < 300, "status": st, "topic": topic, "server": srv})
+                return self._json({"error": "not found"}, 404)
+
+            if method == "PATCH":
+                m = re.match(r"^/api/routines/(\d+)$", p)
+                if m:
+                    return self._json({"routine": routine_update(m.group(1), self._body())})
                 return self._json({"error": "not found"}, 404)
 
             if method == "PUT":
@@ -2238,6 +2953,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not found"}, 404)
 
             if method == "DELETE":
+                m = re.match(r"^/api/routines/(\d+)$", p)
+                if m:
+                    return self._json({"deleted": routine_delete(m.group(1))})
                 m = re.match(r"^/api/knowledge/(\d+)$", p)
                 if m:
                     return self._json({"deleted": kb_delete(m.group(1))})
@@ -2246,6 +2964,8 @@ class Handler(BaseHTTPRequestHandler):
                 if p.startswith("/api/memories") and mid:
                     return self._json({"deleted": delete_memory(mid)})
                 return self._json({"error": "not found"}, 404)
+        except urllib.error.HTTPError as e:
+            return self._json({"error": "upstream returned HTTP %d" % e.code, "status": e.code}, 502)
         except KeyError as e:
             return self._json({"error": str(e).strip("'\"")}, 404)
         except ReadOnlyError as e:
@@ -2362,6 +3082,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._route("POST")
 
+    def do_PATCH(self):
+        self._route("PATCH")
+
     def do_PUT(self):
         self._route("PUT")
 
@@ -2371,10 +3094,12 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     init_db()
+    init_v21()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     print("Gabriel %s listening on http://%s:%d" % (VERSION, HOST, PORT), flush=True)
     threading.Thread(target=lambda: warm_model(), daemon=True).start()
+    threading.Thread(target=scheduler_loop, name="routines", daemon=True).start()
     srv.serve_forever()
 
 
