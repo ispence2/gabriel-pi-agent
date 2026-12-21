@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.3.3";
+  var APP_VERSION = "2.3.4";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -38,9 +38,13 @@
     app.style.transform = vv && vv.offsetTop ? "translateY(" + vv.offsetTop + "px)" : "";
     var kb = vv ? (window.innerHeight - vv.height > 120) : false;
     document.body.classList.toggle("kb", kb && document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName));
+    // v2.3.4: keep the newest message in view while the on-screen keyboard opens
+    if (kb && state.tab === "chat" && document.activeElement && document.activeElement.id === "input" && stick) { var cs = $("#chatScroll"); if (cs) cs.scrollTop = cs.scrollHeight; }
   }
-  if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
-  window.addEventListener("resize", fit);
+  var fitRaf = 0;
+  function fitSoon() { if (!fitRaf) fitRaf = requestAnimationFrame(function () { fitRaf = 0; fit(); }); }
+  if (vv) { vv.addEventListener("resize", fitSoon); vv.addEventListener("scroll", fitSoon); }
+  window.addEventListener("resize", fitSoon);
   document.addEventListener("focusin", function () { setTimeout(fit, 50); });
   document.addEventListener("focusout", function () { setTimeout(fit, 80); });
   fit();
@@ -178,9 +182,12 @@
   function setTab(t) {
     if (t === "settings" && state.tab === "settings") t = state.prevTab || "chat";
     if (t !== "settings") state.prevTab = t;
+    var prevT = state.tab;
     state.tab = t;
     $$(".tab").forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("active", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
     $$(".view").forEach(function (v) { v.classList.toggle("active", v.id === "view-" + t); });
+    var av = $("#view-" + t);
+    if (av && prevT !== t) { av.classList.remove("enter"); void av.offsetWidth; av.classList.add("enter"); }
     $("#viewTitle").textContent = TITLES[t];
     $("#newChatBtn").classList.toggle("hidden", t !== "chat");
     $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files");
@@ -921,7 +928,7 @@
         : inHopper ? "This is the Downloads hopper. Drop to Downloads saves here and Maid Bot sorts it automatically. Existing files are never overwritten."
         : "Drop to Downloads puts files in the Downloads hopper for Maid Bot to sort. Upload here saves into this folder instead. Existing files are never overwritten.";
       var rows = "";
-      if (j.parent !== null) rows += '<button class="row file link" data-path="' + esc(j.parent) + '"><span class="f-ic">' + svg('<path d="m15 18-6-6 6-6"/>') + '</span><div class="row-main"><div class="row-l">Back</div></div></button>';
+      if (j.parent !== null) rows += '<button class="row file link up" data-path="' + esc(j.parent) + '"><span class="f-ic">' + svg('<path d="m15 18-6-6 6-6"/>') + '</span><div class="row-main"><div class="row-l">Back</div></div></button>';
       rows += j.entries.map(function (e) {
         var rel = (j.path ? j.path + "/" : "") + e.name;
         if (e.is_dir) return '<button class="row file link" data-path="' + esc(rel) + '"><span class="f-ic dir">' + svg(FILE_ICON.dir) + '</span><div class="row-main"><div class="row-l" title="' + esc(e.name) + '">' + esc(e.name) + '</div><div class="row-sub">' + (e.items == null ? "" : e.items + " item" + (e.items === 1 ? "" : "s") + " · ") + esc(e.mtime) + "</div></div>" + CHEV_R + "</button>";
@@ -1025,7 +1032,7 @@
     state.engine = info;
     var p = $("#enginePill");
     var turbo = info.engine === "turbo";
-    p.innerHTML = (turbo ? ICON_BOLT : "") + "<span>" + (turbo ? "Turbo · " : "Local · ") + esc(brainName(info.model)) + "</span>";
+    p.innerHTML = (turbo ? ICON_BOLT : "") + "<span>" + (turbo ? "Turbo" : "Local") + '<span class="pill-model"> · ' + esc(brainName(info.model)) + "</span></span>";
     p.title = info.label;
     p.setAttribute("aria-label", (turbo ? "Turbo Brain: " : "Local brain: ") + info.model + ". Tap to switch.");
     p.classList.toggle("turbo", turbo);
@@ -1260,7 +1267,8 @@
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K")) {
       e.preventDefault();
       if (state.tab !== "chat") setTab("chat");
-      input.focus();
+      if (!state.threadsOpen) openThreads();
+      setTimeout(function () { var cs = $("#chatSearch"); if (cs) cs.focus({ preventScroll: true }); }, 60);
       return;
     }
     if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1281,12 +1289,27 @@
   // keep the jump button + toasts anchored just above the composer as it grows
   (function () {
     var cw = $(".composer-wrap");
-    function setCw() { $("#view-chat").style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--tb", $("#tabbar").offsetHeight + "px"); }
+    function setCw() { $("#view-chat").style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--tb", (document.body.classList.contains("rail") ? 0 : $("#tabbar").offsetHeight) + "px"); }
     if (window.ResizeObserver) new ResizeObserver(setCw).observe(cw);
     window.addEventListener("resize", setCw);
     setCw();
   })();
   document.body.classList.toggle("on-chat", state.tab === "chat");
+
+  // ======================= v2.3.4: one adaptive layout for every screen =======================
+  // Phones: bottom tab bar + gear in the top bar. >=768px: the same 4 tabs become a side rail and the
+  // single Settings button moves to the bottom of it (the DOM node is moved, never duplicated).
+  var railMq = window.matchMedia("(min-width: 768px)");
+  function placeChrome() {
+    var on = railMq.matches, sb = $("#settingsBtn"), rail = $("#tabbar"), top = $(".top-actions");
+    document.body.classList.toggle("rail", on);
+    if (on && sb.parentNode !== rail) { rail.appendChild(sb); sb.classList.add("in-rail"); }
+    else if (!on && sb.parentNode !== top) { top.appendChild(sb); sb.classList.remove("in-rail"); }
+    window.dispatchEvent(new Event("resize"));
+  }
+  if (railMq.addEventListener) railMq.addEventListener("change", placeChrome); else railMq.addListener(placeChrome);
+  placeChrome();
+  $("#main").addEventListener("animationend", function (e) { if (e.target.classList && e.target.classList.contains("view")) e.target.classList.remove("enter"); });
 
 
 
@@ -1542,6 +1565,33 @@
       loadKnowledge();
     });
   });
+
+  // v2.3.4: swipe a bottom sheet down by its handle/header to dismiss it (phones)
+  (function () {
+    function wire(sheet, close) {
+      if (!sheet) return;
+      var y0 = null, dy = 0;
+      sheet.addEventListener("touchstart", function (e) {
+        if (railMq.matches) return;
+        var t = e.target;
+        if (!t.closest(".grabber, .sheet-h") || t.closest("button, input, a, select, textarea")) return;
+        y0 = e.touches[0].clientY; dy = 0; sheet.classList.add("dragging");
+      }, { passive: true });
+      sheet.addEventListener("touchmove", function (e) {
+        if (y0 === null) return;
+        dy = Math.max(0, e.touches[0].clientY - y0);
+        sheet.style.transform = "translateY(" + dy + "px)";
+      }, { passive: true });
+      function end() {
+        if (y0 === null) return;
+        y0 = null; sheet.classList.remove("dragging"); sheet.style.transform = "";
+        if (dy > 110) close();
+        dy = 0;
+      }
+      sheet.addEventListener("touchend", end); sheet.addEventListener("touchcancel", end);
+    }
+    wire($("#sheet"), closeSheet); wire($("#threadsSheet"), closeThreads);
+  })();
 
   // ---------- boot
   loadHealth(); setInterval(function () { if (!document.hidden) loadHealth(); }, 30000);

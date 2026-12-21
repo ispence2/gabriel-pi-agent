@@ -635,3 +635,159 @@ html{color-scheme:dark}
   #app{box-shadow:0 0 0 1px var(--line),0 30px 80px rgba(0,0,0,.45)}
   body{background:radial-gradient(1200px 600px at 50% -10%,rgba(216,180,106,.06),transparent 60%),var(--bg)}
 }
+
+
+/* ======================= v2.3.4: native-app shell + universal adaptive layout ======================= */
+:root{
+  --rail-w:0px;--chat-max:860px;--content-max:1480px;
+  --fs-body:clamp(15.5px,14.9px + .16vw,17px);
+  --fs-title:clamp(16.5px,15.6px + .3vw,19px);
+  --sp-page:clamp(12px,7px + 1.5vw,36px);
+}
+/* the page itself never rubber-bands or scrolls; only inner panes do */
+html{overscroll-behavior:none;height:100%;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{position:fixed;inset:0;overflow:hidden;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+#app{height:var(--app-h,100dvh)}
+.scroll,#chatScroll,.view.scroll,.threads-body,.logs{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+/* app chrome behaves like native UI: no text selection / callouts; content stays selectable */
+.topbar,.tabbar,.hub-top,.btn,.chip,.tab,.tile,.seg,.pills,.section-h,.icon-btn,.engine-pill,.crumbs,.sheet-h,.grabber,.switch,.thr-btn,.msg-acts,.code-h,.rail-brand,.toast,.jump-btn,label{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.bubble,.md,pre,code,.logs,.mem-text,.kb-snip,.sr-snip,.persona,.kv-wrap,.foot-note,input,textarea,select,.row-l,.file-line .name,.fname{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+img{-webkit-user-drag:none}
+/* fluid type + spacing (inputs stay >=16px so iOS never zooms) */
+.bubble{font-size:var(--fs-body)}
+.title{font-size:var(--fs-title)}
+.pad{padding-left:calc(var(--sp-page) + var(--sl));padding-right:calc(var(--sp-page) + var(--sr))}
+.hub-top{padding-left:calc(var(--sp-page) + var(--sl));padding-right:calc(var(--sp-page) + var(--sr))}
+#input{font-size:max(16px,var(--fs-body))}
+/* tactile states */
+.btn,.chip,.tile,.tab,.icon-btn,.seg button,.pills button,.row.file,.thr-item{transition:transform .12s var(--ease),background-color .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease)}
+.btn:active,.chip:active,.icon-btn:active,.seg button:active,.pills button:active,.tab:active{transform:scale(.96)}
+.tile:active,.row.file:active{transform:scale(.985)}
+/* subtle view transitions */
+@keyframes viewIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.view.enter{animation:viewIn .22s var(--ease) both}
+.sheet.dragging{transition:none!important;animation:none!important}
+/* bottom-sheet handle pill (phones) */
+.grabber{width:40px;height:5px;background:rgba(255,255,255,.22);margin:6px auto 8px;cursor:grab}
+.sheet{padding-left:var(--sl);padding-right:var(--sr)}
+.rail-label,.rail-brand{display:none}
+/* desktop scrollbars */
+@media (hover:hover) and (pointer:fine){
+  *{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border-radius:99px;border:3px solid transparent;background-clip:padding-box}
+  ::-webkit-scrollbar-thumb:hover{background-color:rgba(216,180,106,.45)}
+  .btn:hover,.chip:hover{border-color:var(--gold-line)}
+  .tab:hover,#settingsBtn.in-rail:hover{color:var(--text);background:rgba(255,255,255,.04)}
+  .tab.active:hover{color:var(--gold);background:var(--gold-soft)}
+}
+/* very small phones (320px): compact header so the engine pill never collides */
+@media (max-width:360px){
+  .engine-pill .pill-model{display:none}
+  .topbar{gap:8px;padding-left:calc(12px + var(--sl));padding-right:calc(12px + var(--sr))}
+  .brand{gap:9px}
+  .avatar{width:32px;height:32px}
+  .tile .v{font-size:22px}
+  #maidStats .tile{padding:9px 7px}
+  #maidStats .tile .k{font-size:10.5px;letter-spacing:.02em}
+}
+/* short landscape screens (phones on their side) */
+@media (max-height:480px) and (orientation:landscape){
+  .topbar{padding-top:calc(var(--st) + 4px);padding-bottom:5px}
+  .avatar{width:30px;height:30px}
+  .sub{font-size:12px}
+  .chips{display:none}
+  .composer-wrap{padding-top:4px}
+  #chatScroll{padding-top:8px}
+  .empty{padding-top:3vh}.empty img{width:50px;height:50px;border-radius:14px}.empty h2{font-size:19px;margin-top:10px}
+  .hub-top{padding-top:6px;padding-bottom:6px}
+  .sheet{height:calc(var(--app-h) - var(--st) - 12px)}
+  .view.scroll{scroll-padding-top:56px}
+}
+
+/* ---------- >=768px: the same 4 tabs become a side rail; Settings sits at its bottom ---------- */
+@media (min-width:768px){
+  :root{--rail-w:92px}
+  #app{max-width:none;margin:0;left:0;right:0;display:grid;grid-template-columns:calc(var(--rail-w) + var(--sl)) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"rail top" "rail main";border:0;box-shadow:none}
+  .topbar{grid-area:top;padding-left:var(--sp-page);padding-right:calc(var(--sp-page) + var(--sr))}
+  main{grid-area:main;min-height:0;min-width:0}
+  .tabbar,body.rail.kb .tabbar{grid-area:rail;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:calc(var(--st) + 12px) 10px calc(var(--sb) + 12px) calc(10px + var(--sl));border-top:0;border-right:1px solid var(--line);background:rgba(14,14,17,.94);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
+  .tabbar::-webkit-scrollbar{display:none}
+  .tab{flex:none;min-height:62px;border-radius:14px;gap:5px;font-size:11.5px}
+  .tab::before,.tab::after{display:none}
+  .tab.active{background:var(--gold-soft);box-shadow:inset 0 0 0 1px var(--gold-line)}
+  .tab.active svg{transform:none}
+  .rail-brand{display:flex;flex-direction:column;align-items:center;gap:6px;padding:2px 0 14px;margin-bottom:6px;border-bottom:1px solid var(--line);color:var(--text);font-weight:650;font-size:12px}
+  .rail-brand img{width:38px;height:38px;border-radius:11px;border:1px solid var(--gold-line)}
+  .topbar .avatar{display:none}
+  #settingsBtn.in-rail{margin-top:auto;flex:none;width:auto;height:auto;min-height:62px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;border-radius:14px;color:var(--muted);font-size:11.5px;font-weight:600;background:none;border:0}
+  #settingsBtn.in-rail svg{width:23px;height:23px}
+  #settingsBtn.in-rail .rail-label{display:block}
+  #settingsBtn.in-rail.on{color:var(--gold);background:var(--gold-soft);box-shadow:inset 0 0 0 1px var(--gold-line)}
+  .pad,.hub-top{padding-left:var(--sp-page)}
+  /* chat: a centered reading column with the composer aligned beneath it */
+  #chatScroll{padding-left:var(--sp-page);padding-right:calc(var(--sp-page) + var(--sr))}
+  .composer-wrap{padding-left:var(--sp-page);padding-right:calc(var(--sp-page) + var(--sr));padding-bottom:calc(10px + var(--sb))}
+  #messages,.empty,.composer-wrap>*{max-width:var(--chat-max);margin-left:auto;margin-right:auto}
+  .bubble{max-width:82%}.msg.assistant .bubble{max-width:92%}
+  /* hub views: centered, roomy */
+  .view.scroll>.pad{max-width:var(--content-max);margin-left:auto;margin-right:auto;width:100%;padding-bottom:calc(32px + var(--sb))}
+  .hub-top .seg,.hub-top .pills{max-width:520px;margin-left:auto;margin-right:auto}
+  .panel{container-type:inline-size}
+  /* toasts center over the content area, not the whole window */
+  .toast{left:calc(50% + (var(--rail-w) + var(--sl)) / 2)}
+  body.rail:not(.on-chat) .toast{bottom:calc(var(--sb) + 28px)}
+  /* sheets (Chats, Logs, KB viewer) become centered floating dialogs */
+  .sheet,.sheet.threads{left:50%;right:auto;top:50%;bottom:auto;margin:0;width:min(680px,calc(100vw - 48px));max-width:none;height:min(80vh,calc(var(--app-h) - var(--st) - var(--sb) - 48px),760px);border-radius:20px;border:1px solid var(--line2);padding:4px 0 0;box-shadow:0 30px 90px rgba(0,0,0,.6)}
+  .sheet{transform:translate(-50%,-50%);animation:dialogIn .2s var(--ease)}
+  .sheet.threads{width:min(580px,calc(100vw - 48px));transform:translate(-50%,-48%) scale(.98);opacity:0;visibility:hidden;transition:transform .2s var(--ease),opacity .2s var(--ease),visibility 0s linear .2s;animation:none}
+  .sheet.threads.open{transform:translate(-50%,-50%);opacity:1;visibility:visible;transition:transform .2s var(--ease),opacity .2s var(--ease),visibility 0s}
+  .grabber{display:none}
+  .sheet-h{padding-top:12px}
+  .logs,.threads-body{padding-bottom:20px}
+}
+@keyframes dialogIn{from{opacity:0;transform:translate(-50%,-48%) scale(.98)}to{opacity:1;transform:translate(-50%,-50%)}}
+/* landscape phones in rail mode: tighter rail so all 5 items fit 390px tall */
+@media (min-width:768px) and (max-height:480px){
+  .rail-brand{display:none}
+  .tabbar,body.rail.kb .tabbar{gap:2px;padding-top:calc(var(--st) + 6px);padding-bottom:calc(var(--sb) + 6px)}
+  .tab,#settingsBtn.in-rail{min-height:56px;gap:3px;font-size:10.5px}
+  .tab svg,#settingsBtn.in-rail svg{width:21px;height:21px}
+  .sheet,.sheet.threads{height:calc(var(--app-h) - var(--st) - var(--sb) - 20px)}
+}
+/* ---------- >=1024px: full 220px sidebar ---------- */
+@media (min-width:1024px){
+  :root{--rail-w:220px}
+  .tabbar,body.rail.kb .tabbar{padding-left:calc(14px + var(--sl));padding-right:14px;gap:4px}
+  .rail-brand{flex-direction:row;justify-content:flex-start;gap:11px;padding:4px 10px 16px;margin-bottom:10px;font-size:16px}
+  .rail-brand img{width:34px;height:34px}
+  .tab,#settingsBtn.in-rail{flex-direction:row;justify-content:flex-start;gap:13px;min-height:46px;padding:0 14px;font-size:14.5px;font-weight:600;letter-spacing:0}
+  .tab svg,#settingsBtn.in-rail svg{width:21px;height:21px;flex:none}
+}
+/* ---------- >=900px: adaptive multi-column grids ---------- */
+@media (min-width:900px){
+  /* masonry columns: panels keep their reading order and never leave ragged gaps */
+  .panels{display:block;columns:3 420px;column-gap:24px}
+  .panels.masonry{columns:2 420px}
+  .panels>.panel{break-inside:avoid;display:inline-block;width:100%;vertical-align:top;min-width:0}
+  #fileList>.up{grid-column:1/-1}
+  #maidStats{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+  #fileList,#memList,#kbList,#appsList{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:12px;background:none;border:0;box-shadow:none;border-radius:0;overflow:visible;padding:0}
+  #fileList>*,#memList>*,#kbList>*,#appsList>*{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden;min-width:0}
+  #fileList>*+*,#memList>*+*,#kbList>*+*,#appsList>*+*{border-top:1px solid var(--line)}
+  #skList,#rtList{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr));gap:14px;align-items:start}
+  #skList>*,#rtList>*{margin:0;min-width:0}
+}
+@media (min-width:1600px){.panels.masonry{columns:3 420px}}
+/* 4 vitals tiles: 2x2 in narrow columns, one row when there's room (never a lonely 4th tile) */
+@container (min-width:600px){#tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
+/* very wide: System gets 3 real columns — Hardware | Apps | Tailnet + Core Services */
+@media (min-width:1500px){
+  .panels:not(.masonry){display:grid;columns:auto;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto 1fr;column-gap:24px;align-items:start}
+  .panels:not(.masonry)>.panel:nth-child(1){grid-column:1;grid-row:1/span 2}
+  .panels:not(.masonry)>.panel:nth-child(2){grid-column:2;grid-row:1/span 2}
+  .panels:not(.masonry)>.panel:nth-child(3){grid-column:3;grid-row:1}
+  .panels:not(.masonry)>.panel:nth-child(4){grid-column:3;grid-row:2}
+}
+@media (prefers-reduced-motion:reduce){.view.enter,.sheet,.sheet.threads{animation:none!important;transition:none!important}}

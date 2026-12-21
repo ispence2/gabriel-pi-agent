@@ -12,8 +12,10 @@
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
-<link rel="icon" type="image/png" href="/icon-192.png">
-<link rel="stylesheet" href="/app.css?v=2.3.3">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
+<meta name="application-name" content="Gabriel">
+<link rel="stylesheet" href="/app.css?v=2.3.4">
 <title>Gabriel</title>
 </head>
 <body>
@@ -29,7 +31,7 @@
     <div class="top-actions">
       <button class="icon-btn" id="newChatBtn" aria-label="Chats" title="Chats"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
       <button class="icon-btn hidden" id="refreshBtn" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
-      <button class="icon-btn" id="settingsBtn" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button>
+      <button class="icon-btn" id="settingsBtn" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg><span class="rail-label">Settings</span></button>
     </div>
   </header>
 
@@ -95,19 +97,27 @@
       <div class="hub-top"><div class="seg seg2" id="sysSeg"><button data-sub="status" class="on">Status</button><button data-sub="routines">Routines</button></div></div>
       <div class="pad">
        <div id="sys-status">
+<div class="panels">
+<div class="panel">
         <div class="section-h"><span>Pi 5 Hardware</span><span class="muted small" id="vitalsTime"></span></div>
         <div class="tiles" id="tiles"></div>
         <div class="card" id="bars"></div>
-
+</div>
+<div class="panel">
         <div class="section-h"><span>Your Apps</span><span class="muted small" id="appsCount"></span></div>
         <div class="card list" id="appsList"><div class="row"><span class="muted">Checking your apps…</span></div></div>
-
+</div>
+<div class="panel">
         <div class="section-h"><span>Tailnet</span><span class="muted small" id="tailnetName"></span></div>
         <div id="tailnetBox"><div class="foot-note">Reading your tailnet…</div></div>
-
+</div>
+<div class="panel">
         <div class="section-h"><span>Core Services</span></div>
         <div class="card list" id="servicesCard"></div>
         <div class="foot-note">Auto-refreshes every 15 seconds while open.</div>
+</div>
+</div>
+
        </div>
        <div id="sys-routines" class="hidden">
         <div class="file-actions two"><button class="btn small gold" id="rtAddBtn">+ Add Routine</button><button class="btn small" id="rtHistBtn">Recent runs</button></div>
@@ -189,6 +199,8 @@
     <!-- SETTINGS -->
     <section class="view scroll" id="view-settings">
       <div class="pad">
+<div class="panels masonry">
+<div class="panel">
         <div class="section-h"><span>Model &amp; Inference</span></div>
         <div class="card list">
           <label class="row"><span class="row-l">Model</span><select id="setModel" class="select"></select></label>
@@ -210,7 +222,8 @@
           <div class="row"><span class="row-l">Warm model</span><button class="btn small" id="warmBtn">Warm now</button></div>
           <div class="row col"><span class="row-l">Ollama runtime</span><div class="kv-wrap" id="runtimeKv"></div></div>
         </div>
-
+</div>
+<div class="panel">
         <div class="section-h"><span>Persona &amp; Instructions</span></div>
         <div class="card list">
           <details class="row col disclosure"><summary>Gabriel's core persona (built in)</summary><div class="persona" id="basePersona"></div></details>
@@ -220,10 +233,12 @@
             <div class="row-end gap"><button class="btn ghost small" id="personaReset">Reset to default</button><button class="btn gold small" id="personaSave">Save</button></div>
           </div>
         </div>
-
+</div>
+<div class="panel">
         <div class="section-h"><span>Tool Permissions</span></div>
         <div class="card list" id="permList"></div>
-
+</div>
+<div class="panel">
         <div class="section-h" id="ntfySection"><span>iPhone Push Alerts (ntfy)</span></div>
         <div class="card list">
           <label class="row"><div class="row-main"><div class="row-l">Push alerts</div><div class="row-sub">Routine results sent to your iPhone</div></div><span class="switch"><input type="checkbox" id="ntfyEnabled"><span></span></span></label>
@@ -235,7 +250,8 @@
           <div class="row col"><span class="row-l">Server</span><div class="inline-form"><input class="text-in" id="ntfyServer" type="url" maxlength="200" autocapitalize="off" spellcheck="false"><button class="btn small" id="ntfyServerSave">Save</button></div></div>
           <div class="row"><span class="row-l">Check it</span><button class="btn small gold" id="ntfyTest">Send Test Push</button></div>
         </div>
-
+</div>
+<div class="panel">
         <div class="section-h" id="turboSection"><span>Turbo Brain (Optional Cloud API)</span></div>
         <div class="card list">
           <label class="row"><div class="row-main"><div class="row-l">Use Turbo Brain</div><div class="row-sub" id="turboSub">Off</div></div><span class="switch"><input type="checkbox" id="turboEnabled"><span></span></span></label>
@@ -253,19 +269,23 @@
             <div class="hint" id="turboStatus">Off = free local model. On = a cloud model does the thinking while your tools still run on the Pi; if the cloud fails, Gabriel answers locally. Your key stays on the Pi and is never shown again.</div>
           </div>
         </div>
-
+</div>
+<div class="panel">
         <div class="section-h"><span>Data</span></div>
         <div class="card list">
           <a class="row link" href="/api/export" id="exportLink" download><span class="row-l">Export chat + memories</span><span class="muted">JSON</span></a>
           <button class="row link danger" id="clearHistBtn"><span class="row-l">Clear this chat</span></button>
         </div>
+</div>
+</div>
 
-        <div class="foot-note" id="aboutNote">Gabriel v2.3.3 runs on the Pi.</div>
+        <div class="foot-note" id="aboutNote">Gabriel v2.3.4 runs on the Pi.</div>
       </div>
     </section>
   </main>
 
   <nav class="tabbar" id="tabbar" aria-label="Main">
+    <div class="rail-brand" aria-hidden="true"><img src="/icon-192.png" alt=""><span>Gabriel</span></div>
     <button class="tab active" data-tab="chat" aria-current="page"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><span>Chat</span></button>
     <button class="tab" data-tab="files"><svg viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10V19H3z"/></svg><span>Files</span></button>
     <button class="tab" data-tab="system"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>System</span></button>
@@ -290,7 +310,7 @@
 </div>
 <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" tabindex="-1"><img id="lightboxImg" alt=""><button class="btn small" id="lightboxClose">Close</button></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=2.3.3"></script>
+<script src="/app.js?v=2.3.4"></script>
 </body>
 </html>
 
