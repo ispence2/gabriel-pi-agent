@@ -523,3 +523,6 @@ body.kb .toast{bottom:calc(var(--sb) + 84px)}
 #maidStats{grid-template-columns:repeat(3,1fr)}
 #maidStats .tile{padding:10px}
 @media (max-width:380px){#maidStats{grid-template-columns:1fr 1fr}}
+/* v2.3.2: Turbo model preset picker */
+.seg.model-seg{margin-top:6px}
+.seg.model-seg button{min-height:44px;font-size:13px;padding:0 4px;line-height:1.15}

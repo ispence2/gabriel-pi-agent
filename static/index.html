@@ -12,7 +12,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
-<link rel="stylesheet" href="/app.css?v=2.3.1">
+<link rel="stylesheet" href="/app.css?v=2.3.2">
 <title>Gabriel</title>
 </head>
 <body>
@@ -240,6 +240,7 @@
           <label class="row"><div class="row-main"><div class="row-l">Use Turbo Brain</div><div class="row-sub" id="turboSub">Off</div></div><span class="switch"><input type="checkbox" id="turboEnabled"><span></span></span></label>
           <label class="row"><span class="row-l">Provider</span><select id="turboPreset" class="select"></select></label>
           <div class="row col"><span class="row-l">Base URL</span><input class="text-in" id="turboBase" type="url" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+          <div class="row col" id="turboModelRow"><span class="row-l">Model preset</span><div class="seg model-seg" id="turboModelSeg" role="group" aria-label="Turbo model preset"></div><div class="hint" id="turboModelHint"></div></div>
           <div class="row col"><span class="row-l">Model</span><input class="text-in" id="turboModel" type="text" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
           <div class="row col">
             <div class="row-top"><span class="row-l">API key</span><span class="muted small" id="turboKeyHint"></span></div>
@@ -288,7 +289,7 @@
 </div>
 <div class="lightbox hidden" id="lightbox" role="dialog" aria-label="Photo"><img id="lightboxImg" alt=""><button class="btn small" id="lightboxClose">Close</button></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=2.3.1"></script>
+<script src="/app.js?v=2.3.2"></script>
 </body>
 </html>
 

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.3.0";
+  var APP_VERSION = "2.3.2";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -1152,6 +1152,7 @@
     if (!$("#turboPreset").options.length) $("#turboPreset").innerHTML = Object.keys(pr).map(function (k) { return '<option value="' + esc(k) + '">' + esc(pr[k].label) + "</option>"; }).join("");
     $("#turboEnabled").checked = !!s.turbo_enabled;
     if (!state.turboDirty) { $("#turboPreset").value = s.turbo_preset; $("#turboBase").value = s.turbo_base_url || ""; $("#turboModel").value = s.turbo_model || ""; }
+    renderTurboModelSeg();
     $("#turboKeyHint").textContent = meta.turbo_api_key_set ? "Saved " + meta.turbo_api_key_hint : "No key saved";
     $("#turboKey").placeholder = meta.turbo_api_key_set ? "Saved — paste a new key to replace" : "Paste API key";
     turboKeyLink();
@@ -1160,6 +1161,25 @@
     var eng = meta.engine || {};
     $("#aboutNote").textContent = "Gabriel v" + (meta.version || APP_VERSION) + (eng.engine === "turbo" ? " · thinking with Turbo (" + eng.model + "), tools on the Pi." : " runs entirely on the Pi.");
   }
+  // v2.3.2: Turbo model presets (Fast / Coding / Deep) - a tap fills the Model box and saves through the normal Turbo save flow
+  function renderTurboModelSeg() {
+    var seg = $("#turboModelSeg"), row = $("#turboModelRow"); if (!seg || !row) return;
+    var list = (state.meta && state.meta.turbo_model_presets) || [];
+    var show = $("#turboPreset").value === "gemini" && list.length > 0;
+    row.style.display = show ? "" : "none"; if (!show) return;
+    if (seg.children.length !== list.length) seg.innerHTML = list.map(function (p) { return '<button type="button" data-model="' + esc(p.model) + '">' + esc(p.label) + "</button>"; }).join("");
+    var cur = $("#turboModel").value.trim(), hit = null;
+    list.forEach(function (p) { if (p.model === cur) hit = p; });
+    Array.prototype.forEach.call(seg.children, function (b) { var on = b.getAttribute("data-model") === cur; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+    $("#turboModelHint").textContent = hit ? hit.model + " — " + hit.note : (cur ? "Custom model: " + cur + " (any model name works in the box below)" : "Pick a preset, or type any model name below");
+  }
+  $("#turboModelSeg").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-model]"); if (!b) return;
+    $("#turboModel").value = b.getAttribute("data-model"); state.turboDirty = true; renderTurboModelSeg();
+    $("#turboSave").click();
+  });
+  $("#turboPreset").addEventListener("change", renderTurboModelSeg);
+  $("#turboModel").addEventListener("input", renderTurboModelSeg);
   function turboKeyLink() {
     var p = (state.meta && state.meta.turbo_presets || {})[$("#turboPreset").value] || {};
     if (p.free_note) { $("#turboKeyLink").innerHTML = 'Free key: <a href="' + esc(p.keys) + '" target="_blank" rel="noopener">' + esc(p.keys.replace("https://", "")) + "</a> (" + esc(p.free_note) + ")"; return; }

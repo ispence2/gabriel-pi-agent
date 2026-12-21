@@ -39,7 +39,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "2.3.0"
+VERSION = "2.3.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -217,6 +217,16 @@ def init_db():
             CREATE TRIGGER IF NOT EXISTS knowledge_au AFTER UPDATE ON knowledge BEGIN
               INSERT INTO knowledge_fts(knowledge_fts, rowid, title, tags, content) VALUES ('delete', old.id, old.title, old.tags, old.content);
               INSERT INTO knowledge_fts(rowid, title, tags, content) VALUES (new.id, new.title, new.tags, new.content); END;
+            CREATE TABLE IF NOT EXISTS knowledge_chunks(
+              id INTEGER PRIMARY KEY, kid INTEGER NOT NULL, part INTEGER NOT NULL, parts INTEGER NOT NULL, content TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS knowledge_chunks_kid ON knowledge_chunks(kid);
+            CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(content, content='knowledge_chunks', content_rowid='id');
+            CREATE TRIGGER IF NOT EXISTS knowledge_chunks_ai AFTER INSERT ON knowledge_chunks BEGIN
+              INSERT INTO knowledge_chunks_fts(rowid, content) VALUES (new.id, new.content); END;
+            CREATE TRIGGER IF NOT EXISTS knowledge_chunks_ad AFTER DELETE ON knowledge_chunks BEGIN
+              INSERT INTO knowledge_chunks_fts(knowledge_chunks_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
+            CREATE TRIGGER IF NOT EXISTS knowledge_ad_chunks AFTER DELETE ON knowledge BEGIN
+              DELETE FROM knowledge_chunks WHERE kid = old.id; END;
             """
         )
         if not c.execute("SELECT 1 FROM settings WHERE key='_seeded'").fetchone():
@@ -1538,7 +1548,12 @@ def fetch_page(url, max_chars=5000):
 KB_ROOTS = ((USB + "/files", "usb"), (EXTRA_ROOT, "lore-bible"))
 KB_EXT = {".txt", ".md", ".pdf", ".docx", ".csv"}
 KB_EXTRA_EXT_DIRS = (USB + "/files/GabrielKB", USB + "/files/GoogleDrive")   # uploads/Drive exports may be .json
-KB_TEXT_CAP = 20000          # chars of text kept per document
+KB_TEXT_CAP = 20000          # chars of text kept in the main row (previews, kb_get); longer docs are also chunked below
+KB_CHUNK_SIZE = 16000        # v2.3.2: long docs are split into overlapping chunks so 100% of the text is searchable
+KB_CHUNK_OVERLAP = 1000
+KB_MAX_CHUNKS = 250          # 250 x ~15k chars = ~3.7M chars per file
+KB_READ_CAP = KB_CHUNK_SIZE * KB_MAX_CHUNKS
+KB_DATA_URI_RE = re.compile(r"data:[\w.+/-]+;base64,[A-Za-z0-9+/=]{200,}")   # inline images in .md exports
 KB_MAX_FILE = {".txt": 5 * 1024 ** 2, ".md": 5 * 1024 ** 2, ".pdf": 10 * 1024 ** 2, ".docx": 10 * 1024 ** 2,   # v2.3.1: text/md raised 2->5 MB
                ".csv": 2 * 1024 ** 2, ".json": 2 * 1024 ** 2}
 KB_PDF_PAGES = 30
@@ -1596,6 +1611,69 @@ def fts_query(q):
     return " OR ".join(terms[:12])
 
 
+def kb_chunks(text, size=KB_CHUNK_SIZE, overlap=KB_CHUNK_OVERLAP, limit=KB_MAX_CHUNKS):
+    """Split long text into ~size-char chunks overlapping by ~overlap chars, cut at paragraph/line/word boundaries."""
+    text = str(text or "")
+    if len(text) <= KB_TEXT_CAP:
+        return [text]
+    out, start, n = [], 0, len(text)
+    while start < n and len(out) < limit:
+        end = min(n, start + size)
+        if end < n:
+            lo = start + size // 2
+            cut = text.rfind("\n\n", lo, end)
+            if cut < 0:
+                cut = text.rfind("\n", lo, end)
+            if cut < 0:
+                cut = text.rfind(" ", lo, end)
+            if cut > start:
+                end = cut
+        piece = text[start:end].strip()
+        if piece:
+            out.append(piece)
+        if end >= n:
+            break
+        nxt = end - overlap
+        nl = text.find("\n", nxt, end)
+        if nl != -1:
+            nxt = nl + 1
+        start = max(nxt, start + 1)
+    return out
+
+
+def kb_set_chunks(kid, text):
+    """Replace a doc's chunks (old ones are always removed). Returns the number of chunks stored (0 = short doc)."""
+    parts = kb_chunks(text) if len(str(text or "")) > KB_TEXT_CAP else []
+    with db() as c:
+        c.execute("DELETE FROM knowledge_chunks WHERE kid=?", (int(kid),))
+        if len(parts) > 1:
+            c.executemany("INSERT INTO knowledge_chunks(kid, part, parts, content) VALUES(?,?,?,?)",
+                          [(int(kid), i + 1, len(parts), p) for i, p in enumerate(parts)])
+    return len(parts) if len(parts) > 1 else 0
+
+
+def _kb_merge(main_rows, chunk_rows):
+    """One row per doc: chunked docs use their best-matching chunk (labeled 'Part k/N'), ranked by the better score."""
+    best = {}
+    for r in main_rows:
+        best[r["id"]] = dict(r)
+    for r in chunk_rows:
+        r = dict(r)
+        cur = best.get(r["id"])
+        if cur is not None and cur.get("part"):
+            if r["score"] < cur["score"]:
+                best[r["id"]] = r
+            continue
+        if cur is not None:
+            r["score"] = min(r["score"], cur["score"])
+        best[r["id"]] = r
+    out = sorted(best.values(), key=lambda x: x["score"])
+    for r in out:
+        if r.get("part"):
+            r["title"] = "%s (Part %d/%d)" % (r["title"], r["part"], r["parts"])
+    return out
+
+
 def kb_search(query, limit=5, source=None):
     limit = max(1, min(50, int(limit or 5)))
     fq = fts_query(query)
@@ -1615,7 +1693,17 @@ def kb_search(query, limit=5, source=None):
             if source:
                 sql += " AND k.source=?"
                 args.append(source)
-            rows = c.execute(sql + " ORDER BY score LIMIT ?", args + [limit])
+            rows = [dict(r) for r in c.execute(sql + " ORDER BY score LIMIT ?", args + [limit * 2])]
+            csql = ("SELECT k.id, k.title, k.source, k.tags, k.path, k.updated_at, ch.part, ch.parts, "
+                    "snippet(knowledge_chunks_fts, 0, '', '', ' … ', 24) AS snippet, bm25(knowledge_chunks_fts) AS score "
+                    "FROM knowledge_chunks_fts JOIN knowledge_chunks ch ON ch.id = knowledge_chunks_fts.rowid "
+                    "JOIN knowledge k ON k.id = ch.kid WHERE knowledge_chunks_fts MATCH ?")
+            cargs = [fq]
+            if source:
+                csql += " AND k.source=?"
+                cargs.append(source)
+            crows = [dict(r) for r in c.execute(csql + " ORDER BY score LIMIT ?", cargs + [limit * 3])]
+            return _kb_merge(rows, crows)[:limit]
         return [dict(r) for r in rows]
 
 
@@ -1639,8 +1727,9 @@ def kb_delete(kid):
 def kb_stats():
     with db() as c:
         rows = c.execute("SELECT source, COUNT(*) AS n FROM knowledge GROUP BY source").fetchall()
+        ch = c.execute("SELECT COUNT(*) AS n, COUNT(DISTINCT kid) AS d FROM knowledge_chunks").fetchone()
     by = {r["source"]: r["n"] for r in rows}
-    return {"total": sum(by.values()), "by_source": by}
+    return {"total": sum(by.values()), "by_source": by, "chunks": ch["n"], "chunked_docs": ch["d"]}
 
 
 def _docx_text(path):
@@ -1654,7 +1743,8 @@ def _docx_text(path):
 def _doc_text(path, ext):
     if ext in (".txt", ".md", ".csv", ".json"):
         with open(path, "r", encoding="utf-8", errors="replace") as f:
-            return f.read(KB_TEXT_CAP * 2)
+            t = f.read(KB_READ_CAP + 4 * 1024 ** 2)
+        return KB_DATA_URI_RE.sub("[embedded image]", t)[:KB_READ_CAP]
     if ext == ".pdf":
         rc, out, err = run(["pdftotext", "-q", "-l", str(KB_PDF_PAGES), "-enc", "UTF-8", path, "-"], 60)
         if rc != 0:
@@ -1670,10 +1760,14 @@ def kb_index_usb():
     if not KB_LOCK.acquire(blocking=False):
         raise RuntimeError("an index run is already in progress")
     t0 = time.time()
-    st = {"scanned": 0, "indexed": 0, "updated": 0, "unchanged": 0, "skipped": 0, "removed": 0, "errors": [], "skipped_files": []}
+    st = {"scanned": 0, "indexed": 0, "updated": 0, "unchanged": 0, "skipped": 0, "removed": 0, "chunks": 0, "errors": [], "skipped_files": []}
     try:
         with db() as c:
             known = {r["path"]: r["updated_at"] for r in c.execute("SELECT path, updated_at FROM knowledge WHERE source='usb-doc' AND path IS NOT NULL")}
+            # v2.3.2: docs truncated at KB_TEXT_CAP before chunking existed get re-read once so their full text is chunked
+            for r in c.execute("SELECT k.path FROM knowledge k WHERE k.source='usb-doc' AND k.path IS NOT NULL AND length(k.content)=? "
+                               "AND NOT EXISTS (SELECT 1 FROM knowledge_chunks ch WHERE ch.kid=k.id)", (KB_TEXT_CAP,)):
+                known[r["path"]] = None
         seen = set()
         for root, kind in KB_ROOTS:
             for dirpath, dirnames, filenames in os.walk(root):
@@ -1715,6 +1809,7 @@ def kb_index_usb():
                             tags.append("google-drive")
                         title = os.path.splitext(fn)[0]
                         r = kb_save(title, text[:KB_TEXT_CAP], ",".join(tags), "usb-doc", full)
+                        st["chunks"] += kb_set_chunks(r["id"], text)
                         with db() as c:
                             c.execute("UPDATE knowledge SET updated_at=? WHERE id=?", (mtime, r["id"]))
                         st["updated" if r["updated"] else "indexed"] += 1
@@ -2368,6 +2463,13 @@ TURBO_PRESETS = {
                "keys": "https://platform.openai.com/api-keys"},
     "custom": {"label": "Custom (OpenAI-compatible)", "base_url": "", "model": "", "keys": ""},
 }
+# v2.3.2: one-tap Gemini model presets (Settings -> Turbo Brain). Live-verified on a free-tier key Dec 20, 2026:
+# HTTP 200 + tool calls via the OpenAI-compatible endpoint. Pro models returned 429 (no free-tier quota) so they are not listed.
+TURBO_MODEL_PRESETS = [
+    {"id": "fast", "label": "Fast \u00b7 Flash-Lite", "model": "gemini-flash-lite-latest", "note": "Everyday chat \u2014 fastest, default"},
+    {"id": "coding", "label": "Coding \u00b7 3 Flash", "model": "gemini-3-flash-preview", "note": "Best verified coding model \u2014 fast, strong code + tools"},
+    {"id": "deep", "label": "Deep \u00b7 3.5 Flash", "model": "gemini-3.5-flash", "note": "Deeper reasoning \u2014 slower replies (~15 s)"},
+]
 TURBO_KEY = "_turbo_api_key"          # '_' keys never leave the server (get_settings skips them)
 TURBO_CONNECT_TIMEOUT = 45          # connect + per-read timeout (Gemini 2.5 thinks before the first byte)
 TURBO_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/@+-]{1,120}$")
@@ -3321,6 +3423,11 @@ def build_auto_context(text):
         rows = c.execute("SELECT k.id, k.title, k.content, bm25(knowledge_fts, 5.0, 3.0, 1.0) AS score FROM knowledge_fts "
                          "JOIN knowledge k ON k.id = knowledge_fts.rowid WHERE knowledge_fts MATCH ? ORDER BY score LIMIT 6",
                          (" OR ".join(fq_terms[:12]),)).fetchall()
+        crows = c.execute("SELECT k.id, k.title, ch.content, ch.part, ch.parts, bm25(knowledge_chunks_fts) AS score "
+                          "FROM knowledge_chunks_fts JOIN knowledge_chunks ch ON ch.id = knowledge_chunks_fts.rowid "
+                          "JOIN knowledge k ON k.id = ch.kid WHERE knowledge_chunks_fts MATCH ? ORDER BY score LIMIT 6",
+                          (" OR ".join(fq_terms[:12]),)).fetchall()
+        rows = _kb_merge(rows, crows)[:6]
     for r in rows:
         in_title = {t for t, p in pats.items() if p.search(r["title"])}
         hits = in_title | {t for t, p in pats.items() if t not in in_title and p.search(r["content"])}
@@ -4075,7 +4182,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/settings":
                     return self._json({"settings": get_settings(), "base_persona": AGENT_PERSONA,
                                        "permissions": PERMS, "defaults": DEFAULT_SETTINGS, "version": VERSION,
-                                       "turbo_presets": TURBO_PRESETS, "engine": engine_info(), **turbo_key_public()})
+                                       "turbo_presets": TURBO_PRESETS, "turbo_model_presets": TURBO_MODEL_PRESETS, "engine": engine_info(), **turbo_key_public()})
                 if p == "/api/apps":
                     return self._json(get_apps())
                 if p == "/api/knowledge":
