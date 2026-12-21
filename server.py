@@ -1473,7 +1473,7 @@ KB_ROOTS = ((USB + "/files", "usb"), (EXTRA_ROOT, "lore-bible"))
 KB_EXT = {".txt", ".md", ".pdf", ".docx", ".csv"}
 KB_EXTRA_EXT_DIRS = (USB + "/files/GabrielKB", USB + "/files/GoogleDrive")   # uploads/Drive exports may be .json
 KB_TEXT_CAP = 20000          # chars of text kept per document
-KB_MAX_FILE = {".txt": 2 * 1024 ** 2, ".md": 2 * 1024 ** 2, ".pdf": 10 * 1024 ** 2, ".docx": 10 * 1024 ** 2,
+KB_MAX_FILE = {".txt": 5 * 1024 ** 2, ".md": 5 * 1024 ** 2, ".pdf": 10 * 1024 ** 2, ".docx": 10 * 1024 ** 2,   # v2.3.1: text/md raised 2->5 MB
                ".csv": 2 * 1024 ** 2, ".json": 2 * 1024 ** 2}
 KB_PDF_PAGES = 30
 KB_MAX_DOCS = 3000           # v2.3: room for a whole Google Drive
