@@ -10,6 +10,7 @@ optional "Turbo Brain" (any OpenAI-compatible cloud API) that always falls back 
 v2.2.0: skills/playbooks with a fast intent router + save_skill, automatic context pre-fetch (Auto-RAG) from the
 knowledge base and memories before the model thinks, and Gemini (free tier) as the default Turbo Brain preset.
 """
+import gzip
 import html
 import http.client
 import ipaddress
@@ -158,10 +159,38 @@ SEED_MEMORIES = [
 ]
 # ----------------------------------------------------------------------------- database
 
+_DB_PRAGMAS = ("PRAGMA synchronous=NORMAL", "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-16000",
+               "PRAGMA mmap_size=67108864", "PRAGMA busy_timeout=5000")
+
+
 def db():
     c = sqlite3.connect(DB_PATH, timeout=15)
     c.row_factory = sqlite3.Row
+    for pr in _DB_PRAGMAS:          # perf: per-connection tuning (WAL itself is persistent, set in init_db)
+        try:
+            c.execute(pr)
+        except sqlite3.Error:
+            pass
     return c
+
+
+def db_maintain():
+    """perf: refresh planner stats, fold the WAL back into the DB, keep the DB files private (600)."""
+    try:
+        c = db()
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("ANALYZE")
+        c.execute("PRAGMA optimize")
+        c.commit()
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.close()
+    except sqlite3.Error as e:
+        print("db_maintain: %s" % e, flush=True)
+    for suf in ("", "-wal", "-shm"):
+        try:
+            os.chmod(DB_PATH + suf, 0o600)
+        except OSError:
+            pass
 
 
 def init_db():
@@ -402,15 +431,30 @@ def fmt_uptime(sec):
     return " ".join(parts)
 
 
+_CPU_LOCK = threading.Lock()
+_CPU_PREV = {"t": 0.0, "tot": 0, "idle": 0, "pct": 0.0}
+
+
 def cpu_percent():
+    """CPU busy % since the previous reading (the System tab polls every 15 s), so no blocking sleep.
+    Falls back to a short 0.25 s sample on the first call or after a long idle gap."""
     def snap():
         v = [int(x) for x in read("/proc/stat").splitlines()[0].split()[1:]]
         return sum(v), v[3] + v[4]
-    t1, i1 = snap()
-    time.sleep(0.4)
-    t2, i2 = snap()
-    dt = t2 - t1
-    return round(100.0 * (1 - (i2 - i1) / dt), 1) if dt else 0.0
+    with _CPU_LOCK:
+        now = time.monotonic()
+        prev = dict(_CPU_PREV)
+        if prev["t"] and now - prev["t"] < 0.25:
+            return prev["pct"]
+        if not prev["t"] or now - prev["t"] > 60:
+            prev["tot"], prev["idle"] = snap()
+            time.sleep(0.25)
+            now = time.monotonic()
+        t2, i2 = snap()
+        dt = t2 - prev["tot"]
+        pct = round(100.0 * (1 - (i2 - prev["idle"]) / dt), 1) if dt else prev["pct"]
+        _CPU_PREV.update(t=now, tot=t2, idle=i2, pct=pct)
+        return pct
 
 
 def meminfo():
@@ -504,7 +548,29 @@ def check_services():
     return [{"name": n, "state": states[i] if i < len(states) else "unknown"} for i, n in enumerate(SERVICES)]
 
 
-def get_containers():
+_TTL_LOCK = threading.Lock()
+_TTL_CACHE = {}
+
+
+def ttl_cached(key, ttl, fn, fresh=False):
+    """perf: tiny in-process cache for subprocess-heavy read endpoints (vitals, docker ps)."""
+    now = time.monotonic()
+    if not fresh:
+        with _TTL_LOCK:
+            hit = _TTL_CACHE.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+    val = fn()
+    with _TTL_LOCK:
+        _TTL_CACHE[key] = (time.monotonic(), val)
+    return val
+
+
+def get_containers(fresh=False):
+    return [dict(c) for c in ttl_cached("containers", 4, _get_containers_raw, fresh)]
+
+
+def _get_containers_raw():
     rc, out, err = run(["docker", "ps", "-a", "--format", "{{json .}}"], 15)
     if rc != 0:
         raise RuntimeError("docker ps failed: " + err.strip()[:200])
@@ -549,7 +615,7 @@ def restart_container(name):
     rc, out, err = run(["docker", "restart", "-t", "20", name], 120)
     if rc != 0:
         raise RuntimeError("docker restart failed: " + err.strip()[:200])
-    status = next((c for c in get_containers() if c["name"] == name), {})
+    status = next((c for c in get_containers(fresh=True) if c["name"] == name), {})
     return {"name": name, "restarted": True, "seconds": round(time.time() - t0, 1),
             "status": status.get("status"), "state": status.get("state")}
 
@@ -3889,6 +3955,9 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascr
                 ".webmanifest": "application/manifest+json", ".json": "application/json"}
 
 
+_STATIC_CACHE = {}   # perf: path -> ((path, mtime_ns, size), raw bytes, gzip bytes); auto-refreshes when a file changes
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Gabriel/" + VERSION
     protocol_version = "HTTP/1.0"
@@ -3902,10 +3971,19 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001
             pass
 
+    def _gzip_ok(self, n):
+        return n > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+
     def _json(self, obj, code=200, extra=None):
         body = json.dumps(obj, default=str).encode()
+        gz = self._gzip_ok(len(body))
+        if gz:
+            body = gzip.compress(body, 5)
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items():
@@ -3928,12 +4006,34 @@ class Handler(BaseHTTPRequestHandler):
         ext = os.path.splitext(name)[1]
         if ext not in STATIC_TYPES or not os.path.isfile(full):
             return self._json({"error": "not found"}, 404)
-        with open(full, "rb") as f:
-            data = f.read()
+        st = os.stat(full)
+        key = (full, st.st_mtime_ns, st.st_size)
+        hit = _STATIC_CACHE.get(full)
+        if not hit or hit[0] != key:
+            with open(full, "rb") as f:
+                raw = f.read()
+            gzd = gzip.compress(raw, 6) if ext in (".html", ".js", ".css", ".webmanifest", ".json", ".svg") and len(raw) > 1024 else None
+            hit = (key, raw, gzd)
+            _STATIC_CACHE[full] = hit
+        _, data, gzd = hit
+        use_gz = gzd is not None and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+        if use_gz:
+            data = gzd
+        versioned = "v=" in (urlparse(self.path).query or "")
+        if ext in (".html", ".webmanifest"):
+            cc = "no-cache"
+        elif ext in (".js", ".css"):
+            cc = "public, max-age=86400" if versioned else "no-cache"
+        else:
+            cc = "public, max-age=86400"
         self.send_response(200)
         self.send_header("Content-Type", STATIC_TYPES[ext])
+        if use_gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache" if ext in (".html", ".js", ".css", ".webmanifest") else "max-age=86400")
+        self.send_header("Cache-Control", cc)
+        self.send_header("Last-Modified", time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(st.st_mtime)))
         self.end_headers()
         self.wfile.write(data)
 
@@ -3948,7 +4048,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/health":
                     return self._json(health())
                 if p == "/api/vitals":
-                    return self._json({"vitals": get_pi_vitals(), "services": check_services()})
+                    return self._json(ttl_cached("vitals", 4, lambda: {"vitals": get_pi_vitals(), "services": check_services()}))
                 if p == "/api/containers":
                     return self._json({"containers": get_containers()})
                 m = re.match(r"^/api/containers/([^/]+)/logs$", p)
@@ -4318,6 +4418,7 @@ def main():
     init_v21()
     init_v22()
     init_v23()
+    db_maintain()
     match_skill("warm up the skills router")   # compile trigger patterns before the first chat
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
