@@ -791,3 +791,27 @@ img{-webkit-user-drag:none}
   .panels:not(.masonry)>.panel:nth-child(4){grid-column:3;grid-row:2}
 }
 @media (prefers-reduced-motion:reduce){.view.enter,.sheet,.sheet.threads{animation:none!important;transition:none!important}}
+
+
+/* ======================= v2.3.5: iOS Home Screen (standalone) fixes ======================= */
+/* 1) the shell is pinned edge to edge; a pixel height is used only while the keyboard is open */
+html,body{height:100%;min-height:100%}
+#app{top:0;bottom:0;height:auto}
+body.kb #app{bottom:auto;height:var(--app-h)}
+/* 2) crisp bars: they never overlap scrolling content, so no backdrop blur (it softened text on iOS) */
+.topbar{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}
+.tabbar,body.rail.kb .tabbar{background:#0e0e11;-webkit-backdrop-filter:none;backdrop-filter:none}
+.tabbar{padding-bottom:calc(var(--sb) + 6px)}
+@media (min-width:768px) and (min-height:481px){.tabbar,body.rail.kb .tabbar{padding-bottom:calc(var(--sb) + 12px)}}
+/* 3) iOS 26/27 draws a progressive blur ~40pt below the status bar in installed web apps. A fixed, full-width element
+   with a background on the top edge makes WebKit fill the status bar with a solid colour instead; it paints nothing
+   itself (background clipped to text) and ignores taps. Only shown in an installed app on iOS/iPadOS. */
+.edge-strip{display:none;position:fixed;top:0;left:0;right:0;height:max(var(--st),11px);background:var(--bg);-webkit-background-clip:text;background-clip:text;color:transparent;pointer-events:none;z-index:60}
+@supports (-webkit-touch-callout:none){
+  @media (display-mode:standalone),(display-mode:fullscreen){.edge-strip{display:block}}
+  html.standalone .edge-strip{display:block}
+}
+/* extra breathing room so the title sits fully below the status-bar zone in the installed app */
+@media (display-mode:standalone) and (orientation:portrait){.topbar{padding-top:calc(var(--st) + 16px)}}
+html.standalone .topbar{padding-top:calc(var(--st) + 16px)}
+@media (orientation:landscape){html.standalone .topbar{padding-top:calc(var(--st) + 6px)}}

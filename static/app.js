@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.3.4";
+  var APP_VERSION = "2.3.5";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -30,14 +30,49 @@
   var ICON_BOLT = svg('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>');
 
   // ---------- keyboard-safe layout for iOS Safari
-  var vv = window.visualViewport;
+  // v2.3.5: #app is pinned edge to edge (top/bottom 0) and only switches to an explicit pixel height while the
+  // on-screen keyboard is really open. iOS Home Screen apps can report a short visualViewport at rest.
+  var vv = window.visualViewport, rootEl = document.documentElement;
+  var isStandalone = window.navigator.standalone === true || !!(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  rootEl.classList.toggle("standalone", isStandalone);
+  function insetPx(side) {
+    var p = document.createElement("div");
+    p.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-" + side + ",0px)";
+    document.body.appendChild(p);
+    var v = parseFloat(getComputedStyle(p).paddingTop) || 0;
+    p.parentNode.removeChild(p);
+    return v;
+  }
+  // iOS 26.5+/27 Home Screen apps (WebKit bug 301994): the web view stops ~62px above the physical screen bottom and
+  // the system paints that strip, home indicator included. The reported bottom safe-area inset would then add a second
+  // band of dead space under the tab bar, so drop it in that case only. Everywhere else nothing changes.
+  var lastGapKey = "";
+  function fixStandaloneGap() {
+    var iw = window.innerWidth, ih = window.innerHeight, sw = screen.width, sh = screen.height;
+    var key = iw + "x" + ih + ":" + sw + "x" + sh;
+    if (key === lastGapKey) return;
+    lastGapKey = key;
+    rootEl.style.removeProperty("--sb");
+    var portrait = ih >= iw;
+    var phys = portrait ? Math.max(sw, sh) : Math.min(sw, sh);
+    var gap = Math.round(phys - ih), st = insetPx("top"), sb = insetPx("bottom");
+    var lift = isStandalone && st > 0 && sb > 0 && gap >= 20 && gap < 200;
+    rootEl.classList.toggle("ios-gap", lift);
+    if (lift) rootEl.style.setProperty("--sb", "0px");
+    var dn = document.getElementById("displayNote");
+    if (dn) dn.textContent = "Display: screen " + sw + "×" + sh + " · view " + iw + "×" + ih + " · safe area " + Math.round(st) + "/" + Math.round(sb) + (isStandalone ? " · Home Screen app" : " · browser") + (lift ? " · iOS bottom-gap fix on" : "");
+  }
   function fit() {
-    var h = vv ? vv.height : window.innerHeight;
-    document.documentElement.style.setProperty("--app-h", h + "px");
-    var app = $("#app");
-    app.style.transform = vv && vv.offsetTop ? "translateY(" + vv.offsetTop + "px)" : "";
     var kb = vv ? (window.innerHeight - vv.height > 120) : false;
-    document.body.classList.toggle("kb", kb && document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName));
+    var typing = !!(document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName));
+    var kbOpen = kb && typing;
+    var h = kbOpen ? vv.height : window.innerHeight;
+    rootEl.style.setProperty("--app-h", Math.round(h) + "px");
+    var app = $("#app");
+    var off = kbOpen && vv && vv.offsetTop > 0 ? Math.round(vv.offsetTop) : 0;
+    app.style.transform = off ? "translateY(" + off + "px)" : "";
+    document.body.classList.toggle("kb", kbOpen);
+    fixStandaloneGap();
     // v2.3.4: keep the newest message in view while the on-screen keyboard opens
     if (kb && state.tab === "chat" && document.activeElement && document.activeElement.id === "input" && stick) { var cs = $("#chatScroll"); if (cs) cs.scrollTop = cs.scrollHeight; }
   }
@@ -45,6 +80,7 @@
   function fitSoon() { if (!fitRaf) fitRaf = requestAnimationFrame(function () { fitRaf = 0; fit(); }); }
   if (vv) { vv.addEventListener("resize", fitSoon); vv.addEventListener("scroll", fitSoon); }
   window.addEventListener("resize", fitSoon);
+  window.addEventListener("orientationchange", function () { setTimeout(fit, 250); });
   document.addEventListener("focusin", function () { setTimeout(fit, 50); });
   document.addEventListener("focusout", function () { setTimeout(fit, 80); });
   fit();
