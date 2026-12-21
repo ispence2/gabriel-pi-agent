@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.3.5";
+  var APP_VERSION = "2.3.6";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -441,7 +441,7 @@
   input.addEventListener("input", autosize);
   input.addEventListener("paste", function () { setTimeout(autosize, 0); setTimeout(autosize, 60); });
   input.addEventListener("keydown", function (e) {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && window.matchMedia("(hover: hover)").matches) { e.preventDefault(); send(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (state.busy) return; send(); }
   });
   $("#composer").addEventListener("submit", function (e) { e.preventDefault(); if (state.busy) stop(); else send(); });
   sendBtn.addEventListener("pointerdown", function (e) { if (document.activeElement === input) e.preventDefault(); });  // keep the iOS keyboard open
@@ -455,12 +455,21 @@
     refreshMsgActions();
   }
   function stop() { if (state.ctrl) state.ctrl.abort(); }
+  // v2.3.6: on phones/tablets the on-screen keyboard drops after sending so the full UI (tab bar included) comes back.
+  // Desktop hardware keyboards keep focus in the box for fast follow-ups.
+  function dropKeyboard() {
+    var touch = document.body.classList.contains("kb") || window.matchMedia("(pointer: coarse)").matches || (navigator.maxTouchPoints > 0 && !window.matchMedia("(hover: hover)").matches);
+    if (!touch || document.activeElement !== input) return;
+    input.blur();
+    fit(); setTimeout(fit, 120); setTimeout(fit, 400);
+  }
   function send(text, retryAtts) {
     var atts = retryAtts ? retryAtts.map(function (id) { return { id: id }; }) : state.attachments.filter(function (a) { return a.id && !a.error; });
     if (state.attachments.some(function (a) { return a.uploading; }) && !retryAtts) return toast("Still uploading — one moment");
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     input.value = ""; autosize();
+    dropKeyboard();
     var shownAtts = retryAtts ? [] : state.attachments.filter(function (a) { return a.id && !a.error; });
     if (!retryAtts) { state.attachments.forEach(function (a) { if (a.localUrl) try { URL.revokeObjectURL(a.localUrl); } catch (x) {} }); state.attachments = []; renderAttachTray(); }
     $("#chatEmpty").classList.add("hidden");
@@ -943,6 +952,7 @@
     $$("#filesSeg button").forEach(function (b) { b.classList.toggle("on", b.dataset.sub === sub); });
     $("#files-browse").classList.toggle("hidden", sub !== "browse");
     $("#files-maid").classList.toggle("hidden", sub !== "maid");
+    if (mp.last) renderMaidLive(mp.last);
     loadFilesTab();
   }
   $("#filesSeg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) setFilesSub(b.dataset.sub); });
@@ -958,11 +968,11 @@
       j.crumbs.forEach(function (c) { acc.push(c); crumbs += '<span class="sep">/</span><button data-path="' + esc(acc.join("/")) + '">' + esc(c) + "</button>"; });
       $("#crumbs").innerHTML = crumbs;
       var inHopper = root === "usb-files" && (fx.path === "Downloads" || fx.path.indexOf("Downloads/") === 0);
-      $("#fileActions").classList.toggle("hidden", !fx.writable);
-      $("#uploadHereBtn").classList.toggle("hidden", inHopper);
-      $("#filesNote").textContent = !fx.writable ? "Lore Bibles is read-only. Tap a folder to open it, or a file to preview it."
-        : inHopper ? "This is the Downloads hopper. Drop to Downloads saves here and Maid Bot sorts it automatically. Existing files are never overwritten."
-        : "Drop to Downloads puts files in the Downloads hopper for Maid Bot to sort. Upload here saves into this folder instead. Existing files are never overwritten.";
+      $("#mkdirBtn").classList.toggle("hidden", !fx.writable);
+      $("#fileActions").classList.toggle("two", !fx.writable);
+      $("#filesNote").textContent = !fx.writable ? "Lore Bibles is read-only. Tap a folder to open it, or a file to preview it. Sorter and Manual Upload save to USB Files."
+        : inHopper ? "This is the Downloads hopper. Files here (from Sorter, FileZilla or ~/Downloads) get sorted by Maid Bot automatically. Existing files are never overwritten."
+        : "Sorter drops files into Downloads for Maid Bot to sort automatically. Manual Upload lets you choose the exact folder. Existing files are never overwritten.";
       var rows = "";
       if (j.parent !== null) rows += '<button class="row file link up" data-path="' + esc(j.parent) + '"><span class="f-ic">' + svg('<path d="m15 18-6-6 6-6"/>') + '</span><div class="row-main"><div class="row-l">Back</div></div></button>';
       rows += j.entries.map(function (e) {
@@ -1007,11 +1017,14 @@
     if (fx.busy) return toast("An upload is already running");
     fx.target = target; $("#fileInput").value = ""; $("#fileInput").click();
   }
-  $("#uploadHereBtn").addEventListener("click", function () { startUpload({ root: fx.root, path: fx.path, label: ROOT_LABEL[fx.root] + (fx.path ? "/" + fx.path : "") }); });
+  $("#uploadHereBtn").addEventListener("click", function () { openMup(); });
   $("#uploadHopperBtn").addEventListener("click", function () { startUpload({ root: "usb-files", path: "Downloads", label: "Downloads", inbox: true }); });
   $("#fileInput").addEventListener("change", function (e) {
     var files = Array.prototype.slice.call(e.target.files || []), target = fx.target;
     if (!files.length || !target) return;
+    runUploads(files, target);
+  });
+  function runUploads(files, target) {
     fx.busy = true; $("#uploadProg").classList.remove("hidden"); $("#upFill").style.width = "1%"; $("#upPct").textContent = "0%";
     var done = [], renamed = 0, i = 0;
     function next() {
@@ -1022,8 +1035,12 @@
     next().then(function () {
       toast("Uploaded " + done.length + " file" + (done.length === 1 ? "" : "s") + " to " + target.label + (renamed ? " (" + renamed + " renamed to avoid overwriting)" : "") + (target.inbox ? " · Maid Bot will sort it" : ""));
     }).catch(function (err) { toast("Upload failed: " + err.message); })
-      .then(function () { fx.busy = false; $("#uploadProg").classList.add("hidden"); if (fx.sub === "browse") loadFiles(fx.root, fx.path); });
-  });
+      .then(function () {
+        fx.busy = false; $("#uploadProg").classList.add("hidden");
+        if (target.inbox) maidKick();   // Sorter: watch Maid Bot pick it up
+        if (fx.sub === "browse") { if (target.go) loadFiles(target.root, target.path); else loadFiles(fx.root, fx.path); }
+      });
+  }
   $("#mkdirBtn").addEventListener("click", function () {
     var name = prompt("New folder name in " + ROOT_LABEL[fx.root] + (fx.path ? "/" + fx.path : "") + ":");
     if (!name || !name.trim()) return;
@@ -1033,7 +1050,11 @@
   });
 
   function loadMaid() {
-    return api("/api/maidbot").then(function (mb) {
+    return api("/api/maidbot").then(renderMaid).catch(function (e) { $("#maidCard").innerHTML = '<div class="row"><span class="muted">Couldn\'t read Maid Bot: ' + esc(e.message) + "</span></div>"; });
+  }
+  function renderMaid(mb) {
+      mp.last = mb;
+      renderMaidLive(mb);
       var on = mb.active === "active";
       $("#maidCounts").textContent = on ? "Running" : (mb.active || "unknown");
       $("#maidStats").innerHTML =
@@ -1044,10 +1065,136 @@
         (mb.recent.length ? mb.recent.slice(0, 15).map(function (x) {
           return '<div class="row"><div class="row-main"><div class="row-l feed-file">' + esc(x.file) + '</div><div class="row-sub">' + esc(x.time.slice(5, 16)) + " → " + esc(x.dest.replace("/mnt/usbdata/", "").replace(/\/[^/]+$/, "/")) + " · " + esc(x.method) + "</div></div></div>";
         }).join("") : '<div class="row"><span class="muted">Nothing sorted yet.</span></div>');
-    }).catch(function (e) { $("#maidCard").innerHTML = '<div class="row"><span class="muted">Couldn\'t read Maid Bot: ' + esc(e.message) + "</span></div>"; });
   }
   $("#maidUploadBtn").addEventListener("click", function () { startUpload({ root: "usb-files", path: "Downloads", label: "Downloads", inbox: true }); });
   $("#maidBrowseHopper").addEventListener("click", function () { fx.root = "usb-files"; fx.path = "Downloads"; setFilesSub("browse"); });
+
+  // ---------- v2.3.6: live Maid Bot status bar (what it's sorting and where to) + smart polling on the Files tab
+  var mp = { timer: 0, kickUntil: 0, kickAt: 0, last: null, lastDoneKey: "" };
+  var HOPPER_RE = /^(Downloads|Inbox|taildrop)(\/|$)/;
+  function maidWaiting(mb) { return (mb.downloads_count || 0) + (mb.inbox_count || 0) + (mb.taildrop_count || 0); }
+  function maidSorting(mb) { var ls = mb && mb.live_status; return !!(ls && ls.state === "sorting" && mb.active === "active"); }
+  function relAgo(sec) {
+    if (!sec) return "";
+    var s = Math.max(0, Math.round(Date.now() / 1000 - sec));
+    return s < 45 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : new Date(sec * 1000).toLocaleDateString();
+  }
+  function lastDone(mb) {
+    var ld = mb.live_status && mb.live_status.last_done;
+    if (ld && ld.file) return ld;
+    var r = mb.recent && mb.recent[0];   // older Maid Bot builds: fall back to the sort log
+    if (!r) return null;
+    var dest = String(r.dest || "").replace("/mnt/usbdata/files/", "").replace("/mnt/usbdata/", "").replace(/\/[^/]+$/, "");
+    var t = Date.parse(String(r.time || "").replace(" ", "T"));
+    return { file: String(r.file || "").split("/").pop(), destination: dest, at: isNaN(t) ? 0 : t / 1000 };
+  }
+  function renderMaidLive(mb) {
+    var el = $("#maidLive"); if (!el || !mb) return;
+    // hopper counts include folders and files Maid Bot can't sort, so they only mean "about to sort" right after a Sorter upload
+    var ls0 = mb.live_status || {};
+    // the Sorter upload has been handled once Maid Bot is idle again with a sort finished after it
+    if (mp.kickUntil && ls0.state === "idle" && ls0.last_done && ls0.last_done.at && ls0.last_done.at * 1000 >= mp.kickAt) mp.kickUntil = 0;
+    var ls = ls0, on = mb.active === "active", sorting = maidSorting(mb), kicked = Date.now() < mp.kickUntil, w = kicked ? maidWaiting(mb) : 0, l, s, cls;
+    if (sorting) {
+      var moving = ls.stage === "moving" && ls.destination;
+      cls = "sorting";
+      l = "<span>" + (moving ? "Sorting" : "Classifying") + "</span><b>" + esc(ls.file || "a file") + "</b>" + (moving ? "" : "<span>…</span>");
+      s = moving ? esc(ls.source || "hopper") + " → " + esc(ls.destination) : "Choosing a folder · from " + esc(ls.source || "hopper");
+      if (w > 1) s += " · " + (w - 1) + " more in the hopper";
+      el.title = (ls.file || "") + (moving ? " → " + ls.destination : "");
+    } else if (!on) {
+      cls = "stopped"; l = '<span class="solo">Maid Bot is ' + esc(mb.active || "not running") + "</span>"; s = "Files wait in Downloads until it runs again";
+      el.title = "";
+    } else {
+      var ld = lastDone(mb);
+      cls = w ? "queued" : "idle";
+      l = w ? '<span class="solo">Up next · ' + w + " file" + (w === 1 ? "" : "s") + " in the hopper</span>" : ld ? "<span>Idle · Last sorted</span><b>" + esc(ld.file) + "</b>" : '<span class="solo">Idle · Watching Downloads, Inbox &amp; Taildrop</span>';
+      s = w ? "Maid Bot sorts new files within about 10 seconds" : ld ? "→ " + esc(ld.destination || "sorted") + (ld.at ? " · " + relAgo(ld.at) : "") : "Drop files with Sorter and they're filed automatically";
+      el.title = ld ? ld.file + " → " + (ld.destination || "") : "";
+    }
+    el.className = "maid-live " + cls;
+    $("#maidLiveL").innerHTML = l; $("#maidLiveS").innerHTML = s;
+    el.classList.toggle("hidden", !(fx.sub === "maid" || sorting || w > 0));
+    // a sort finished while looking at a hopper folder: refresh the list so the file disappears
+    var ldk = ls.last_done ? (ls.last_done.file + "|" + ls.last_done.at) : "";
+    if (ldk && mp.lastDoneKey && ldk !== mp.lastDoneKey && fx.sub === "browse" && fx.root === "usb-files" && HOPPER_RE.test(fx.path) && !fx.busy) loadFiles(fx.root, fx.path);
+    if (ldk) mp.lastDoneKey = ldk;
+  }
+  function scheduleMaid(ms) {
+    clearTimeout(mp.timer); mp.timer = 0;
+    if (state.tab !== "files") return;
+    mp.timer = setTimeout(pollMaid, ms);
+  }
+  function pollMaid() {
+    mp.timer = 0;
+    if (state.tab !== "files") return;
+    if (document.hidden) return scheduleMaid(5000);
+    api("/api/maidbot").then(function (mb) {
+      if (state.tab !== "files") return;
+      renderMaid(mb);
+      var fast = maidSorting(mb) || Date.now() < mp.kickUntil;
+      scheduleMaid(fast ? 2000 : 10000);
+    }).catch(function () { scheduleMaid(15000); });
+  }
+  function maidKick() { mp.kickAt = Date.now() - 2000; mp.kickUntil = Date.now() + 45000; scheduleMaid(400); }
+
+  // ---------- v2.3.6: Manual Upload — choose the destination folder, then the files
+  var mup = { path: "", files: [], seq: 0 };
+  function mupLabel(p) { return "USB Files" + (p ? " / " + p.split("/").join(" / ") : ""); }
+  function openMup() {
+    if (fx.busy) return toast("An upload is already running");
+    mup.files = []; $("#mupInput").value = "";
+    mup.path = fx.root === "usb-files" ? fx.path : "";
+    if ($("#mupSheet").classList.contains("hidden")) rememberFocus();
+    $("#mupSheet").classList.remove("hidden"); $("#mupBackdrop").classList.remove("hidden");
+    renderMupFiles(); loadMupFolder(mup.path); focusDialog($("#mupSheet"));
+  }
+  function closeMup() {
+    if ($("#mupSheet").classList.contains("hidden")) return;
+    $("#mupSheet").classList.add("hidden"); $("#mupBackdrop").classList.add("hidden"); restoreFocus();
+  }
+  function loadMupFolder(path) {
+    var seq = ++mup.seq;
+    $("#mupFolders").innerHTML = '<div class="row"><span class="muted">Loading folders…</span></div>';
+    return api("/api/files?root=usb-files&path=" + encodeURIComponent(path || "")).then(function (j) {
+      if (seq !== mup.seq) return;
+      mup.path = j.path || "";
+      var crumbs = '<button type="button" data-path="">USB Files</button>', acc = [];
+      j.crumbs.forEach(function (c) { acc.push(c); crumbs += '<span class="sep">/</span><button type="button" data-path="' + esc(acc.join("/")) + '">' + esc(c) + "</button>"; });
+      $("#mupCrumbs").innerHTML = crumbs;
+      var rows = "", dirs = j.entries.filter(function (e) { return e.is_dir; });
+      if (j.parent !== null) rows += '<button type="button" class="row file link up" data-path="' + esc(j.parent) + '"><span class="f-ic">' + svg('<path d="m15 18-6-6 6-6"/>') + '</span><div class="row-main"><div class="row-l">Up one level</div></div></button>';
+      rows += dirs.map(function (e) {
+        var rel = (j.path ? j.path + "/" : "") + e.name;
+        return '<button type="button" class="row file link" data-path="' + esc(rel) + '"><span class="f-ic dir">' + svg(FILE_ICON.dir) + '</span><div class="row-main"><div class="row-l" title="' + esc(e.name) + '">' + esc(e.name) + '</div><div class="row-sub">' + (e.items == null ? "Folder" : e.items + " item" + (e.items === 1 ? "" : "s")) + "</div></div>" + CHEV_R + "</button>";
+      }).join("");
+      if (!dirs.length) rows += '<div class="row"><span class="muted">No subfolders here. Files go straight into this folder.</span></div>';
+      $("#mupFolders").innerHTML = rows;
+      renderMupFiles();
+    }).catch(function (e) { if (seq !== mup.seq) return; $("#mupFolders").innerHTML = '<div class="row"><span class="muted">Couldn\'t load folders: ' + esc(e.message) + "</span></div>"; });
+  }
+  function renderMupFiles() {
+    var n = mup.files.length;
+    $("#mupDest").textContent = mupLabel(mup.path);
+    $("#mupHint").classList.toggle("hidden", !HOPPER_RE.test(mup.path));
+    $("#mupFiles").textContent = n ? n + " file" + (n === 1 ? "" : "s") + ": " + mup.files.slice(0, 3).map(function (f) { return f.name; }).join(", ") + (n > 3 ? " +" + (n - 3) + " more" : "") : "No files chosen yet";
+    $("#mupFiles").title = mup.files.map(function (f) { return f.name; }).join("\n");
+    $("#mupGo").disabled = !n;
+    $("#mupGo").textContent = n ? "Upload " + n + " file" + (n === 1 ? "" : "s") : "Upload";
+    $("#mupPick").textContent = n ? "Change files" : "Choose files";
+  }
+  $("#mupCrumbs").addEventListener("click", function (e) { var b = e.target.closest("button[data-path]"); if (b) loadMupFolder(b.dataset.path); });
+  $("#mupFolders").addEventListener("click", function (e) { var b = e.target.closest("button[data-path]"); if (b) { loadMupFolder(b.dataset.path); $("#mupBody").scrollTop = 0; } });
+  $("#mupPick").addEventListener("click", function () { $("#mupInput").value = ""; $("#mupInput").click(); });
+  $("#mupInput").addEventListener("change", function (e) { var f = Array.prototype.slice.call(e.target.files || []); if (f.length) { mup.files = f; renderMupFiles(); } });
+  $("#mupGo").addEventListener("click", function () {
+    if (!mup.files.length || fx.busy) return;
+    var files = mup.files.slice(), p = mup.path;
+    closeMup();
+    runUploads(files, { root: "usb-files", path: p, label: mupLabel(p), inbox: HOPPER_RE.test(p), go: true });
+  });
+  $("#mupClose").addEventListener("click", closeMup);
+  $("#mupBackdrop").addEventListener("click", closeMup);
 
 
   // ---------- v2.1: brain mode pill (Local / Turbo) in the Chat header
@@ -1295,6 +1442,7 @@
       if (!$("#lightbox").classList.contains("hidden")) { closeLightbox(); return; }
       if (state.threadsOpen && thr.editing !== null && document.activeElement && document.activeElement.closest(".thr-edit")) { thr.editing = null; renderThreads(); return; }
       if (state.threadsOpen) { closeThreads(); return; }
+      if (!$("#mupSheet").classList.contains("hidden")) { closeMup(); return; }
       if (!$("#sheet").classList.contains("hidden")) { closeSheet(); return; }
       if (state.tab === "settings") { setTab(state.prevTab || "chat"); return; }
       return;
@@ -1376,6 +1524,9 @@
   }
   var _setTabOrig = setTab;
   setTab = function (t) { _setTabOrig(t); if (state.tab === "chat") updateThreadLabel(); };
+  // v2.3.6: Maid Bot live status polls only while the Files tab is open
+  var _setTabMaid = setTab;
+  setTab = function (t) { _setTabMaid(t); if (state.tab === "files") scheduleMaid(fx.sub === "maid" ? 2000 : 500); else { clearTimeout(mp.timer); mp.timer = 0; } };
 
   // ---------- attachments tray
   function renderAttachTray() {
@@ -1626,7 +1777,7 @@
       }
       sheet.addEventListener("touchend", end); sheet.addEventListener("touchcancel", end);
     }
-    wire($("#sheet"), closeSheet); wire($("#threadsSheet"), closeThreads);
+    wire($("#sheet"), closeSheet); wire($("#threadsSheet"), closeThreads); wire($("#mupSheet"), closeMup);
   })();
 
   // ---------- boot

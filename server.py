@@ -39,7 +39,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "2.3.5"
+VERSION = "2.3.6"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -51,6 +51,8 @@ DEVICE = os.environ.get("GABRIEL_DEVICE_NAME", "BlackPi2")
 USB = os.environ.get("GABRIEL_USB_DIR", "/mnt/usbdata").rstrip("/")
 BROWSE_ROOTS = (USB + "/files", USB + "/media")
 MAID_LOG = USB + "/files/maid-bot.log"
+MAID_STATUS = USB + "/files/.maid-bot-status.json"   # v2.3.6: live status written atomically by Maid Bot
+MAID_STATUS_STALE = 120
 MAID_DIRS = {"inbox": USB + "/files/Inbox", "taildrop": USB + "/files/taildrop",
              "downloads": USB + "/files/Downloads"}   # Downloads = universal hopper
 SERVICES = ["gabriel", "ollama", "maid-bot", "taildrop-usb", "docker", "tailscaled"]
@@ -648,6 +650,48 @@ def maid_recent(n=20):
     return rows[-n:][::-1]
 
 
+def maid_live_status():
+    """Read Maid Bot's live status file safely. A 'sorting' state not refreshed for MAID_STATUS_STALE seconds is
+    reported as idle (stale) so a crash mid-sort never leaves the UI spinning."""
+    base = {"state": "unknown", "file": "", "source": "", "stage": "", "destination": "",
+            "started_at": None, "updated_at": None, "last_done": None, "stale": False}
+    try:
+        if os.path.getsize(MAID_STATUS) > 65536:
+            return base
+        with open(MAID_STATUS, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return base
+    if not isinstance(raw, dict):
+        return base
+    out = dict(base)
+    for k in ("state", "file", "source", "stage", "destination"):
+        v = raw.get(k)
+        out[k] = str(v)[:300] if v is not None else ""
+    for k in ("started_at", "updated_at"):
+        v = raw.get(k)
+        out[k] = float(v) if isinstance(v, (int, float)) else None
+    ld = raw.get("last_done")
+    if isinstance(ld, dict) and ld.get("file"):
+        out["last_done"] = {"file": str(ld.get("file"))[:300], "destination": str(ld.get("destination") or "")[:300],
+                            "at": float(ld["at"]) if isinstance(ld.get("at"), (int, float)) else None}
+    if out["state"] not in ("sorting", "idle"):
+        out["state"] = "unknown"
+    if out["state"] == "sorting" and (out["updated_at"] is None or time.time() - out["updated_at"] > MAID_STATUS_STALE):
+        out.update({"state": "idle", "file": "", "source": "", "stage": "", "destination": "", "stale": True})
+    return out
+
+
+def maid_live_line(ls):
+    ls = ls or {}
+    if ls.get("state") == "sorting":
+        if ls.get("stage") == "moving" and ls.get("destination"):
+            return "sorting %s -> %s" % (ls.get("file"), ls.get("destination"))
+        return "classifying %s (from %s)" % (ls.get("file"), ls.get("source") or "hopper")
+    ld = ls.get("last_done") or {}
+    return "idle" + (" (last sorted %s -> %s)" % (ld.get("file"), ld.get("destination")) if ld.get("file") else "")
+
+
 def get_maid_bot_status():
     rc, out, _ = run(["systemctl", "show", "maid-bot", "-p", "ActiveState", "-p", "SubState",
                       "-p", "ActiveEnterTimestamp", "-p", "MainPID", "-p", "NRestarts"], 5)
@@ -658,7 +702,7 @@ def get_maid_bot_status():
             "restarts": props.get("NRestarts"),
             "downloads_count": _count_files(MAID_DIRS["downloads"]),
             "inbox_count": _count_files(MAID_DIRS["inbox"]), "taildrop_count": _count_files(MAID_DIRS["taildrop"]),
-            "log_tail": tail, "recent": maid_recent(15)}
+            "log_tail": tail, "recent": maid_recent(15), "live_status": maid_live_status()}
 
 
 def _resolve_usb(path):
@@ -1197,8 +1241,8 @@ def compact_kv(r):
         return "apps: %d of %d healthy\n" % (d["up"], d["total"]) + "\n".join(
             "%s (%s): %s" % (a["name"], a["desc"], "up" if a["healthy"] else "DOWN (" + a["main"]["status"] + ")") for a in d["apps"])
     if n == "get_maid_bot_status":
-        return "maid_bot: %s, downloads hopper waiting %s, inbox waiting %s, taildrop waiting %s\nrecently sorted:\n%s" % (
-            d["active"], d.get("downloads_count"), d["inbox_count"], d["taildrop_count"],
+        return "maid_bot: %s, %s, downloads hopper waiting %s, inbox waiting %s, taildrop waiting %s\nrecently sorted:\n%s" % (
+            d["active"], maid_live_line(d.get("live_status")), d.get("downloads_count"), d["inbox_count"], d["taildrop_count"],
             "\n".join("%s %s -> %s" % (x["time"][11:16], x["file"], x["dest"].replace("/mnt/usbdata/", "")) for x in d["recent"][:5]) or "nothing yet")
     txt = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", r.get("summary") or "").replace("**", "")
     return txt[:1500]
@@ -1247,7 +1291,7 @@ def summarize(r):
     if n == "get_maid_bot_status":
         rec = "\n".join("- %s: %s -> %s" % (x["time"][11:16], x["file"], x["dest"].replace("/mnt/usbdata/", ""))
                         for x in d["recent"][:5]) or "- nothing sorted yet"
-        return ("**Maid Bot:** %s (%s) since %s\n- Downloads hopper: %s file(s) waiting, Inbox: %s file(s) waiting, Taildrop: %s file(s) waiting\n\n"
+        return ("**Maid Bot:** %s (%s) since %s\n- Right now: " + maid_live_line(d.get("live_status")) + "\n- Downloads hopper: %s file(s) waiting, Inbox: %s file(s) waiting, Taildrop: %s file(s) waiting\n\n"
                 "**Recently sorted**\n%s" % (d["active"], d["sub"], d["since"], d.get("downloads_count"), d["inbox_count"], d["taildrop_count"], rec))
     if n == "browse_usb_files":
         rows = "\n".join(("- **%s/**" % e["name"]) if e["dir"] else ("- %s (%s)" % (e["name"], human(e["size"])))

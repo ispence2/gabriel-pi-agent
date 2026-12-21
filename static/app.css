@@ -815,3 +815,48 @@ body.kb #app{bottom:auto;height:var(--app-h)}
 @media (display-mode:standalone) and (orientation:portrait){.topbar{padding-top:calc(var(--st) + 16px)}}
 html.standalone .topbar{padding-top:calc(var(--st) + 16px)}
 @media (orientation:landscape){html.standalone .topbar{padding-top:calc(var(--st) + 6px)}}
+
+
+/* ======================= v2.3.6: Sorter + Manual Upload, live Maid Bot status ======================= */
+@media (max-width:430px){
+  #fileActions:not(.two){grid-template-columns:1fr 1fr}
+  #fileActions:not(.two) #uploadHopperBtn{grid-column:1/-1}
+}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.gold:disabled{filter:saturate(.5)}
+/* live status bar */
+.maid-live{position:relative;overflow:hidden;display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--elev-1);transition:border-color .2s var(--ease)}
+.maid-live .ml-dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(79,194,138,.15)}
+.maid-live .ml-main{flex:1;min-width:0}
+.maid-live .ml-l{display:flex;align-items:baseline;gap:.32em;min-width:0;font-size:14.5px;font-weight:600;line-height:1.3;color:var(--text);white-space:nowrap}
+.maid-live .ml-l>span{flex:none}
+.maid-live .ml-l>span.solo,.maid-live .ml-l>b{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.maid-live .ml-l b{font-weight:700}
+.maid-live .ml-s{margin-top:2px;font-size:12.5px;line-height:1.3;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.maid-live.sorting,.maid-live.queued{border-color:var(--gold-line);background:linear-gradient(90deg,rgba(216,180,106,.08),var(--surface) 60%)}
+.maid-live.sorting .ml-l b{color:var(--gold)}
+.maid-live.sorting .ml-dot,.maid-live.queued .ml-dot{background:var(--gold);box-shadow:none;animation:mlPulse 1.2s ease-in-out infinite}
+.maid-live.sorting::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:40%;background:linear-gradient(90deg,transparent,var(--gold),transparent);animation:mlScan 1.4s linear infinite;pointer-events:none}
+.maid-live.stopped .ml-dot{background:var(--bad);box-shadow:none}
+@keyframes mlPulse{0%,100%{box-shadow:0 0 0 0 rgba(216,180,106,.55)}50%{box-shadow:0 0 0 6px rgba(216,180,106,0)}}
+@keyframes mlScan{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+@media (prefers-reduced-motion:reduce){.maid-live .ml-dot,.maid-live.sorting::after{animation:none!important}}
+/* Manual Upload sheet */
+.sheet.mup{padding-bottom:0}
+.sheet.mup .mup-body{flex:1;min-height:0;overflow-y:auto;padding:12px 16px 14px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.mup-label{margin:0 2px 8px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+#mupCrumbs{margin-bottom:10px}
+#mupFolders{margin:0}
+.sheet.mup .mup-foot{flex:none;padding:12px 16px calc(12px + var(--sb));border-top:1px solid var(--line);background:var(--surface)}
+.mup-dest{font-size:14px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mup-dest b{color:var(--gold);font-weight:650}
+.mup-files{margin:3px 0 10px;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-user-select:text;user-select:text}
+.mup-hint{margin:-4px 0 10px;font-size:12.5px;color:var(--warn)}
+.sheet.mup .file-actions{margin:0}
+@media (min-width:768px){
+  .sheet.mup{height:min(76vh,calc(var(--app-h) - var(--st) - var(--sb) - 48px),680px);width:min(560px,calc(100vw - 48px))}
+  .sheet.mup .mup-foot{padding-bottom:14px;border-radius:0 0 20px 20px}
+  #mupFolders{display:block;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  #mupFolders>*{border:0;border-radius:0;box-shadow:none;background:none}
+  #mupFolders>*+*{border-top:1px solid var(--line)}
+}
