@@ -12,7 +12,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
-<link rel="stylesheet" href="/app.css?v=2.3.0">
+<link rel="stylesheet" href="/app.css?v=2.3.1">
 <title>Gabriel</title>
 </head>
 <body>
@@ -65,15 +65,15 @@
     <section class="view scroll" id="view-files">
       <div class="hub-top"><div class="seg seg2" id="filesSeg"><button data-sub="browse" class="on">Browse</button><button data-sub="maid">Maid Bot</button></div></div>
       <div class="pad">
+          <div class="upload-progress hidden" id="uploadProg"><div class="meter-top"><b id="upName"></b><span id="upPct"></span></div><div class="track"><div class="fill" id="upFill"></div></div></div>
         <div id="files-browse">
           <div class="pills" id="fileRoots"><button data-root="usb-files" class="on">USB Files</button><button data-root="media">Media</button><button data-root="lore-bibles">Lore Bibles</button></div>
           <div class="crumbs" id="crumbs"></div>
           <div class="file-actions" id="fileActions">
-            <button class="btn small gold" id="uploadHereBtn"><svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 20h16"/></svg>Upload here</button>
-            <button class="btn small" id="uploadInboxBtn"><svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v7H2v-7Z"/></svg>Send to Inbox</button>
+            <button class="btn small gold" id="uploadHopperBtn"><svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v7H2v-7Z"/></svg>Drop to Downloads</button>
+            <button class="btn small" id="uploadHereBtn"><svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 20h16"/></svg>Upload here</button>
             <button class="btn small ghost" id="mkdirBtn"><svg viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10V19H3z"/><path d="M12 11v5M9.5 13.5h5"/></svg>New folder</button>
           </div>
-          <div class="upload-progress hidden" id="uploadProg"><div class="meter-top"><b id="upName"></b><span id="upPct"></span></div><div class="track"><div class="fill" id="upFill"></div></div></div>
           <div class="card list" id="fileList"></div>
           <div class="foot-note" id="filesNote"></div>
           <input type="file" id="fileInput" multiple hidden>
@@ -81,10 +81,10 @@
         <div id="files-maid" class="hidden">
           <div class="section-h"><span>Maid Bot</span><span class="muted small" id="maidCounts"></span></div>
           <div class="tiles" id="maidStats"></div>
-          <div class="file-actions two"><button class="btn small gold" id="maidUploadBtn">Upload to Inbox</button><button class="btn small" id="maidBrowseInbox">Open Inbox folder</button></div>
+          <div class="file-actions two"><button class="btn small gold" id="maidUploadBtn">Drop to Downloads</button><button class="btn small" id="maidBrowseHopper">Open Downloads</button></div>
           <div class="section-h"><span>Recently sorted</span></div>
           <div class="card list" id="maidCard"></div>
-          <div class="foot-note">Drop files in Inbox (or share them to BlackPi2 with Taildrop) and Maid Bot files them automatically.</div>
+          <div class="foot-note">Downloads is the universal hopper: anything dropped there (from this app, FileZilla, or ~/Downloads) gets sorted by Maid Bot automatically. Inbox and Taildrop are still watched in the background.</div>
         </div>
       </div>
     </section>
@@ -288,7 +288,7 @@
 </div>
 <div class="lightbox hidden" id="lightbox" role="dialog" aria-label="Photo"><img id="lightboxImg" alt=""><button class="btn small" id="lightboxClose">Close</button></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=2.3.0"></script>
+<script src="/app.js?v=2.3.1"></script>
 </body>
 </html>
 

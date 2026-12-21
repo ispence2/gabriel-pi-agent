@@ -894,8 +894,12 @@
       var crumbs = '<button data-path="">' + esc(ROOT_LABEL[root]) + "</button>", acc = [];
       j.crumbs.forEach(function (c) { acc.push(c); crumbs += '<span class="sep">/</span><button data-path="' + esc(acc.join("/")) + '">' + esc(c) + "</button>"; });
       $("#crumbs").innerHTML = crumbs;
+      var inHopper = root === "usb-files" && (fx.path === "Downloads" || fx.path.indexOf("Downloads/") === 0);
       $("#fileActions").classList.toggle("hidden", !fx.writable);
-      $("#filesNote").textContent = fx.writable ? "Upload here saves into this folder. Send to Inbox lets Maid Bot sort it for you. Existing files are never overwritten." : "Lore Bibles is read-only. Tap a folder to open it, or a file to preview it.";
+      $("#uploadHereBtn").classList.toggle("hidden", inHopper);
+      $("#filesNote").textContent = !fx.writable ? "Lore Bibles is read-only. Tap a folder to open it, or a file to preview it."
+        : inHopper ? "This is the Downloads hopper. Drop to Downloads saves here and Maid Bot sorts it automatically. Existing files are never overwritten."
+        : "Drop to Downloads puts files in the Downloads hopper for Maid Bot to sort. Upload here saves into this folder instead. Existing files are never overwritten.";
       var rows = "";
       if (j.parent !== null) rows += '<button class="row file link" data-path="' + esc(j.parent) + '"><span class="f-ic">' + svg('<path d="m15 18-6-6 6-6"/>') + '</span><div class="row-main"><div class="row-l">Back</div></div></button>';
       rows += j.entries.map(function (e) {
@@ -941,7 +945,7 @@
     fx.target = target; $("#fileInput").value = ""; $("#fileInput").click();
   }
   $("#uploadHereBtn").addEventListener("click", function () { startUpload({ root: fx.root, path: fx.path, label: ROOT_LABEL[fx.root] + (fx.path ? "/" + fx.path : "") }); });
-  $("#uploadInboxBtn").addEventListener("click", function () { startUpload({ root: "usb-files", path: "Inbox", label: "Inbox", inbox: true }); });
+  $("#uploadHopperBtn").addEventListener("click", function () { startUpload({ root: "usb-files", path: "Downloads", label: "Downloads", inbox: true }); });
   $("#fileInput").addEventListener("change", function (e) {
     var files = Array.prototype.slice.call(e.target.files || []), target = fx.target;
     if (!files.length || !target) return;
@@ -953,7 +957,7 @@
       return uploadOne(f, target, i, files.length).then(function (j) { (j.saved || []).forEach(function (s) { done.push(s); if (s.renamed) renamed++; }); i++; return next(); });
     }
     next().then(function () {
-      toast("Uploaded " + done.length + " file" + (done.length === 1 ? "" : "s") + " to " + target.label + (renamed ? " (" + renamed + " renamed to avoid overwriting)" : "") + (target.inbox ? " · Maid Bot will sort" : ""));
+      toast("Uploaded " + done.length + " file" + (done.length === 1 ? "" : "s") + " to " + target.label + (renamed ? " (" + renamed + " renamed to avoid overwriting)" : "") + (target.inbox ? " · Maid Bot will sort it" : ""));
     }).catch(function (err) { toast("Upload failed: " + err.message); })
       .then(function () { fx.busy = false; $("#uploadProg").classList.add("hidden"); if (fx.sub === "browse") loadFiles(fx.root, fx.path); });
   });
@@ -970,6 +974,7 @@
       var on = mb.active === "active";
       $("#maidCounts").textContent = on ? "Running" : (mb.active || "unknown");
       $("#maidStats").innerHTML =
+        tile("Downloads", mb.downloads_count == null ? "–" : mb.downloads_count, "hopper · waiting to sort") +
         tile("Inbox", mb.inbox_count == null ? "–" : mb.inbox_count, "waiting to sort") +
         tile("Taildrop", mb.taildrop_count == null ? "–" : mb.taildrop_count, "waiting to sort");
       $("#maidCard").innerHTML = '<div class="row"><div class="row-main"><div class="row-l">maid-bot.service</div><div class="row-sub">Since ' + esc(mb.since || "–") + '</div></div><span class="status"><span class="dot ' + (on ? "ok" : "bad") + '"></span>' + esc(mb.sub || mb.active) + "</span></div>" +
@@ -978,8 +983,8 @@
         }).join("") : '<div class="row"><span class="muted">Nothing sorted yet.</span></div>');
     }).catch(function (e) { $("#maidCard").innerHTML = '<div class="row"><span class="muted">Couldn\'t read Maid Bot: ' + esc(e.message) + "</span></div>"; });
   }
-  $("#maidUploadBtn").addEventListener("click", function () { startUpload({ root: "usb-files", path: "Inbox", label: "Inbox", inbox: true }); });
-  $("#maidBrowseInbox").addEventListener("click", function () { fx.root = "usb-files"; fx.path = "Inbox"; setFilesSub("browse"); });
+  $("#maidUploadBtn").addEventListener("click", function () { startUpload({ root: "usb-files", path: "Downloads", label: "Downloads", inbox: true }); });
+  $("#maidBrowseHopper").addEventListener("click", function () { fx.root = "usb-files"; fx.path = "Downloads"; setFilesSub("browse"); });
 
 
   // ---------- v2.1: brain mode pill (Local / Turbo) in the Chat header

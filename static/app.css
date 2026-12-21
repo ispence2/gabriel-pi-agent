@@ -516,3 +516,10 @@ body.kb .toast{bottom:calc(var(--sb) + 84px)}
   .sheet.threads.open{transform:none}
 }
 .btn.danger,.thr-confirm .btn.danger{background:rgba(236,93,85,.16);color:var(--bad);border-color:rgba(236,93,85,.4)}
+
+/* v2.3.1: Downloads hopper buttons, 44px touch targets, 3 Maid Bot tiles */
+.file-actions .btn{min-height:44px}
+#fileActions:has(#uploadHereBtn.hidden){grid-template-columns:repeat(2,1fr)}
+#maidStats{grid-template-columns:repeat(3,1fr)}
+#maidStats .tile{padding:10px}
+@media (max-width:380px){#maidStats{grid-template-columns:1fr 1fr}}
