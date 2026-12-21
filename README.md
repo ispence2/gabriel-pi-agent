@@ -169,6 +169,7 @@ sudo tailscale serve --bg --https=8889 http://127.0.0.1:8888 # optional second U
 
 ## Changelog
 
+- **v2.3.3** - Flagship frontend pass: 44px touch targets everywhere on phones, one-line header titles, uncropped Files actions, two-line Turbo model presets, focus management + Esc for sheets, race-safe chat/folder/KB loads, O(n) history rendering, keep-scroll after replies, subtle elevation and motion polish. Verified with a headless-Chromium layout audit at 375/390/1280 px (0 overflow, 0 clipped or cropped controls, 0 console errors).
 - **v2.3.0** - Multiple chat threads + cross-thread chat search, photo/file attachments in Chat (Gemini vision on Turbo, text extraction for both engines), Save to Knowledge on replies, knowledge-base file upload, full Google Drive sync + indexing.
 - **v2.2.1** - UI polish + QoL: copy buttons on messages/code/memories/files/notes, auto-growing composer, Stop, Retry, Edit/reuse, scroll-to-latest, engine pill toggle, scrollable tables, desktop shortcuts.
 - **v2.2.0** - Skills/playbooks + router + save_skill, Fabric starter pack importer, Auto-RAG context pre-fetch, Gemini free tier as default Turbo preset, Memory **Memories | Knowledge | Skills**.

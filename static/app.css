@@ -526,3 +526,112 @@ body.kb .toast{bottom:calc(var(--sb) + 84px)}
 /* v2.3.2: Turbo model preset picker */
 .seg.model-seg{margin-top:6px}
 .seg.model-seg button{min-height:44px;font-size:13px;padding:0 4px;line-height:1.15}
+
+
+/* ======================= v2.3.3: flagship pass (audit fixes + polish) ======================= */
+:root{--r-sm:10px;--r-md:12px;--r-lg:16px;--r-xl:22px;--ease:cubic-bezier(.2,.8,.2,1);
+  --elev-1:inset 0 1px 0 rgba(255,255,255,.035),0 12px 32px -20px rgba(0,0,0,.75);
+  --elev-2:0 -18px 60px rgba(0,0,0,.6)}
+html{color-scheme:dark}
+::selection{background:rgba(216,180,106,.32)}
+
+/* header: one-line title that ellipsizes instead of wrapping (long chat titles grew the header to 4 lines) */
+.brand{flex:1}
+.brand,.brand-text{min-width:0}
+.brand-text{flex:1}
+.title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25}
+.sub{min-width:0}
+#statusText{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.top-actions{flex:none}
+.avatar{flex:none}
+.icon-btn{transition:background-color .16s var(--ease),transform .12s var(--ease)}
+.icon-btn.on{box-shadow:inset 0 0 0 1px var(--gold-line)}
+/* engine pill: the 44px ::before hit area was clipped by overflow:hidden on the pill itself */
+.engine-pill{overflow:visible;max-width:none}
+.engine-pill span{min-width:0;max-width:132px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.engine-pill::before{inset:-10px -6px}
+
+/* surfaces: one radius scale + subtle elevation */
+.card,.tile,.upload-progress{box-shadow:var(--elev-1)}
+.tile{border-radius:var(--r-lg)}
+.btn,.chip,.pills button,.seg button,.msg-act,.thr-btn,.send,.attach-btn,.file-copy,.crumbs button,.row.link,.thr{transition:background-color .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease),transform .12s var(--ease),opacity .16s var(--ease),box-shadow .16s var(--ease)}
+.btn:active,.chip:active,.send:active,.pills button:active,.seg button:active{transform:scale(.97)}
+.btn:active{opacity:.85}
+.seg button.on{background:#3b3a41;box-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 2px 8px rgba(0,0,0,.4)}
+.tab{position:relative;transition:color .16s var(--ease)}
+.tab svg{transition:transform .18s var(--ease)}
+.tab.active svg{transform:translateY(-1px);filter:drop-shadow(0 0 10px rgba(216,180,106,.35))}
+.section-h{margin:24px 4px 9px}
+
+/* touch targets: every interactive control is >= 44px on phones */
+@media (pointer:coarse),(max-width:600px){
+  .btn.small,.seg button,.pills button,.crumbs button,.thr-btn,.sheet-h .btn.small,.backing .mini-btns .btn,.select{min-height:44px}
+  .thr-btn{width:44px;height:44px}
+  .backing summary,.disclosure summary,.tool summary{min-height:44px}
+  .backing .mini-btns .btn{padding:0 12px;font-size:13px}
+  .msg-act,.code-h button,.att-x{position:relative}
+  .msg-act::after,.code-h button::after{content:"";position:absolute;left:0;right:0;top:-4px;bottom:-4px}
+  .att-x::after{content:"";position:absolute;inset:-6px}
+}
+.btn.icon-only{min-width:44px}
+.select{font-size:16px}   /* iOS: < 16px selects zoom the page on focus */
+.row.col .select{max-width:none;width:100%}
+
+/* Files: "Drop to Downloads" was cropped on 375-430px phones in the 3-up grid -> primary action gets its own row */
+@media (max-width:480px){
+  #fileActions{grid-template-columns:1fr 1fr}
+  #fileActions #uploadHopperBtn{grid-column:1/-1}
+  #fileActions:has(#uploadHereBtn.hidden) #uploadHopperBtn{grid-column:auto}
+}
+.file-actions .btn{overflow:hidden;text-overflow:ellipsis}
+.row.file .row-main .row-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* long names: 2 lines max, so files that only differ near the end (…_number_1 / _2) stay distinguishable */
+.row.file .row-main .row-l{white-space:normal;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.3}
+/* Maid Bot: keep the 3 hopper tiles on one row on compact phones (the 2-col fallback orphaned Taildrop) */
+@media (max-width:380px){#maidStats{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}}
+#maidStats .tile{min-width:0}
+@media (max-width:430px){#maidStats .tile .v{font-size:23px}#maidStats .tile .k{font-size:11px}#maidStats .tile .s{font-size:11.5px;line-height:1.3}}
+.file-line{transition:background-color .16s var(--ease)}
+.crumbs{row-gap:0}
+
+/* Turbo model presets: two clean lines (name + model) instead of awkward mid-word wraps */
+.seg.model-seg button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-height:52px;padding:6px 4px;min-width:0}
+.seg.model-seg b{font-size:13.5px;font-weight:700;line-height:1.15}
+.seg.model-seg small{font-size:11.5px;font-weight:600;line-height:1.15;color:var(--muted);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seg.model-seg button.on small{color:var(--gold)}
+
+/* Settings: runtime key/values, persona */
+.kv-wrap{min-width:0}
+.kv-wrap .kv{width:100%}
+
+/* chat polish */
+.tool summary{min-width:0}
+.tool summary .tname{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tool summary .tsum{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg.assistant .bubble{box-shadow:var(--elev-1)}
+.msg.user .bubble{box-shadow:0 6px 18px -10px rgba(216,180,106,.55)}
+.code{box-shadow:var(--elev-1)}
+.tbl-wrap,.code pre,.tool pre{overscroll-behavior-x:contain}
+.bubble{min-width:0}
+.md{min-width:0}
+
+/* sheets + lightbox: contained scrolling, safe-area padding, elevation, focus without a ring flash */
+.sheet{box-shadow:var(--elev-2);outline:0}
+.sheet-backdrop{-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+.logs,.threads-body{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.threads-body{padding-bottom:calc(16px + var(--sb))}
+.logs{padding-bottom:calc(20px + var(--sb))}
+.sheet-h{gap:8px 10px;flex-wrap:wrap}
+.sheet-h>div:first-child{min-width:0;flex:1 1 150px}
+.sheet-h .gap-row{margin-left:auto}
+.sheet-title,#sheetSub,#threadsSub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sheet-h .gap-row{flex:none}
+.lightbox{outline:0}
+.sheet:focus,.lightbox:focus{outline:0}
+.view.scroll{scroll-padding-top:72px}
+
+/* desktop: wider centered column with real side rails */
+@media (min-width:900px){
+  #app{box-shadow:0 0 0 1px var(--line),0 30px 80px rgba(0,0,0,.45)}
+  body{background:radial-gradient(1200px 600px at 50% -10%,rgba(216,180,106,.06),transparent 60%),var(--bg)}
+}

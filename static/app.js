@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.3.2";
+  var APP_VERSION = "2.3.3";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -167,13 +167,19 @@
     b._t = setTimeout(function () { b.innerHTML = b._orig; b.classList.remove("copied"); }, 1500);
   }
 
+  // ---------- v2.3.3: focus management for sheets / lightbox
+  var lastFocus = null;
+  function rememberFocus() { var a = document.activeElement; lastFocus = a && a !== document.body ? a : null; }
+  function restoreFocus() { var f = lastFocus; lastFocus = null; if (f && document.contains(f) && f.offsetParent !== null) { try { f.focus({ preventScroll: true }); } catch (e) {} } }
+  function focusDialog(el) { if (!el) return; requestAnimationFrame(function () { try { el.focus({ preventScroll: true }); } catch (e) {} }); }
+
   // ---------- navigation: 4 tabs + Settings gear (v1.2.0: one place per job)
   var TITLES = { chat: "Gabriel", files: "Files", system: "System", memory: "Memory", settings: "Settings" };
   function setTab(t) {
     if (t === "settings" && state.tab === "settings") t = state.prevTab || "chat";
     if (t !== "settings") state.prevTab = t;
     state.tab = t;
-    $$(".tab").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === t); });
+    $$(".tab").forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("active", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
     $$(".view").forEach(function (v) { v.classList.toggle("active", v.id === "view-" + t); });
     $("#viewTitle").textContent = TITLES[t];
     $("#newChatBtn").classList.toggle("hidden", t !== "chat");
@@ -278,7 +284,7 @@
     if (m.id) row.dataset.id = m.id;
     row.appendChild(msgActions(m.role));
     msgs.appendChild(row);
-    refreshMsgActions();
+    if (!state.bulk) refreshMsgActions();   // v2.3.3: history renders refresh once, not once per message (was O(n^2))
     return row;
   }
   function msgActions(role) {
@@ -354,16 +360,23 @@
     if (isNaN(d)) return s;
     return d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   }
-  function loadHistory(convId, focusId) {
+  var histSeq = 0;
+  function loadHistory(convId, focusId, opts) {
+    opts = opts || {};
+    var seq = ++histSeq;   // v2.3.3: rapid chat switches can't render an older response over a newer one
     var qs = "/api/history?limit=200" + (convId ? "&conversation_id=" + encodeURIComponent(convId) : (state.conv ? "&conversation_id=" + state.conv : ""));
     return api(qs).then(function (j) {
+      if (seq !== histSeq) return;
       if (j.conversation) { state.conv = j.conversation.id; state.convTitle = j.conversation.title; }
       try { if (state.conv) localStorage.setItem("gabriel.conv", String(state.conv)); } catch (e) {}
+      var sc = $("#chatScroll"), keepTop = opts.keepScroll ? sc.scrollTop : null;
       msgs.innerHTML = "";
-      j.messages.forEach(addMessage);
+      state.bulk = true;
+      try { j.messages.forEach(addMessage); } finally { state.bulk = false; }
+      refreshMsgActions();
       $("#chatEmpty").classList.toggle("hidden", j.messages.length > 0);
       updateThreadLabel();
-      scrollChat(true);
+      if (keepTop !== null) { sc.scrollTop = keepTop; updateJump(); } else scrollChat(true);
       if (focusId) {
         var row = msgs.querySelector('.msg[data-id="' + focusId + '"]');
         if (row) { row.scrollIntoView({ block: "center" }); row.classList.add("flash"); setTimeout(function () { row.classList.remove("flash"); }, 1700); }
@@ -406,7 +419,7 @@
     if ((!text && !atts.length) || state.busy) return;
     input.value = ""; autosize();
     var shownAtts = retryAtts ? [] : state.attachments.filter(function (a) { return a.id && !a.error; });
-    if (!retryAtts) { state.attachments = []; renderAttachTray(); }
+    if (!retryAtts) { state.attachments.forEach(function (a) { if (a.localUrl) try { URL.revokeObjectURL(a.localUrl); } catch (x) {} }); state.attachments = []; renderAttachTray(); }
     $("#chatEmpty").classList.add("hidden");
     addMessage({ role: "user", content: text, attachments: shownAtts });
     var row = addMessage({ role: "assistant", content: "" });
@@ -474,7 +487,7 @@
         render(); setBusy(false); state.ctrl = null;
         row.classList.remove("streaming");
         if (!acc.trim() && !head.children.length) row.remove();
-        if (!retryAtts) loadHistory();   // sync ids + saved attachment chips
+        if (!retryAtts) loadHistory(null, null, { keepScroll: !stick });   // sync ids + saved attachment chips (v2.3.3: keeps your place if you scrolled up)
         refreshMsgActions();
         loadHealth();
         if (!stick) updateJump();
@@ -624,13 +637,15 @@
   function openLogs(name) {
     state.logsFor = name; $("#sheetRefresh").classList.remove("hidden");
     $("#sheetTitle").textContent = name; $("#sheetSub").textContent = "Last 30 log lines"; $("#sheetBody").textContent = "Loading…";
-    $("#sheet").classList.remove("hidden"); $("#sheetBackdrop").classList.remove("hidden");
+    showSheet();
     api("/api/containers/" + encodeURIComponent(name) + "/logs?lines=30").then(function (j) {
       $("#sheetBody").textContent = j.lines.join("\n") || "(no log output)";
       var pre = $("#sheetBody"); pre.scrollTop = pre.scrollHeight;
     }).catch(function (e) { $("#sheetBody").textContent = "Couldn't load logs: " + e.message; });
   }
-  function closeSheet() { $("#sheet").classList.add("hidden"); $("#sheetBackdrop").classList.add("hidden"); $("#sheetRefresh").classList.remove("hidden"); }
+  function closeSheet() { if ($("#sheet").classList.contains("hidden")) return; $("#sheet").classList.add("hidden"); $("#sheetBackdrop").classList.add("hidden"); $("#sheetRefresh").classList.remove("hidden"); restoreFocus(); }
+  // v2.3.3: one open path for the shared sheet (focus moves in; Esc, backdrop and Done hand it back)
+  function showSheet() { if ($("#sheet").classList.contains("hidden")) rememberFocus(); $("#sheet").classList.remove("hidden"); $("#sheetBackdrop").classList.remove("hidden"); focusDialog($("#sheet")); }
   $("#sheetClose").addEventListener("click", closeSheet);
   $("#sheetBackdrop").addEventListener("click", closeSheet);
   $("#sheetRefresh").addEventListener("click", function () { if (state.logsFor) openLogs(state.logsFor); });
@@ -694,8 +709,9 @@
     return st.total + " notes" + Object.keys(by).map(function (k) { return " · " + by[k] + " " + k; }).join("");
   }
   function loadKnowledge() {
-    var q = $("#kbSearch").value.trim();
+    var q = $("#kbSearch").value.trim(), seq = mx.kbSeq = (mx.kbSeq || 0) + 1;
     return api("/api/knowledge?limit=100" + (q ? "&q=" + encodeURIComponent(q) : "")).then(function (j) {
+      if (seq !== mx.kbSeq) return;   // v2.3.3: a slow older search never overwrites a newer one
       mx.kb = j.items;
       $("#kbCount").textContent = (q ? j.items.length + " match" + (j.items.length === 1 ? "" : "es") + " · " : "") + kbStatsText(j.stats);
       $("#kbList").innerHTML = j.items.length ? j.items.map(function (k) {
@@ -737,7 +753,7 @@
       state.logsFor = null; $("#sheetRefresh").classList.add("hidden");
       $("#sheetTitle").textContent = item.title || "Note"; $("#sheetSub").textContent = (item.source || "") + (item.path ? " · " + item.path.replace("/mnt/usbdata/files/", "USB/").replace(/\/lore-bibles\//, "/Lore/") : "");
       $("#sheetBody").textContent = "Loading…";
-      $("#sheet").classList.remove("hidden"); $("#sheetBackdrop").classList.remove("hidden");
+      showSheet();
       api("/api/knowledge/" + id).then(function (j) { $("#sheetBody").textContent = j.item.content; $("#sheetBody").scrollTop = 0; })
         .catch(function (e3) { $("#sheetBody").textContent = "Couldn't load: " + e3.message; });
     }
@@ -807,6 +823,8 @@
   });
 
   // ---------- settings
+  var PERM_LABEL = { pi_vitals: "Pi vitals", docker_inspect: "Docker status & logs", docker_restart: "Docker restarts", usb_and_maidbot: "USB files & Maid Bot", memory_write: "Save memories", web_access: "Web search & fetch", knowledge: "Knowledge base", routines: "Routines", skills: "Skills" };
+  function permLabel(k) { return PERM_LABEL[k] || String(k).replace(/_/g, " ").replace(/^./, function (c) { return c.toUpperCase(); }); }
   function rangeFill(el) { var p = (el.value - el.min) / (el.max - el.min) * 100; el.style.setProperty("--p", p + "%"); }
   function saveSettings(patch, msg) {
     return api("/api/settings", { method: "POST", body: patch }).then(function (j) {
@@ -839,7 +857,7 @@
     $("#basePersona").textContent = meta.base_persona;
     if (document.activeElement !== $("#setPersona")) $("#setPersona").value = s.persona_addendum || "";
     $("#permList").innerHTML = Object.keys(meta.permissions).map(function (k) {
-      return '<label class="row"><div class="row-main" style="white-space:normal"><div class="row-l">' + esc(k) + '</div><div class="row-sub" style="white-space:normal">' + esc(meta.permissions[k]) +
+      return '<label class="row"><div class="row-main" style="white-space:normal"><div class="row-l">' + esc(permLabel(k)) + '</div><div class="row-sub" style="white-space:normal">' + esc(meta.permissions[k]) +
         '</div></div><span class="switch"><input type="checkbox" data-perm="' + k + '"' + (s["perm_" + k] ? " checked" : "") + "><span></span></span></label>";
     }).join("");
     renderV21Settings();
@@ -858,7 +876,7 @@
   $("#permList").addEventListener("change", function (e) {
     var k = e.target.dataset.perm; if (!k) return;
     var patch = {}; patch["perm_" + k] = e.target.checked;
-    saveSettings(patch, k + (e.target.checked ? " enabled" : " disabled"));
+    saveSettings(patch, permLabel(k) + (e.target.checked ? " enabled" : " disabled"));
   });
   function warm(btn) {
     var label = btn.textContent; btn.disabled = true; btn.textContent = "Warming…";
@@ -870,7 +888,7 @@
   $("#warmBtn").addEventListener("click", function (e) { warm(e.currentTarget); });
   $("#clearHistBtn").addEventListener("click", function () {
     if (!confirm("Clear this chat" + (state.convTitle ? " (“" + state.convTitle + "”)" : "") + "? Other chats, memories and settings stay.")) return;
-    api("/api/history/clear", { method: "POST", body: { conversation_id: state.conv } }).then(function (j) { msgs.innerHTML = ""; $("#chatEmpty").classList.remove("hidden"); toast("Cleared " + j.cleared + " messages"); });
+    api("/api/history/clear", { method: "POST", body: { conversation_id: state.conv } }).then(function (j) { msgs.innerHTML = ""; $("#chatEmpty").classList.remove("hidden"); toast("Cleared " + j.cleared + " messages"); }).catch(function (e) { toast("Couldn't clear: " + e.message); });
   });
 
 
@@ -888,8 +906,10 @@
   function loadFilesTab() { return fx.sub === "maid" ? loadMaid() : loadFiles(fx.root, fx.path); }
   function loadFiles(root, path) {
     fx.root = root; fx.path = path || "";
+    var seq = fx.seq = (fx.seq || 0) + 1;   // v2.3.3: ignore stale folder responses after fast taps
     $$("#fileRoots button").forEach(function (b) { b.classList.toggle("on", b.dataset.root === root); });
     return api("/api/files?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(fx.path)).then(function (j) {
+      if (seq !== fx.seq) return;
       fx.path = j.path; fx.writable = !j.read_only;
       var crumbs = '<button data-path="">' + esc(ROOT_LABEL[root]) + "</button>", acc = [];
       j.crumbs.forEach(function (c) { acc.push(c); crumbs += '<span class="sep">/</span><button data-path="' + esc(acc.join("/")) + '">' + esc(c) + "</button>"; });
@@ -904,14 +924,14 @@
       if (j.parent !== null) rows += '<button class="row file link" data-path="' + esc(j.parent) + '"><span class="f-ic">' + svg('<path d="m15 18-6-6 6-6"/>') + '</span><div class="row-main"><div class="row-l">Back</div></div></button>';
       rows += j.entries.map(function (e) {
         var rel = (j.path ? j.path + "/" : "") + e.name;
-        if (e.is_dir) return '<button class="row file link" data-path="' + esc(rel) + '"><span class="f-ic dir">' + svg(FILE_ICON.dir) + '</span><div class="row-main"><div class="row-l">' + esc(e.name) + '</div><div class="row-sub">' + (e.items == null ? "" : e.items + " item" + (e.items === 1 ? "" : "s") + " · ") + esc(e.mtime) + "</div></div>" + CHEV_R + "</button>";
+        if (e.is_dir) return '<button class="row file link" data-path="' + esc(rel) + '"><span class="f-ic dir">' + svg(FILE_ICON.dir) + '</span><div class="row-main"><div class="row-l" title="' + esc(e.name) + '">' + esc(e.name) + '</div><div class="row-sub">' + (e.items == null ? "" : e.items + " item" + (e.items === 1 ? "" : "s") + " · ") + esc(e.mtime) + "</div></div>" + CHEV_R + "</button>";
         var href = "/api/files/download?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(rel);
-        return '<div class="file-line"><a class="row file link" href="' + href + '" target="_blank" rel="noopener"><span class="f-ic">' + svg(FILE_ICON[kindOf(e.ext)]) + '</span><div class="row-main"><div class="row-l">' + esc(e.name) + '</div><div class="row-sub">' + hsize(e.size) + " · " + esc(e.mtime) + '</div></div></a><button type="button" class="file-copy" data-copy-path="' + esc(ROOT_LABEL[root] + "/" + rel) + '" aria-label="Copy path of ' + esc(e.name) + '">' + ICON_COPY + "</button></div>";
+        return '<div class="file-line"><a class="row file link" href="' + href + '" target="_blank" rel="noopener"><span class="f-ic">' + svg(FILE_ICON[kindOf(e.ext)]) + '</span><div class="row-main"><div class="row-l" title="' + esc(e.name) + '">' + esc(e.name) + '</div><div class="row-sub">' + hsize(e.size) + " · " + esc(e.mtime) + '</div></div></a><button type="button" class="file-copy" data-copy-path="' + esc(ROOT_LABEL[root] + "/" + rel) + '" aria-label="Copy path of ' + esc(e.name) + '">' + ICON_COPY + "</button></div>";
       }).join("");
       if (!j.entries.length) rows += '<div class="row"><span class="muted">This folder is empty.</span></div>';
       if (j.truncated) rows += '<div class="row"><span class="muted">Showing the first 500 items.</span></div>';
       $("#fileList").innerHTML = rows;
-    }).catch(function (e) { $("#fileList").innerHTML = '<div class="row"><span class="muted">Couldn\'t open folder: ' + esc(e.message) + "</span></div>"; });
+    }).catch(function (e) { if (seq !== fx.seq) return; $("#fileList").innerHTML = '<div class="row"><span class="muted">Couldn\'t open folder: ' + esc(e.message) + "</span></div>"; });
   }
   $("#fileRoots").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) loadFiles(b.dataset.root, ""); });
   $("#crumbs").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) loadFiles(fx.root, b.dataset.path); });
@@ -1082,7 +1102,7 @@
   function openSheetText(title, sub, text) {
     state.logsFor = null; $("#sheetRefresh").classList.add("hidden");
     $("#sheetTitle").textContent = title; $("#sheetSub").textContent = sub; $("#sheetBody").textContent = text; $("#sheetBody").scrollTop = 0;
-    $("#sheet").classList.remove("hidden"); $("#sheetBackdrop").classList.remove("hidden");
+    showSheet();
   }
   function runLine(x) { return (x.started_at || "").slice(5, 16) + " · " + (x.routine_name || "#" + x.routine_id) + " · " + x.status + (x.notified ? " · pushed" : "") + "\n" + (x.summary || "") + "\n"; }
   function showRtForm(r) {
@@ -1167,7 +1187,7 @@
     var list = (state.meta && state.meta.turbo_model_presets) || [];
     var show = $("#turboPreset").value === "gemini" && list.length > 0;
     row.style.display = show ? "" : "none"; if (!show) return;
-    if (seg.children.length !== list.length) seg.innerHTML = list.map(function (p) { return '<button type="button" data-model="' + esc(p.model) + '">' + esc(p.label) + "</button>"; }).join("");
+    if (seg.children.length !== list.length) seg.innerHTML = list.map(function (p) { var parts = String(p.label).split(" · "); return '<button type="button" data-model="' + esc(p.model) + '" title="' + esc(p.model) + '"><b>' + esc(parts[0]) + "</b>" + (parts[1] ? "<small>" + esc(parts.slice(1).join(" · ")) + "</small>" : "") + "</button>"; }).join("");
     var cur = $("#turboModel").value.trim(), hit = null;
     list.forEach(function (p) { if (p.model === cur) hit = p; });
     Array.prototype.forEach.call(seg.children, function (b) { var on = b.getAttribute("data-model") === cur; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
@@ -1202,6 +1222,7 @@
     var p = (state.meta.turbo_presets || {})[e.target.value] || {};
     if (e.target.value !== "custom") { $("#turboBase").value = p.base_url || ""; $("#turboModel").value = p.model || ""; }
     turboKeyLink();
+    renderTurboModelSeg();   // v2.3.3: re-render after the model box changes (the earlier listener saw the old model)
   });
   ["#turboBase", "#turboModel"].forEach(function (id) { $(id).addEventListener("input", function () { state.turboDirty = true; }); });
   $("#turboEnabled").addEventListener("change", function (e) {
@@ -1228,7 +1249,8 @@
   // ---------- v2.2.1: desktop keyboard shortcuts
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
-      if (!$("#lightbox").classList.contains("hidden")) { $("#lightbox").classList.add("hidden"); return; }
+      if (!$("#lightbox").classList.contains("hidden")) { closeLightbox(); return; }
+      if (state.threadsOpen && thr.editing !== null && document.activeElement && document.activeElement.closest(".thr-edit")) { thr.editing = null; renderThreads(); return; }
       if (state.threadsOpen) { closeThreads(); return; }
       if (!$("#sheet").classList.contains("hidden")) { closeSheet(); return; }
       if (state.tab === "settings") { setTab(state.prevTab || "chat"); return; }
@@ -1385,23 +1407,27 @@
   }
   msgs.addEventListener("click", function (e) {
     var b = e.target.closest(".msg-att-img"); if (!b) return;
-    $("#lightboxImg").src = b.dataset.full; $("#lightbox").classList.remove("hidden");
+    rememberFocus(); $("#lightboxImg").src = b.dataset.full; $("#lightbox").classList.remove("hidden"); focusDialog($("#lightbox"));
   });
-  $("#lightbox").addEventListener("click", function () { $("#lightbox").classList.add("hidden"); });
+  function closeLightbox() { $("#lightbox").classList.add("hidden"); $("#lightboxImg").removeAttribute("src"); restoreFocus(); }
+  $("#lightbox").addEventListener("click", closeLightbox);
 
   // ---------- threads drawer
   var thr = { list: [], editing: null, confirmDel: null, timer: null, query: "" };
   function openThreads() {
+    rememberFocus();
     state.threadsOpen = true;
     $("#threadsSheet").classList.add("open"); $("#threadsSheet").setAttribute("aria-hidden", "false");
     $("#threadsBackdrop").classList.remove("hidden");
     thr.editing = null; thr.confirmDel = null;
+    focusDialog($("#threadsSheet"));
     loadThreads();
   }
   function closeThreads() {
     state.threadsOpen = false;
     $("#threadsSheet").classList.remove("open"); $("#threadsSheet").setAttribute("aria-hidden", "true");
     $("#threadsBackdrop").classList.add("hidden");
+    restoreFocus();
   }
   $("#threadsClose").addEventListener("click", closeThreads);
   $("#threadsBackdrop").addEventListener("click", closeThreads);
@@ -1412,6 +1438,7 @@
       if (!thr.query) renderThreads();
     }).catch(function (e) { toast(e.message); });
   }
+  function plainPreview(s) { return String(s || "").replace(new RegExp("[*_#>" + BT + "~]+", "g"), "").replace(/\s+/g, " ").trim(); }   // v2.3.3: no raw markdown in chat previews
   function renderThreads() {
     var body = $("#threadsBody");
     if (!thr.list.length) { body.innerHTML = '<div class="thr-empty">No chats yet.</div>'; return; }
@@ -1425,7 +1452,7 @@
         ? '<div class="thr-confirm"><span>Delete?</span><button class="btn small danger" data-tact="del-yes">Delete</button><button class="btn small ghost" data-tact="cancel">No</button></div>'
         : '<button class="thr-btn" data-tact="rename" aria-label="Rename ' + esc(c.title) + '">' + ICON_PENCIL + '</button><button class="thr-btn" data-tact="del" aria-label="Delete ' + esc(c.title) + '">' + ICON_TRASH + "</button>";
       return '<div class="thr' + (c.id === state.conv ? " on" : "") + '" data-id="' + c.id + '"><button class="thr-main" data-tact="open"><div class="thr-title">' + esc(c.title) +
-        '</div><div class="thr-prev">' + esc(c.preview || meta) + (c.preview ? " · " + esc(meta) : "") + "</div></button>" + right + "</div>";
+        '</div><div class="thr-prev">' + esc(plainPreview(c.preview) || meta) + (c.preview ? " · " + esc(meta) : "") + "</div></button>" + right + "</div>";
     }).join("");
     var inp = $(".thr-edit input", body);
     if (inp) { inp.focus(); inp.select(); inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); renameThread(Number(inp.closest(".thr").dataset.id), inp.value); } }); }
