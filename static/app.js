@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.3.6";
+  var APP_VERSION = "2.3.7";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -28,6 +28,7 @@
   var ICON_SKILL = svg('<path d="M12 3 14.5 9 21 9.5 16 14l1.5 6.5L12 17l-5.5 3.5L8 14 3 9.5 9.5 9z"/>');
   var ICON_CTX = svg('<path d="M6 2.5h8l4 4V21.5H6z"/><path d="M14 2.5v4h4M9 12h6M9 16h6"/>');
   var ICON_BOLT = svg('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>');
+  var ICON_FLAME = svg('<path d="M12 2c1 3.5 5 5.5 5 11a5 5 0 0 1-10 0c0-2.6 1.3-4.3 2.6-5.6.2 1.7.9 2.8 2 3.4C11.4 8 11 5 12 2z"/>');
 
   // ---------- keyboard-safe layout for iOS Safari
   // v2.3.5: #app is pinned edge to edge (top/bottom 0) and only switches to an explicit pixel height while the
@@ -232,6 +233,7 @@
     if (t === "chat") setTimeout(updateJump, 0); else $("#jumpBtn").classList.add("hidden");
     $("#settingsBtn").setAttribute("aria-label", t === "settings" ? "Close settings" : "Settings");
     $("#enginePill").classList.toggle("hidden", t !== "chat" || !state.engine);
+    closeModeMenu();
     clearInterval(state.bodyTimer);
     if (t === "system") { loadSysTab(); state.bodyTimer = setInterval(function () { if (!document.hidden) loadSysTab(true); }, 15000); }
     if (t === "files") loadFilesTab();
@@ -410,7 +412,7 @@
     var qs = "/api/history?limit=200" + (convId ? "&conversation_id=" + encodeURIComponent(convId) : (state.conv ? "&conversation_id=" + state.conv : ""));
     return api(qs).then(function (j) {
       if (seq !== histSeq) return;
-      if (j.conversation) { state.conv = j.conversation.id; state.convTitle = j.conversation.title; }
+      if (j.conversation) { state.conv = j.conversation.id; state.convTitle = j.conversation.title; state.convMode = j.conversation.mode === "nsfw" ? "nsfw" : "gabriel"; state.convCount = j.conversation.message_count || 0; }
       try { if (state.conv) localStorage.setItem("gabriel.conv", String(state.conv)); } catch (e) {}
       var sc = $("#chatScroll"), keepTop = opts.keepScroll ? sc.scrollTop : null;
       msgs.innerHTML = "";
@@ -481,7 +483,7 @@
     body.innerHTML = '<div class="typing"><i></i><i></i><i></i></div>';
     scrollChat(true);
     setBusy(true);
-    var acc = "", pending = false, finished = false, toolCount = 0, pill = null, running = {};
+    var acc = "", pending = false, finished = false, toolCount = 0, pill = null, running = {}, forked = false;
     function render() { pending = false; row._raw = acc; body.innerHTML = md(acc) || (finished ? "" : '<div class="typing"><i></i><i></i><i></i></div>'); scrollChat(); }
     function queue() { if (!pending) { pending = true; requestAnimationFrame(render); } }
     var ctrl = new AbortController(); state.ctrl = ctrl;
@@ -498,6 +500,8 @@
               if (p.indexOf("data: ") !== 0) return;
               var ev; try { ev = JSON.parse(p.slice(6)); } catch (e) { return; }
               if (ev.type === "start") {
+                if (ev.forked) forked = true;
+                if (ev.mode) state.convMode = ev.mode === "nsfw" ? "nsfw" : "gabriel";
                 if (ev.conversation_id) state.conv = ev.conversation_id;
                 if (ev.title) { state.convTitle = ev.title; updateThreadLabel(); }
               } else if (ev.type === "done") {
@@ -513,7 +517,7 @@
               } else if (ev.type === "tool") {
                 var c2 = toolCard(ev.result); var old = running[ev.result.name];
                 if (old) head.replaceChild(c2, old); else head.appendChild(c2);
-                pill.innerHTML = ICON_BOLT + "Gabriel used " + toolCount + " tool" + (toolCount > 1 ? "s" : "");
+                pill.innerHTML = ICON_BOLT + (curMode() === "nsfw" ? "Used " : "Gabriel used ") + toolCount + " tool" + (toolCount > 1 ? "s" : "");
               } else if (ev.type === "skill" || ev.type === "context") {
                 head.appendChild(ctxNote(ev.type, ev.text));
               } else if (ev.type === "notice") {
@@ -521,7 +525,7 @@
               } else if (ev.type === "delta") { acc += ev.text; queue(); if (pill && !toolCount) { pill.remove(); pill = null; } }
               else if (ev.type === "done") {
                 var meta = document.createElement("div"); meta.className = "meta";
-                var st = ev.stats; meta.textContent = "Just now" + (st && st.tok_per_s ? " · " + st.tok_per_s + " tok/s" : "") + (st && st.total_s ? " · " + st.total_s + "s" : "") + (st && st.mode === "instant" ? " · instant" : "") + (st && st.engine === "turbo" ? " · Turbo" : "") + (st && st.turbo_fallback ? " · local fallback" : "");
+                var st = ev.stats; meta.textContent = "Just now" + (st && st.tok_per_s ? " · " + st.tok_per_s + " tok/s" : "") + (st && st.total_s ? " · " + st.total_s + "s" : "") + (st && st.mode === "instant" ? " · instant" : "") + (st && st.engine === "turbo" ? " · Turbo" : "") + (st && st.engine === "nsfw" ? " · NSFW" : "") + (st && st.turbo_fallback ? " · local fallback" : "");
                 bubble.appendChild(meta);
               } else if (ev.type === "error") { acc += "\n\n_" + ev.error + "_"; queue(); }
             });
@@ -538,6 +542,7 @@
         finished = true;
         render(); setBusy(false); state.ctrl = null;
         row.classList.remove("streaming");
+        if (forked && state.conv) setTimeout(function () { loadHistory(state.conv); }, 400);   // v2.3.7: show only the new, separate chat
         if (!acc.trim() && !head.children.length) row.remove();
         if (!retryAtts) loadHistory(null, null, { keepScroll: !stick });   // sync ids + saved attachment chips (v2.3.3: keeps your place if you scrolled up)
         refreshMsgActions();
@@ -906,8 +911,8 @@
     var kv = [["version", ol.version], ["loaded", loaded ? loaded.name + " (" + loaded.size_gib + " GiB, ctx " + loaded.context + ")" : "none"], ["keep_alive", env.OLLAMA_KEEP_ALIVE === "-1" ? "forever (-1)" : env.OLLAMA_KEEP_ALIVE || "default 5m"], ["num_thread", ol.num_thread]];
     Object.keys(env).forEach(function (k) { if (k !== "OLLAMA_KEEP_ALIVE") kv.push([k.replace("OLLAMA_", "").toLowerCase(), env[k]]); });
     $("#runtimeKv").innerHTML = '<dl class="kv">' + kv.map(function (x) { return "<dt>" + esc(x[0]) + "</dt><dd>" + esc(x[1]) + "</dd>"; }).join("") + "</dl>";
-    $("#basePersona").textContent = meta.base_persona;
-    if (document.activeElement !== $("#setPersona")) $("#setPersona").value = s.persona_addendum || "";
+    renderBrainSettings();
+    renderPersona();
     $("#permList").innerHTML = Object.keys(meta.permissions).map(function (k) {
       return '<label class="row"><div class="row-main" style="white-space:normal"><div class="row-l">' + esc(permLabel(k)) + '</div><div class="row-sub" style="white-space:normal">' + esc(meta.permissions[k]) +
         '</div></div><span class="switch"><input type="checkbox" data-perm="' + k + '"' + (s["perm_" + k] ? " checked" : "") + "><span></span></span></label>";
@@ -920,10 +925,41 @@
   $("#setPredict").addEventListener("input", function (e) { $("#predVal").textContent = e.target.value; rangeFill(e.target); });
   $("#setPredict").addEventListener("change", function (e) { saveSettings({ num_predict: +e.target.value }, "Max tokens saved"); });
   $("#setCtx").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) saveSettings({ num_ctx: +b.dataset.v }, "Context set to " + b.dataset.v + " — applies on next message"); });
-  $("#personaSave").addEventListener("click", function () { saveSettings({ persona_addendum: $("#setPersona").value }, "Instructions saved"); });
+  // ---------- v2.3.7: per-mode personalities (Default | Turbo | NSFW). NSFW has its own base persona - never Gabriel's.
+  var PERSONA_INFO = {
+    "default": { label: "Default · Gabriel (local)", hint: "Gabriel's personality in Default mode (local Qwen). Gabriel never sees NSFW chats.", ph: "e.g. Call me by my first name. Keep answers under 5 sentences. Encourage me with a Bible verse when I'm stressed." },
+    turbo: { label: "Turbo · Gabriel (cloud)", hint: "Gabriel's personality in Turbo mode (cloud). Leave empty to reuse your Default instructions.", ph: "Empty = same as Default. e.g. Go deeper on coding and explain your steps." },
+    nsfw: { label: "NSFW · separate creative persona", hint: "The separate NSFW persona (local, uncensored). It is not Gabriel and never gets Gabriel's persona, instructions or memories.", ph: "e.g. Write in third person past tense. Lean dark and cinematic. Keep my lore consistent." }
+  };
+  var personaDraft = {};
+  function personaMode() { return state.personaMode || curMode(); }
+  function renderPersona() {
+    var s = state.settings, meta = state.meta; if (!s || !meta) return;
+    var m = personaMode(), info = PERSONA_INFO[m], ta = $("#setPersona");
+    $$("#personaSeg button").forEach(function (b) { var on = b.getAttribute("data-m") === m; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+    $("#personaHint").textContent = info.hint;
+    $("#basePersonaSum").textContent = m === "nsfw" ? "NSFW mode's core persona (built in, not Gabriel)" : "Gabriel's core persona (built in)";
+    $("#basePersona").textContent = m === "nsfw" ? (meta.nsfw_persona || "") : meta.base_persona;
+    $("#personaLabel").textContent = "Custom instructions · " + info.label;
+    ta.placeholder = info.ph;
+    if (document.activeElement !== ta || ta.dataset.m !== m) ta.value = personaDraft[m] != null ? personaDraft[m] : (s["persona_" + m] || "");
+    ta.dataset.m = m;
+    $("#personaSection").classList.toggle("nsfw", m === "nsfw");
+  }
+  $("#setPersona").addEventListener("input", function (e) { personaDraft[e.target.dataset.m || personaMode()] = e.target.value; });
+  $("#personaSeg").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-m]"); if (!b) return;
+    state.personaMode = b.getAttribute("data-m"); renderPersona();
+  });
+  $("#personaSave").addEventListener("click", function () {
+    var m = personaMode(), patch = {}; patch["persona_" + m] = $("#setPersona").value;
+    saveSettings(patch, (m === "nsfw" ? "NSFW" : m === "turbo" ? "Turbo" : "Default") + " personality saved").then(function () { delete personaDraft[m]; renderPersona(); });
+  });
   $("#personaReset").addEventListener("click", function () {
-    if (!confirm("Reset Gabriel's custom instructions to default?")) return;
-    $("#setPersona").value = ""; saveSettings({ persona_addendum: state.meta.defaults.persona_addendum }, "Persona reset to default");
+    var m = personaMode(), name = m === "nsfw" ? "NSFW mode's" : (m === "turbo" ? "Gabriel's Turbo" : "Gabriel's Default");
+    if (!confirm("Reset " + name + " custom instructions?")) return;
+    var patch = {}; patch["persona_" + m] = ""; delete personaDraft[m]; $("#setPersona").value = "";
+    saveSettings(patch, "Personality reset to default");
   });
   $("#permList").addEventListener("change", function (e) {
     var k = e.target.dataset.perm; if (!k) return;
@@ -1210,38 +1246,120 @@
     if (/mistral|mixtral/i.test(m)) return "Mistral";
     return m.split(":")[0] || "model";
   }
+  // v2.3.7: brain modes - Default (local Gabriel), Turbo (cloud Gabriel), NSFW (local uncensored, separate persona)
+  var MODE_NAMES = { "default": "Default", turbo: "Turbo", nsfw: "NSFW" };
+  function curMode() {
+    var e = state.engine, s = state.settings;
+    if (s && MODE_NAMES[s.brain_mode]) return s.brain_mode;
+    if (e && MODE_NAMES[e.mode]) return e.mode;
+    return e && e.engine === "turbo" ? "turbo" : "default";
+  }
   function renderEngine(info) {
     if (!info || !info.label) return;
     state.engine = info;
-    var p = $("#enginePill");
-    var turbo = info.engine === "turbo";
-    p.innerHTML = (turbo ? ICON_BOLT : "") + "<span>" + (turbo ? "Turbo" : "Local") + '<span class="pill-model"> · ' + esc(brainName(info.model)) + "</span></span>";
-    p.title = info.label;
-    p.setAttribute("aria-label", (turbo ? "Turbo Brain: " : "Local brain: ") + info.model + ". Tap to switch.");
+    if (state.settings && MODE_NAMES[info.mode] && !info.fallback) state.settings.brain_mode = info.mode;
+    var p = $("#enginePill"), mode = MODE_NAMES[info.mode] ? info.mode : (info.engine === "turbo" ? "turbo" : "default");
+    var turbo = info.engine === "turbo", nsfw = info.engine === "nsfw";
+    var word = nsfw ? "NSFW" : turbo ? "Turbo" : "Local";
+    p.innerHTML = (nsfw ? ICON_FLAME : turbo ? ICON_BOLT : "") + "<span>" + word + '<span class="pill-model"> · ' + esc(brainName(info.model)) + "</span></span>" +
+      '<svg class="pill-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';
+    p.title = info.label + (info.turbo_missing ? " (Turbo has no API key yet)" : "");
+    p.setAttribute("aria-label", "Brain mode: " + MODE_NAMES[mode] + " (" + info.label + (info.turbo_missing ? ", Turbo key missing, answering locally" : "") + "). Tap to switch.");
     p.classList.toggle("turbo", turbo);
+    p.classList.toggle("nsfw", nsfw);
     p.classList.toggle("hidden", state.tab !== "chat");
+    document.body.classList.toggle("mode-nsfw", nsfw);
+    var inp = $("#input"); if (inp) inp.placeholder = nsfw ? "Message NSFW mode…" : "Message Gabriel";
+    var ce = $("#chatEmpty"); if (ce) ce.classList.toggle("nsfw", nsfw);
+    renderModeMenu();
+  }
+  function renderModeMenu() {
+    var m = curMode();
+    $$("#modeMenu [data-mode]").forEach(function (b) { b.setAttribute("aria-checked", b.getAttribute("data-mode") === m ? "true" : "false"); });
+  }
+  function openModeMenu() {
+    var p = $("#enginePill"), menu = $("#modeMenu"), r = p.getBoundingClientRect();
+    renderModeMenu();
+    menu.classList.remove("hidden");
+    var w = menu.offsetWidth, left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+    menu.style.left = left + "px"; menu.style.top = Math.round(r.bottom + 8) + "px";
+    p.setAttribute("aria-expanded", "true");
+    var on = menu.querySelector('[aria-checked="true"]') || menu.querySelector("button"); if (on && !window.matchMedia("(pointer:coarse)").matches) on.focus();
+  }
+  function closeModeMenu() {
+    var menu = $("#modeMenu"); if (!menu || menu.classList.contains("hidden")) return false;
+    menu.classList.add("hidden"); $("#enginePill").setAttribute("aria-expanded", "false"); return true;
+  }
+  function modeKind(m) { return m === "nsfw" ? "nsfw" : "gabriel"; }
+  function setBrainMode(mode, from) {
+    var cur = curMode();
+    if (mode === cur) { renderEngine(state.engine); return Promise.resolve(); }
+    var go = function () {
+      if (mode === "turbo" && !(state.meta && state.meta.turbo_api_key_set)) {
+        openTurboSettings(); toast("Add a Turbo API key in Settings first"); renderBrainSettings(); return Promise.resolve();
+      }
+      var pill = $("#enginePill"); pill.disabled = true;
+      var label = { "default": "Default mode · Gabriel (local)", turbo: "Turbo mode · Gabriel (cloud)", nsfw: "NSFW mode · uncensored local model" }[mode];
+      return saveSettings({ brain_mode: mode }, label).then(function () {
+        pill.disabled = false;
+        loadHealth();
+        // keep Gabriel and NSFW chats separate: switching between them opens a fresh chat if this one has messages
+        var hasMsgs = msgs.children.length > 0;
+        if (modeKind(mode) !== modeKind(cur) && hasMsgs && state.convMode !== modeKind(mode) && !state.busy) {
+          return api("/api/conversations", { method: "POST", body: {} }).then(function (j) {
+            switchThread(j.conversation.id);
+            toast(mode === "nsfw" ? "New NSFW chat · Gabriel's chats stay separate" : "New chat with Gabriel");
+          }).catch(function () {});
+        }
+      });
+    };
+    if (state.meta && typeof state.meta.turbo_api_key_set === "boolean") return go();
+    return api("/api/settings").then(function (j) { state.meta = j; state.settings = j.settings; return go(); });
   }
   function openTurboSettings() {
     if (state.tab !== "settings") setTab("settings");
     setTimeout(function () { var t = $("#turboSection"); if (t) t.scrollIntoView({ block: "start", behavior: "smooth" }); }, 300);
   }
-  // v2.2.1: tapping the pill switches Turbo on/off when a key is saved; otherwise it opens Settings → Turbo Brain
-  $("#enginePill").addEventListener("click", function () {
-    var p = $("#enginePill");
-    var go = function (meta) {
-      if (!meta || !meta.turbo_api_key_set) { openTurboSettings(); toast("Add a Turbo Brain API key in Settings"); return; }
-      var on = !(state.engine && state.engine.engine === "turbo");
-      if (!on && !(state.settings && state.settings.turbo_enabled)) { openTurboSettings(); return; }
-      p.disabled = true;
-      saveSettings({ turbo_enabled: on }, on ? "Turbo Brain on" : "Turbo off · local brain").then(function () {
-        p.disabled = false;
-        var cb = $("#turboEnabled"); if (cb) cb.checked = !!(state.settings && state.settings.turbo_enabled);
-        loadHealth();
-      });
-    };
-    if (state.meta && typeof state.meta.turbo_api_key_set === "boolean") go(state.meta);
-    else api("/api/settings").then(function (j) { state.meta = j; state.settings = j.settings; go(j); }).catch(function () { openTurboSettings(); });
+  // v2.3.7: the pill opens a Default / Turbo / NSFW menu right from Chat
+  $("#enginePill").addEventListener("click", function (e) {
+    e.stopPropagation();
+    if (!closeModeMenu()) openModeMenu();
   });
+  $("#modeMenu").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-mode]"); if (!b) return;
+    closeModeMenu();
+    setBrainMode(b.getAttribute("data-mode"), "pill");
+  });
+  $("#modeMenu").addEventListener("keydown", function (e) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    var items = $$("#modeMenu [data-mode]"), i = items.indexOf(document.activeElement);
+    items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+  });
+  document.addEventListener("click", function (e) { if (!e.target.closest("#modeMenu") && !e.target.closest("#enginePill")) closeModeMenu(); });
+  window.addEventListener("resize", function () { closeModeMenu(); });
+  // Settings: Brain Mode dropdown + NSFW local model
+  function renderBrainSettings() {
+    var s = state.settings, meta = state.meta, ol = state.ollama; if (!s || !meta) return;
+    var m = curMode(), bm = $("#brainMode");
+    if (document.activeElement !== bm) bm.value = m;
+    var keyOk = !!meta.turbo_api_key_set;
+    $("#brainModeHint").textContent = m === "nsfw"
+      ? "NSFW: uncensored local " + (s.nsfw_model || "model") + " with its own creative persona. Not Gabriel; Gabriel's chats, persona and memories stay separate."
+      : m === "turbo" ? (keyOk ? "Turbo: Gabriel thinks with " + s.turbo_model + " in the cloud; tools still run on the Pi." : "Turbo needs an API key below; until then Gabriel answers locally.")
+      : "Default: Gabriel runs fully on the Pi with " + s.model + ".";
+    $("#brainSection").classList.toggle("nsfw", m === "nsfw");
+    var names = ol && ol.models ? ol.models.map(function (x) { return x.name; }) : [];
+    if (s.nsfw_model && names.indexOf(s.nsfw_model) < 0) names.unshift(s.nsfw_model);
+    var sel = $("#nsfwModel");
+    sel.innerHTML = names.map(function (n) {
+      var info = ol && ol.models ? ol.models.filter(function (x) { return x.name === n; })[0] : null;
+      var tag = /abliterat|uncensor|dolphin/i.test(n) ? " · uncensored" : "";
+      return '<option value="' + esc(n) + '"' + (n === s.nsfw_model ? " selected" : "") + ">" + esc(n) + (info && info.parameter_size ? " · " + esc(info.parameter_size) : "") + tag + "</option>";
+    }).join("");
+  }
+  $("#brainMode").addEventListener("change", function (e) { setBrainMode(e.target.value, "settings").then(renderBrainSettings); });
+  $("#nsfwModel").addEventListener("change", function (e) { saveSettings({ nsfw_model: e.target.value }, "NSFW model set to " + e.target.value).then(loadHealth); });
 
   // ---------- v2.1: SYSTEM tab = Status | Routines
   var sx = { sub: "status", routines: [], runs: [], editing: null };
@@ -1360,16 +1478,15 @@
     if (document.activeElement !== $("#ntfyServer")) $("#ntfyServer").value = s.ntfy_server || "";
     var pr = meta.turbo_presets || {};
     if (!$("#turboPreset").options.length) $("#turboPreset").innerHTML = Object.keys(pr).map(function (k) { return '<option value="' + esc(k) + '">' + esc(pr[k].label) + "</option>"; }).join("");
-    $("#turboEnabled").checked = !!s.turbo_enabled;
     if (!state.turboDirty) { $("#turboPreset").value = s.turbo_preset; $("#turboBase").value = s.turbo_base_url || ""; $("#turboModel").value = s.turbo_model || ""; }
     renderTurboModelSeg();
     $("#turboKeyHint").textContent = meta.turbo_api_key_set ? "Saved " + meta.turbo_api_key_hint : "No key saved";
     $("#turboKey").placeholder = meta.turbo_api_key_set ? "Saved — paste a new key to replace" : "Paste API key";
     turboKeyLink();
-    $("#turboSub").textContent = s.turbo_enabled ? (meta.turbo_api_key_set ? "On · " + s.turbo_model + " · falls back to local" : "On, but no API key yet — using local") : "Off · free local " + s.model;
+    $("#turboSub").textContent = curMode() === "turbo" ? (meta.turbo_api_key_set ? "Active · " + s.turbo_model + " · falls back to local" : "Selected, but no API key yet — using local") : (meta.turbo_api_key_set ? "Ready · pick Turbo in Brain Mode to use " + s.turbo_model : "Not set up · add a key to enable Turbo mode");
     renderEngine(meta.engine);
     var eng = meta.engine || {};
-    $("#aboutNote").textContent = "Gabriel v" + (meta.version || APP_VERSION) + (eng.engine === "turbo" ? " · thinking with Turbo (" + eng.model + "), tools on the Pi." : " runs entirely on the Pi.");
+    $("#aboutNote").textContent = "Gabriel v" + (meta.version || APP_VERSION) + (eng.engine === "turbo" ? " · thinking with Turbo (" + eng.model + "), tools on the Pi." : eng.engine === "nsfw" ? " · NSFW mode uses " + eng.model + " locally on the Pi." : " runs entirely on the Pi.");
   }
   // v2.3.2: Turbo model presets (Fast / Coding / Deep) - a tap fills the Model box and saves through the normal Turbo save flow
   function renderTurboModelSeg() {
@@ -1415,10 +1532,6 @@
     renderTurboModelSeg();   // v2.3.3: re-render after the model box changes (the earlier listener saw the old model)
   });
   ["#turboBase", "#turboModel"].forEach(function (id) { $(id).addEventListener("input", function () { state.turboDirty = true; }); });
-  $("#turboEnabled").addEventListener("change", function (e) {
-    var on = e.target.checked;
-    saveSettings({ turbo_enabled: on }, on ? (state.meta.turbo_api_key_set ? "Turbo Brain on" : "Turbo on — add an API key to use it") : "Turbo off · local brain");
-  });
   $("#turboSave").addEventListener("click", function () {
     var patch = { turbo_preset: $("#turboPreset").value, turbo_base_url: $("#turboBase").value.trim(), turbo_model: $("#turboModel").value.trim() };
     var k = $("#turboKey").value.trim(); if (k) patch.turbo_api_key = k;
@@ -1439,6 +1552,7 @@
   // ---------- v2.2.1: desktop keyboard shortcuts
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
+      if (closeModeMenu()) { $("#enginePill").focus(); return; }
       if (!$("#lightbox").classList.contains("hidden")) { closeLightbox(); return; }
       if (state.threadsOpen && thr.editing !== null && document.activeElement && document.activeElement.closest(".thr-edit")) { thr.editing = null; renderThreads(); return; }
       if (state.threadsOpen) { closeThreads(); return; }
@@ -1661,7 +1775,7 @@
       var right = thr.confirmDel === c.id
         ? '<div class="thr-confirm"><span>Delete?</span><button class="btn small danger" data-tact="del-yes">Delete</button><button class="btn small ghost" data-tact="cancel">No</button></div>'
         : '<button class="thr-btn" data-tact="rename" aria-label="Rename ' + esc(c.title) + '">' + ICON_PENCIL + '</button><button class="thr-btn" data-tact="del" aria-label="Delete ' + esc(c.title) + '">' + ICON_TRASH + "</button>";
-      return '<div class="thr' + (c.id === state.conv ? " on" : "") + '" data-id="' + c.id + '"><button class="thr-main" data-tact="open"><div class="thr-title">' + esc(c.title) +
+      return '<div class="thr' + (c.id === state.conv ? " on" : "") + '" data-id="' + c.id + '"><button class="thr-main" data-tact="open"><div class="thr-title">' + (c.mode === "nsfw" ? '<span class="thr-tag">NSFW</span>' : "") + esc(c.title) +
         '</div><div class="thr-prev">' + esc(plainPreview(c.preview) || meta) + (c.preview ? " · " + esc(meta) : "") + "</div></button>" + right + "</div>";
     }).join("");
     var inp = $(".thr-edit input", body);

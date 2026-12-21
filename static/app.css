@@ -700,7 +700,7 @@ img{-webkit-user-drag:none}
   .chips{display:none}
   .composer-wrap{padding-top:4px}
   #chatScroll{padding-top:8px}
-  .empty{padding-top:3vh}.empty img{width:50px;height:50px;border-radius:14px}.empty h2{font-size:19px;margin-top:10px}
+  .empty{padding-top:3vh}.empty img{width:50px;height:50px;border-radius:14px}.empty h2{font-size:19px;margin-top:10px}.nsfw-badge{width:50px;height:50px;border-radius:14px}.nsfw-badge svg{width:24px;height:24px}
   .hub-top{padding-top:6px;padding-bottom:6px}
   .sheet{height:calc(var(--app-h) - var(--st) - 12px)}
   .view.scroll{scroll-padding-top:56px}
@@ -860,3 +860,43 @@ html.standalone .topbar{padding-top:calc(var(--st) + 16px)}
   #mupFolders>*{border:0;border-radius:0;box-shadow:none;background:none}
   #mupFolders>*+*{border-top:1px solid var(--line)}
 }
+
+/* ---------- v2.3.7: brain modes (Default / Turbo / NSFW) */
+:root{--rose:#e0607e;--rose-soft:rgba(224,96,126,.13);--rose-line:rgba(224,96,126,.38)}
+.engine-pill .pill-caret{width:12px;height:12px;flex:none;fill:none!important;stroke:currentColor!important;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;opacity:.75;margin-left:-1px}
+.engine-pill.nsfw{color:var(--rose);background:var(--rose-soft);border-color:var(--rose-line)}
+.engine-pill[aria-expanded="true"]{border-color:var(--gold-line)}
+.engine-pill.nsfw[aria-expanded="true"]{border-color:var(--rose)}
+.mode-menu{position:fixed;z-index:25;min-width:236px;max-width:calc(100vw - 16px);padding:6px;border-radius:16px;background:rgba(29,29,34,.98);border:1px solid var(--line2);box-shadow:0 18px 48px rgba(0,0,0,.55);animation:mmIn .16s cubic-bezier(.2,.8,.2,1)}
+.mode-menu button{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 12px;border-radius:11px;text-align:left;color:var(--text)}
+.mode-menu button:hover,.mode-menu button:focus-visible{background:var(--surface3);outline:0}
+.mode-menu .mm-t{display:flex;flex-direction:column;min-width:0}
+.mode-menu .mm-t b{font-size:15px;font-weight:650}
+.mode-menu .mm-t small{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mode-menu .mm-dot{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid var(--line2);display:grid;place-items:center}
+.mode-menu [aria-checked="true"] .mm-dot{border-color:var(--gold)}
+.mode-menu [aria-checked="true"] .mm-dot::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--gold)}
+.mode-menu [data-mode="nsfw"] .mm-t b{color:var(--rose)}
+.mode-menu [data-mode="nsfw"][aria-checked="true"] .mm-dot{border-color:var(--rose)}
+.mode-menu [data-mode="nsfw"][aria-checked="true"] .mm-dot::after{background:var(--rose)}
+@keyframes mmIn{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.mode-menu{animation:none}}
+/* NSFW mode: the composer is unmistakably not Gabriel's */
+body.mode-nsfw .composer{border-color:var(--rose-line)}
+body.mode-nsfw .composer:focus-within{border-color:var(--rose)}
+body.mode-nsfw .send{background:var(--rose);color:#1a0b10}
+.thr-tag{display:inline-block;vertical-align:1px;margin-right:6px;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:800;letter-spacing:.04em;color:var(--rose);background:var(--rose-soft);border:1px solid var(--rose-line)}
+/* Settings: Brain Mode + Personalities */
+.section-h.nsfw span{color:var(--rose)}
+.persona-seg button{min-height:44px}
+.persona-seg button.on{color:var(--text)}
+#personaSection.nsfw ~ .card .persona-seg button.on{background:rgba(224,96,126,.22);color:#ffd9e2}
+#brainMode,#nsfwModel{width:100%}
+
+/* NSFW empty state: no Gabriel greeting, no Pi quick actions (they belong to Gabriel) */
+.e-nsfw{display:none}
+body.mode-nsfw .e-gab{display:none}
+body.mode-nsfw .e-nsfw{display:block}
+body.mode-nsfw #chips{display:none}
+.nsfw-badge{width:76px;height:76px;margin:0 auto;border-radius:20px;display:grid;place-items:center;color:var(--rose);background:var(--rose-soft);border:1px solid var(--rose-line);box-shadow:0 10px 40px rgba(224,96,126,.14)}
+.nsfw-badge svg{width:34px;height:34px;fill:currentColor;stroke:none}

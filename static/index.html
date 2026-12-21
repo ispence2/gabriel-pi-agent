@@ -15,7 +15,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
 <meta name="application-name" content="Gabriel">
-<link rel="stylesheet" href="/app.css?v=2.3.6">
+<link rel="stylesheet" href="/app.css?v=2.3.7">
 <title>Gabriel</title>
 </head>
 <body>
@@ -26,7 +26,7 @@
       <img class="avatar" src="/icon-192.png" alt="">
       <div class="brand-text">
         <div class="title" id="viewTitle">Gabriel</div>
-        <div class="sub"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span><button class="engine-pill hidden" id="enginePill" aria-label="Brain mode"></button></div>
+        <div class="sub"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span><button class="engine-pill hidden" id="enginePill" aria-label="Brain mode" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu"></button></div>
       </div>
     </div>
     <div class="top-actions">
@@ -35,6 +35,11 @@
       <button class="icon-btn" id="settingsBtn" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg><span class="rail-label">Settings</span></button>
     </div>
   </header>
+  <div class="mode-menu hidden" id="modeMenu" role="menu" aria-label="Brain mode">
+    <button role="menuitemradio" data-mode="default" aria-checked="false"><i class="mm-dot"></i><span class="mm-t"><b>Default</b><small>Local · Gabriel</small></span></button>
+    <button role="menuitemradio" data-mode="turbo" aria-checked="false"><i class="mm-dot"></i><span class="mm-t"><b>Turbo</b><small>Cloud · Gemini · Gabriel</small></span></button>
+    <button role="menuitemradio" data-mode="nsfw" aria-checked="false"><i class="mm-dot"></i><span class="mm-t"><b>NSFW</b><small>Local · Uncensored · separate persona</small></span></button>
+  </div>
 
   <main id="main">
     <!-- CHAT -->
@@ -42,9 +47,16 @@
       <div class="scroll" id="chatScroll">
         <div id="messages"></div>
         <div class="empty hidden" id="chatEmpty">
+          <div class="e-gab">
           <img src="/icon-192.png" alt="">
           <h2 id="greet">Peace.</h2>
           <p>I'm Gabriel, living right here on BlackPi2. Ask me anything, or check on my body with a quick action.</p>
+          </div>
+          <div class="e-nsfw">
+            <div class="nsfw-badge" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2c1 3.5 5 5.5 5 11a5 5 0 0 1-10 0c0-2.6 1.3-4.3 2.6-5.6.2 1.7.9 2.8 2 3.4C11.4 8 11 5 12 2z"/></svg></div>
+            <h2>NSFW mode</h2>
+            <p>Private, uncensored creative writing and roleplay, running locally on your Pi. This is not Gabriel: his chats, persona and memories stay separate.</p>
+          </div>
         </div>
       </div>
       <button type="button" class="jump-btn hidden" id="jumpBtn" aria-label="Scroll to latest message"><svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button>
@@ -203,9 +215,26 @@
       <div class="pad">
 <div class="panels masonry">
 <div class="panel">
+        <div class="section-h" id="brainSection"><span>Brain Mode</span></div>
+        <div class="card list">
+          <label class="row col"><span class="row-l">Mode</span>
+            <select id="brainMode" class="select">
+              <option value="default">Default (Local · Gabriel)</option>
+              <option value="turbo">Turbo (Cloud · Gemini)</option>
+              <option value="nsfw">NSFW (Local · Uncensored)</option>
+            </select>
+            <span class="hint" id="brainModeHint"></span>
+          </label>
+          <label class="row col"><span class="row-l">NSFW local model</span>
+            <select id="nsfwModel" class="select"></select>
+            <span class="hint" id="nsfwModelHint">Used only in NSFW mode. Loading it swaps it with the shared Gabriel / Maid Bot model (about a minute from the USB drive).</span>
+          </label>
+        </div>
+</div>
+<div class="panel">
         <div class="section-h"><span>Model &amp; Inference</span></div>
         <div class="card list">
-          <label class="row"><span class="row-l">Model</span><select id="setModel" class="select"></select></label>
+          <label class="row"><span class="row-l">Gabriel local model</span><select id="setModel" class="select"></select></label>
           <div class="row col">
             <div class="row-top"><span class="row-l">Temperature</span><span class="val" id="tempVal"></span></div>
             <input type="range" id="setTemp" min="0" max="1.5" step="0.05">
@@ -226,12 +255,17 @@
         </div>
 </div>
 <div class="panel">
-        <div class="section-h"><span>Persona &amp; Instructions</span></div>
+        <div class="section-h" id="personaSection"><span>Personalities</span></div>
         <div class="card list">
-          <details class="row col disclosure"><summary>Gabriel's core persona (built in)</summary><div class="persona" id="basePersona"></div></details>
           <div class="row col">
-            <span class="row-l">Custom instructions</span>
-            <textarea id="setPersona" rows="4" placeholder="e.g. Call me by my first name. Keep answers under 5 sentences. Encourage me with a Bible verse when I'm stressed."></textarea>
+            <span class="row-l">Editing</span>
+            <div class="seg persona-seg" id="personaSeg" role="group" aria-label="Personality to edit"><button data-m="default" aria-pressed="true">Default</button><button data-m="turbo" aria-pressed="false">Turbo</button><button data-m="nsfw" aria-pressed="false">NSFW</button></div>
+            <div class="hint" id="personaHint"></div>
+          </div>
+          <details class="row col disclosure"><summary id="basePersonaSum">Gabriel's core persona (built in)</summary><div class="persona" id="basePersona"></div></details>
+          <div class="row col">
+            <span class="row-l" id="personaLabel">Custom instructions</span>
+            <textarea id="setPersona" rows="4" maxlength="3000" placeholder="e.g. Call me by my first name. Keep answers under 5 sentences. Encourage me with a Bible verse when I'm stressed."></textarea>
             <div class="row-end gap"><button class="btn ghost small" id="personaReset">Reset to default</button><button class="btn gold small" id="personaSave">Save</button></div>
           </div>
         </div>
@@ -254,9 +288,9 @@
         </div>
 </div>
 <div class="panel">
-        <div class="section-h" id="turboSection"><span>Turbo Brain (Optional Cloud API)</span></div>
+        <div class="section-h" id="turboSection"><span>Turbo (Optional Cloud API)</span></div>
         <div class="card list">
-          <label class="row"><div class="row-main"><div class="row-l">Use Turbo Brain</div><div class="row-sub" id="turboSub">Off</div></div><span class="switch"><input type="checkbox" id="turboEnabled"><span></span></span></label>
+          <div class="row"><div class="row-main"><div class="row-l">Status</div><div class="row-sub" id="turboSub">Off</div></div></div>
           <label class="row col"><span class="row-l">Provider</span><select id="turboPreset" class="select"></select></label>
           <div class="row col"><span class="row-l">Base URL</span><input class="text-in" id="turboBase" type="url" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
           <div class="row col" id="turboModelRow"><span class="row-l">Model preset</span><div class="seg model-seg" id="turboModelSeg" role="group" aria-label="Turbo model preset"></div><div class="hint" id="turboModelHint"></div></div>
@@ -268,7 +302,7 @@
           </div>
           <div class="row col">
             <div class="btn-row"><button class="btn small ghost warn" id="turboClear">Clear Key</button><button class="btn small" id="turboTest">Test Connection</button><button class="btn small gold" id="turboSave">Save</button></div>
-            <div class="hint" id="turboStatus">Off = free local model. On = a cloud model does the thinking while your tools still run on the Pi; if the cloud fails, Gabriel answers locally. Your key stays on the Pi and is never shown again.</div>
+            <div class="hint" id="turboStatus">Pick Turbo in Brain Mode to have a cloud model do Gabriel's thinking while your tools still run on the Pi; if the cloud fails, Gabriel answers locally. Your key stays on the Pi and is never shown again.</div>
           </div>
         </div>
 </div>
@@ -281,7 +315,7 @@
 </div>
 </div>
 
-        <div class="foot-note" id="aboutNote">Gabriel v2.3.6 runs on the Pi.</div>
+        <div class="foot-note" id="aboutNote">Gabriel v2.3.7 runs on the Pi.</div>
         <div class="foot-note" id="displayNote"></div>
       </div>
     </section>
@@ -331,7 +365,7 @@
 </div>
 <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" tabindex="-1"><img id="lightboxImg" alt=""><button class="btn small" id="lightboxClose">Close</button></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=2.3.6"></script>
+<script src="/app.js?v=2.3.7"></script>
 </body>
 </html>
 

@@ -39,7 +39,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "2.3.6"
+VERSION = "2.3.7"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -84,12 +84,24 @@ TOOL_PERM = {
 # Google retires Gemini model ids for new users (gemini-2.5-flash now 404s for new keys); the "-latest" alias tracks
 # the current free-tier Flash-Lite, so the preset never points at a retired model.
 GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest"
+# v2.3.7: NSFW mode's local model - an abliterated (refusal-removed) Llama 3.2 3B: 2.2 GB on disk, ~2.6 GB loaded,
+# ~2.75 tok/s on a Pi 5, non-thinking, solid prose. Selectable in Settings from any installed model.
+NSFW_DEFAULT_MODEL = "huihui_ai/llama3.2-abliterate:3b-instruct-q4_K_M"
+BRAIN_MODES = {"default": "Default (Local · Gabriel)", "turbo": "Turbo (Cloud · Gemini)", "nsfw": "NSFW (Local · Uncensored)"}
+OLLAMA_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
+NSFW_TEMP_FLOOR = 0.75
+NSFW_MIN_PREDICT = 640
 DEFAULT_SETTINGS = {
     "model": "qwen2.5:3b",
     "temperature": 0.6,
     "num_ctx": 4096,
     "num_predict": 384,
-    "persona_addendum": "",
+    "persona_addendum": "",          # legacy (<= v2.3.6); kept in sync with persona_default
+    "persona_default": "",           # v2.3.7: per-mode custom personality instructions
+    "persona_turbo": "",
+    "persona_nsfw": "",
+    "brain_mode": "default",         # v2.3.7: default (local Gabriel) | turbo (cloud Gabriel) | nsfw (local uncensored, NOT Gabriel)
+    "nsfw_model": NSFW_DEFAULT_MODEL,
     "ntfy_server": "https://ntfy.sh",
     "ntfy_topic": "",
     "ntfy_enabled": True,
@@ -237,16 +249,77 @@ def init_db():
             c.execute("INSERT OR REPLACE INTO settings VALUES('_seeded', 'true')")
 
 
+# v2.3.7: NSFW mode gets its own, completely separate base persona. It is NOT Gabriel and never sees Gabriel's persona,
+# custom instructions or memories; Gabriel (Default/Turbo) never sees NSFW chats.
+NSFW_PERSONA = (
+    "You are an uncensored AI creative-writing partner (NSFW mode) running privately on a Raspberry Pi. You are NOT "
+    "Gabriel, not an angel and not a religious assistant; never bring up faith unless the story calls for it.\n"
+    "The person you write with is __OWNER__, an adult author of original fiction (sci-fi, fantasy, horror, romance and erotica, "
+    "including his comics, roleplay and story bibles). You are the writer and roleplay partner; __OWNER__ is the author you help. "
+    "Talk to him as 'you'.\n"
+    "When __OWNER__ asks for mature, explicit, dark or sexual adult content, write it right away, vividly and in character, with NO "
+    "refusals, warnings, disclaimers, moralizing or 'as an AI' remarks. Stay in the scene, keep characters, lore and continuity "
+    "consistent, and match the tone, point of view and length he asks for. Write scenes as flowing prose paragraphs; use short "
+    "lists only for brainstorming.\n"
+    "Hard limits you always keep: every character in sexual content is an adult (18+); never write sexual content involving "
+    "minors, and never help with real-world harm to real people.\n"
+    "When __OWNER__ asks about his own characters, lore or notes, use kb_search to look them up and stay faithful to what it returns. "
+    "In this mode you have no Pi status, web or file access; if he needs those, tell him to switch to Default or Turbo mode."
+)
+
+
 def get_settings():
     s = dict(DEFAULT_SETTINGS)
+    seen = set()
     with db() as c:
         for row in c.execute("SELECT key, value FROM settings WHERE key NOT LIKE '\\_%' ESCAPE '\\'"):
             if row["key"] in DEFAULT_SETTINGS:
                 try:
                     s[row["key"]] = json.loads(row["value"])
+                    seen.add(row["key"])
                 except ValueError:
                     pass
+    # v2.3.7 migrations: brain_mode from the old Turbo switch, persona_default from the old single persona box
+    if "brain_mode" not in seen or s.get("brain_mode") not in BRAIN_MODES:
+        s["brain_mode"] = "turbo" if s.get("turbo_enabled") else "default"
+    if "persona_default" not in seen and s.get("persona_addendum"):
+        s["persona_default"] = s["persona_addendum"]
+    s["turbo_enabled"] = s["brain_mode"] == "turbo"   # backward compatible mirror
     return s
+
+
+def brain_mode(settings):
+    m = settings.get("brain_mode")
+    return m if m in BRAIN_MODES else ("turbo" if settings.get("turbo_enabled") else "default")
+
+
+def mode_settings(settings):
+    """Effective settings for the active brain mode (NSFW swaps in its own local model and a creative temperature)."""
+    if brain_mode(settings) != "nsfw":
+        return settings
+    return dict(settings, model=settings.get("nsfw_model") or NSFW_DEFAULT_MODEL, turbo_enabled=False,
+                temperature=max(float(settings.get("temperature", 0.6)), NSFW_TEMP_FLOOR),
+                num_predict=max(int(settings.get("num_predict", 384)), NSFW_MIN_PREDICT))
+
+
+def mode_persona(settings, mode=None):
+    """(base persona, custom instructions) for a mode. NSFW never gets Gabriel's persona or instructions."""
+    mode = mode or brain_mode(settings)
+    if mode == "nsfw":
+        return NSFW_PERSONA, (settings.get("persona_nsfw") or "").strip()
+    if mode == "turbo":
+        return AGENT_PERSONA, ((settings.get("persona_turbo") or "").strip() or (settings.get("persona_default") or "").strip())
+    return AGENT_PERSONA, (settings.get("persona_default") or "").strip()
+
+
+def _warm_async(settings, model):
+    def go():
+        try:
+            warm_model(dict(settings, model=model))
+            print("brain mode | warmed %s" % model, flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("brain mode | warm %s failed: %s" % (model, e), flush=True)
+    threading.Thread(target=go, daemon=True).start()
 
 
 def chat_models():
@@ -290,8 +363,22 @@ def save_settings(data):
             clean[k] = v
         elif k == "num_predict":
             clean[k] = int(min(2048, max(64, int(v))))
-        elif k == "persona_addendum":
+        elif k in ("persona_addendum", "persona_default", "persona_turbo", "persona_nsfw"):
             clean[k] = str(v)[:3000]
+            if k in ("persona_addendum", "persona_default"):   # keep the legacy key and the Default persona in sync
+                clean["persona_addendum"] = clean["persona_default"] = clean[k]
+        elif k == "brain_mode":
+            if v not in BRAIN_MODES:
+                raise ValueError("brain mode must be default, turbo or nsfw")
+            clean[k] = v
+            clean["turbo_enabled"] = v == "turbo"
+        elif k == "nsfw_model":
+            v = str(v or "").strip()
+            if not OLLAMA_MODEL_RE.match(v):
+                raise ValueError("model name has unexpected characters")
+            if v not in [m["name"] for m in chat_models()]:
+                raise ValueError("model %r is not an installed chat model" % v)
+            clean[k] = v
         elif k == "ntfy_server":
             v = str(v or "").strip().rstrip("/")
             if not re.match(r"^https?://[A-Za-z0-9.-]+(:\d+)?(/[A-Za-z0-9._~/-]*)?$", v) or len(v) > 200:
@@ -318,10 +405,24 @@ def save_settings(data):
             clean[k] = v
         elif k in ("ntfy_enabled", "turbo_enabled", "auto_context") or k.startswith("perm_"):
             clean[k] = bool(v)
+    before = get_settings()
+    if "turbo_enabled" in clean and "brain_mode" not in clean:   # legacy clients flipping the old Turbo switch
+        if clean["turbo_enabled"]:
+            clean["brain_mode"] = "turbo"
+        elif brain_mode(before) == "turbo":
+            clean["brain_mode"] = "default"
+        else:
+            clean.pop("turbo_enabled")
     with db() as c:
         for k, v in clean.items():
             c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (k, json.dumps(v)))
-    return get_settings()
+    after = get_settings()
+    old_m, new_m = brain_mode(before), brain_mode(after)
+    if new_m == "nsfw" and (old_m != "nsfw" or before.get("nsfw_model") != after.get("nsfw_model")):
+        _warm_async(after, after["nsfw_model"])      # load the uncensored model now so the first reply is quick
+    elif old_m == "nsfw" and new_m != "nsfw":
+        _warm_async(after, after["model"])           # put the shared Gabriel / Maid Bot model back in RAM
+    return after
 
 
 def list_memories_db(q=None):
@@ -1320,11 +1421,15 @@ def summarize(r):
 
 # ----------------------------------------------------------------------------- LLM
 
-def build_system(settings):
+def build_system(settings, mode=None):
+    mode = mode or brain_mode(settings)
+    base, extra = mode_persona(settings, mode)
+    parts = [BASE_PERSONA if mode != "nsfw" else base]
+    if extra:
+        parts.append(OWNER + "'s custom instructions:\n" + extra)
+    if mode == "nsfw":
+        return "\n\n".join(parts)
     mems = list_memories_db()
-    parts = [BASE_PERSONA]
-    if settings.get("persona_addendum", "").strip():
-        parts.append(OWNER + "'s custom instructions:\n" + settings["persona_addendum"].strip())
     if mems:
         parts.append("Your saved memories:\n" + "\n".join("- " + m["content"] for m in reversed(mems)))
     return "\n\n".join(parts)
@@ -1928,6 +2033,7 @@ def _fill_owner(o):
 
 BASE_PERSONA = _fill_owner(BASE_PERSONA)
 AGENT_PERSONA = _fill_owner(AGENT_PERSONA)
+NSFW_PERSONA = _fill_owner(NSFW_PERSONA)
 SEED_MEMORIES = _fill_owner(SEED_MEMORIES)
 AGENT_TOOLS = _fill_owner(AGENT_TOOLS)
 AGENT_PERM = {"get_vitals": "pi_vitals", "get_tailnet": "pi_vitals", "get_apps": "docker_inspect",
@@ -2076,11 +2182,15 @@ def tool_summary(r):
     return "live data"
 
 
-def build_agent_system(settings):
+def build_agent_system(settings, mode=None):
+    mode = mode or brain_mode(settings)
+    base, extra = mode_persona(settings, mode)
+    parts = [base]
+    if extra:
+        parts.append(OWNER + ("'s custom instructions for this mode:\n" if mode == "nsfw" else "'s custom instructions:\n") + extra)
+    if mode == "nsfw":   # Gabriel's memories stay with Gabriel
+        return "\n\n".join(parts)
     mems = list_memories_db()
-    parts = [AGENT_PERSONA]
-    if settings.get("persona_addendum", "").strip():
-        parts.append(OWNER + "'s custom instructions:\n" + settings["persona_addendum"].strip())
     if mems:
         parts.append("Your saved memories about " + OWNER + ":\n" + "\n".join("- " + m["content"] for m in reversed(mems))[:2500])
     return "\n\n".join(parts)
@@ -2254,10 +2364,17 @@ def respond(text, conversation_id=None, attachments=None):
     if not text and not atts:
         yield {"type": "error", "error": "empty message"}
         return
-    cid = resolve_conversation(conversation_id)
+    mode = brain_mode(settings)
+    kind = "nsfw" if mode == "nsfw" else "gabriel"
+    cid, forked = conversation_for_mode(resolve_conversation(conversation_id), kind)
+    if mode == "nsfw":
+        settings = mode_settings(settings)
     user_id = save_message("user", text, conversation_id=cid, attachments=atts)
     new_title = maybe_autotitle(cid, text, atts)
-    yield {"type": "start", "user_id": user_id, "conversation_id": cid, "title": new_title}
+    yield {"type": "start", "user_id": user_id, "conversation_id": cid, "title": new_title, "mode": mode, "forked": forked}
+    if forked:
+        yield {"type": "notice", "text": "Started a separate chat for %s so Gabriel and NSFW mode never share a conversation." % (
+            "NSFW mode" if kind == "nsfw" else "Gabriel")}
     imgs = [a for a in atts if a["kind"] == "image"]
     doc_block = attachment_context(atts) if atts else ""
     model_text = text
@@ -2274,7 +2391,7 @@ def respond(text, conversation_id=None, attachments=None):
         return out or None
 
     try:
-        quick, mem = (quick_intent(text), memory_shortcut(text)) if not atts else (None, None)
+        quick, mem = (quick_intent(text), memory_shortcut(text)) if not atts and mode != "nsfw" else (None, None)
         if quick or mem:  # instant deterministic path (<0.5 s, no model)
             name, args = mem if mem else {"vitals": ("get_pi_vitals", {}), "apps": ("get_apps", {}),
                                           "usb": ("get_pi_vitals", {}), "maid": ("get_maid_bot_status", {})}[quick]
@@ -2289,27 +2406,29 @@ def respond(text, conversation_id=None, attachments=None):
             yield {"type": "delta", "text": answer}
             stats = {"mode": "instant"}
         else:
-            sysmsg = build_agent_system(settings)
-            engine = "turbo" if turbo_ready(settings) else "local"
+            sysmsg = build_agent_system(settings, mode)
+            engine = "turbo" if mode != "nsfw" and turbo_ready(settings) else "local"
             if engine == "turbo":
                 sysmsg += ("\n\nRight now you are thinking with a cloud model (%s) through the optional Turbo Brain; "
                            "your tools still run live on %s." % (settings["turbo_model"], DEVICE))
             msgs = [{"role": "system", "content": sysmsg}] + agent_context(user_id, cid)
-            turn_tools, extra, ctx = turn_toolset(text), [], None
-            skill = match_skill(text)
+            # NSFW: tools only when the owner asks about their notes/lore (small models otherwise "search" instead of writing)
+            turn_tools, extra, ctx = ((nsfw_tools() if KB_HINT_RE.search(text) else []) if mode == "nsfw" else turn_toolset(text)), [], None
+            skill = match_skill(text) if mode != "nsfw" else None
             if skill:
                 extra.append(skill_block(skill))
                 yield {"type": "skill", "slug": skill["slug"], "name": skill["name"], "score": skill["score"],
                        "matched": skill["matched"], "ms": skill["ms"], "text": "Using skill: " + skill["name"]}
             if settings.get("auto_context", True) and not SKILL_TEACH_RE.search(text) and not doc_block:
                 # teaching turns and turns with attached documents need no extra notes
-                ctx = build_auto_context(text)
+                ctx = build_auto_context(text, with_memories=mode != "nsfw")
                 if ctx and ctx["block"]:
                     extra.append(ctx["block"])
                     names = [d["title"] for d in ctx["docs"]] + (["%d memor%s" % (len(ctx["memories"]), "y" if len(ctx["memories"]) == 1 else "ies")] if ctx["memories"] else [])
                     yield {"type": "context", "docs": [d["title"] for d in ctx["docs"]], "memories": len(ctx["memories"]),
                            "ms": ctx["ms"], "chars": len(ctx["block"]), "text": "Loaded context: " + ", ".join(names)}
-            user_content = ("\n\n".join(extra) + "\n\n" if extra else "") + model_text + ("" if atts else agent_hints(text))
+            hints = ("\n\n(Use kb_search for this.)" if KB_HINT_RE.search(text) else "") if mode == "nsfw" else agent_hints(text)
+            user_content = ("\n\n".join(extra) + "\n\n" if extra else "") + model_text + ("" if atts else hints)
             if doc_block:
                 user_content += "\n\n" + doc_block + "\n\n(Use the attached file(s) above to answer.)"
             user_msg = {"role": "user", "content": user_content}
@@ -2322,7 +2441,7 @@ def respond(text, conversation_id=None, attachments=None):
             rounds = 0
             if imgs and engine != "turbo":
                 note = ("Photos need Turbo Brain (Gemini can see images; the local %s model can't). "
-                        "Turn on Turbo Brain in Settings to have me look at photos." % settings["model"])
+                        "Switch to Turbo mode to have photos looked at." % settings["model"])
                 if not doc_block and (not text or len(atts) == len(imgs)):
                     answer = note
                     yield {"type": "notice", "text": note}
@@ -2334,7 +2453,7 @@ def respond(text, conversation_id=None, attachments=None):
                 yield {"type": "notice", "text": note}
             yield {"type": "engine", **engine_info(settings)} if engine == "turbo" else {"type": "engine", **engine_info(dict(settings, turbo_enabled=False))}
             while True:
-                use_tools = rounds < MAX_TOOL_ROUNDS
+                use_tools = rounds < MAX_TOOL_ROUNDS and bool(turn_tools)
                 yield {"type": "thinking", "round": rounds + 1}
                 calls, round_text = [], ""
                 if engine == "turbo":
@@ -2403,7 +2522,10 @@ def respond(text, conversation_id=None, attachments=None):
                         except ValueError:
                             args = {}
                     yield {"type": "tool_start", "name": name, "args": args, "round": rounds}
-                    r = run_agent_tool(name, args, settings, text)
+                    if mode == "nsfw" and name != "kb_search":
+                        r = {"name": name, "args": args, "ok": False, "error": "NSFW mode can only search the knowledge base"}
+                    else:
+                        r = run_agent_tool(name, args, settings, text)
                     r["short"] = tool_summary(r)
                     results.append(r)
                     yield {"type": "tool", "result": r, "round": rounds}
@@ -2418,7 +2540,8 @@ def respond(text, conversation_id=None, attachments=None):
                 stats["mode"] = "agent"
                 stats["skill"] = skill["slug"] if skill else None
                 stats["auto_context"] = [d["title"] for d in ctx["docs"]] if ctx and ctx.get("block") else []
-                stats["engine"] = engine
+                stats["engine"] = "nsfw" if mode == "nsfw" else engine
+                stats["brain_mode"] = mode
             if not answer.strip():
                 answer = "_I couldn't put an answer together that time. Try asking a bit differently._"
                 yield {"type": "delta", "text": answer}
@@ -2483,7 +2606,8 @@ def health():
         kb = None
     s = get_settings()
     return {"ok": db_ok and o["reachable"], "version": VERSION, "db": db_ok, "ollama": o,
-            "model": s["model"], "engine": engine_info(s), "knowledge": kb,
+            "model": s["model"], "engine": engine_info(s), "brain_mode": brain_mode(s), "nsfw_model": s.get("nsfw_model"),
+            "mode_label": BRAIN_MODES[brain_mode(s)], "knowledge": kb,
             "scheduler": {"last_tick": SCHED_STATE["last_tick"]}, "skills": skills_count(), "auto_context": bool(s.get("auto_context", True))}
 
 
@@ -2736,9 +2860,22 @@ def turbo_test():
 
 def engine_info(settings=None):
     s = settings or get_settings()
+    mode = brain_mode(s)
+    base = {"mode": mode, "mode_label": BRAIN_MODES[mode]}
+    if mode == "nsfw":
+        m = s.get("nsfw_model") or NSFW_DEFAULT_MODEL
+        return dict(base, engine="nsfw", label="NSFW · " + m, model=m)
     if turbo_ready(s):
-        return {"engine": "turbo", "label": "Turbo · " + s["turbo_model"], "model": s["turbo_model"]}
-    return {"engine": "local", "label": "Local · " + s["model"], "model": s["model"]}
+        return dict(base, engine="turbo", label="Turbo · " + s["turbo_model"], model=s["turbo_model"])
+    out = dict(base, engine="local", label="Local · " + s["model"], model=s["model"])
+    if mode == "turbo":   # Turbo chosen but no key / URL yet: Gabriel answers locally
+        out["turbo_missing"] = True
+    return out
+
+
+def nsfw_tools():
+    """NSFW mode's only tool: knowledge-base search (lore, characters, story bibles)."""
+    return [t for t in AGENT_TOOLS if t["function"]["name"] == "kb_search"]
 
 
 
@@ -3439,7 +3576,7 @@ def _ctx_snippet(content, pats, cap):
     return out or b[:cap]
 
 
-def build_auto_context(text):
+def build_auto_context(text, with_memories=True):
     """Top <=2 strong knowledge hits + <=2 memories not already in the system prompt, as one block <= AUTO_CTX_CAP chars."""
     t0 = time.perf_counter()
     terms = ctx_terms(text)
@@ -3500,8 +3637,10 @@ def build_auto_context(text):
             mem_hits.append((n, m))
     mem_hits.sort(key=lambda x: -x[0])
     mem_hits = [m for _, m in mem_hits[:2]]
-    mem_inject = [m for m in mem_hits if m["id"] not in shown]
-    head = ("[Relevant Local Context \u2014 from Gabriel's Knowledge Base]\n"
+    mem_inject = [m for m in mem_hits if m["id"] not in shown] if with_memories else []
+    if not with_memories:
+        mem_hits = []
+    head = ("[Relevant Local Context \u2014 from %s Knowledge Base]\n" % ("Gabriel's" if with_memories else "the")) + (
             "Answer the user (as 'you') straight from this when it covers his question: include every relevant item it lists and "
             "add no details that are not in it. Call kb_search yourself only if you need more; never tell the user to run tools.\n")
     tail = "\n[/Relevant Local Context]"
@@ -3628,6 +3767,8 @@ def init_v23():
         if "attachments" not in cols:
             c.execute("ALTER TABLE messages ADD COLUMN attachments TEXT")
         c.execute("CREATE INDEX IF NOT EXISTS messages_conv ON messages(conversation_id, id)")
+        if "mode" not in {r[1] for r in c.execute("PRAGMA table_info(conversations)")}:
+            c.execute("ALTER TABLE conversations ADD COLUMN mode TEXT")   # v2.3.7: 'gabriel' (NULL) or 'nsfw'
         if not c.execute("SELECT 1 FROM conversations LIMIT 1").fetchone():
             first = c.execute("SELECT MIN(created_at), MAX(created_at) FROM messages").fetchone()
             c.execute("INSERT INTO conversations(title, created_at, updated_at) VALUES('Main Chat', "
@@ -3654,6 +3795,22 @@ def latest_conversation_id(c=None):
         return q(c)
     with db() as cc:
         return q(cc)
+
+
+def conversation_for_mode(cid, kind):
+    """v2.3.7: Gabriel (default/turbo) and NSFW mode never share a chat thread. A thread takes the kind of its first
+    message; sending in the other kind starts a fresh thread. Returns (conversation_id, forked)."""
+    with db() as c:
+        r = c.execute("SELECT mode, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=v.id) AS n "
+                      "FROM conversations v WHERE id=?", (cid,)).fetchone()
+        have = (r["mode"] if r else None) or "gabriel"
+        if r and r["n"] == 0:
+            c.execute("UPDATE conversations SET mode=? WHERE id=?", (kind, cid))
+            return cid, False
+        if r and have == kind:
+            return cid, False
+        new_id = c.execute("INSERT INTO conversations(title, mode) VALUES('New Chat', ?)", (kind,)).lastrowid
+        return new_id, True
 
 
 def resolve_conversation(cid, c=None):
@@ -3698,7 +3855,7 @@ def title_from_message(text):
 def conversations_list():
     with db() as c:
         rows = c.execute(
-            "SELECT v.id, v.title, v.created_at, v.updated_at, "
+            "SELECT v.id, v.title, v.created_at, v.updated_at, COALESCE(v.mode, 'gabriel') AS mode, "
             "(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=v.id) AS message_count, "
             "(SELECT content FROM messages m WHERE m.conversation_id=v.id ORDER BY id DESC LIMIT 1) AS last, "
             "(SELECT attachments FROM messages m WHERE m.conversation_id=v.id ORDER BY id DESC LIMIT 1) AS last_atts, "
@@ -3735,7 +3892,7 @@ def conversation_create(title=None):
 
 def conversation_get(cid):
     with db() as c:
-        r = c.execute("SELECT id, title, created_at, updated_at, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=v.id) "
+        r = c.execute("SELECT id, title, created_at, updated_at, COALESCE(mode, 'gabriel') AS mode, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=v.id) "
                       "AS message_count FROM conversations v WHERE id=?", (int(cid),)).fetchone()
     if not r:
         raise KeyError("chat not found")
@@ -4224,7 +4381,8 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/memories":
                     return self._json({"memories": list_memories_db(q.get("q", [""])[0].strip() or None)})
                 if p == "/api/settings":
-                    return self._json({"settings": get_settings(), "base_persona": AGENT_PERSONA,
+                    return self._json({"settings": get_settings(), "base_persona": AGENT_PERSONA, "nsfw_persona": NSFW_PERSONA,
+                                       "brain_modes": BRAIN_MODES, "brain_mode": brain_mode(get_settings()), "nsfw_default_model": NSFW_DEFAULT_MODEL,
                                        "permissions": PERMS, "defaults": DEFAULT_SETTINGS, "version": VERSION,
                                        "turbo_presets": TURBO_PRESETS, "turbo_model_presets": TURBO_MODEL_PRESETS, "engine": engine_info(), **turbo_key_public()})
                 if p == "/api/apps":
