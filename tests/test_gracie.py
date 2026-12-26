@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.1.1")
+        self.assertEqual(server.VERSION, "4.2.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -513,6 +513,59 @@ class TestGracieV280(unittest.TestCase):
         self.assertIn("Autonomy update failed", js)
         self.assertIn("Pulse failed", js)
         self.assertIn('loadMindCard();', js)
+
+
+    def test_v420_episodic_memory_and_open_loops(self):
+        import tempfile, sqlite3, memory_mind
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "m.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            with _db() as c:
+                c.execute("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))")
+            memory_mind.init_mind_db(_db)
+            m1 = memory_mind.add_episodic_memory(_db, "Isaac had a brutal shift at Family Dollar Palmetto", importance=5)
+            m2 = memory_mind.add_episodic_memory(_db, "Favorite pizza topping is pepperoni", importance=2)
+            self.assertEqual(m1["emotion_tag"], "stressed")
+            hits = memory_mind.recall_relevant_memories(_db, "how was that shift at Family Dollar", limit=2)
+            self.assertEqual(hits[0]["id"], m1["id"])
+            lp = memory_mind.add_open_loop(_db, "Check how the shift went", context="brutal Tuesday", priority=4, due_at="2020-01-01 00:00:00")
+            self.assertEqual(len(memory_mind.due_open_loops(_db)), 1)
+            memory_mind.resolve_open_loop(_db, lp["id"])
+            self.assertEqual(len(memory_mind.due_open_loops(_db)), 0)
+            memory_mind.add_reflection(_db, "dream", "Good progress today", mood="proud", takeaway="Shipped v4.2.0")
+            ctx = memory_mind.build_mind_context(_db, "Family Dollar shift", compact=False)
+            self.assertIn("Relevant memories:", ctx)
+            self.assertIn("Latest reflection:", ctx)
+
+    def test_v420_local_guard_scaffolding_and_pruning(self):
+        import local_guard
+        raw = '<think>internal reasoning</think>```json\n{"diary": "Solid day.", "goal": "Rest up", "new_memories": ["Likes Pi 5",],}\n```'
+        parsed = local_guard.parse_llm_json(raw, required_keys=("diary", "goal", "new_memories"), defaults={"diary": "", "goal": "", "new_memories": []})
+        self.assertEqual(parsed["diary"], "Solid day.")
+        self.assertEqual(parsed["new_memories"], ["Likes Pi 5"])
+        self.assertEqual(local_guard.strip_think_tags("<think>secret</think>Hello!"), "Hello!")
+        msgs = [{"role": "system", "content": "X" * 5000}] + [{"role": "user", "content": f"m{i}"} for i in range(20)]
+        budgeted = local_guard.prepare_local_messages(msgs, max_turns=6, max_system_chars=500)
+        self.assertEqual(len(budgeted), 7)
+        self.assertEqual(len(budgeted[0]["content"]), 500)
+        opts = local_guard.tuned_local_options({"temperature": 0.6})
+        self.assertGreaterEqual(opts["repeat_penalty"], 1.12)
+        blk, ran = local_guard.preroute_local_tools("check my Pi RAM and temp", {}, None, vitals_fn=lambda: {"temp_f": 108.5, "ram_avail_gib": 5.1})
+        self.assertIn("pi_vitals", ran)
+        self.assertIn("108.5", blk)
+        fake_tools = [{"function": {"name": n}} for n in ("web_search", "jellyfin_power", "docker_stats", "manage_reminders", "net_diag")]
+        self.assertEqual(local_guard.prune_tools_for_local("hey how are you doing tonight?", fake_tools), [])
+        pruned = local_guard.prune_tools_for_local("wake up jellyfin and check my reminders", fake_tools)
+        self.assertEqual({t["function"]["name"] for t in pruned}, {"jellyfin_power", "manage_reminders"})
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

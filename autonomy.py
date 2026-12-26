@@ -13,6 +13,8 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import memory_mind
+import local_guard
 from datetime import datetime, timedelta
 
 DEFAULT_CONFIG = {
@@ -49,6 +51,7 @@ def init_autonomy_db(db_fn):
             );
             """
         )
+    memory_mind.init_mind_db(db_fn)
 
 
 def set_state(db_fn, key, value):
@@ -149,7 +152,7 @@ def mark_user_engaged(db_fn):
     set_state(db_fn, "mind_state", "ENGAGED")
 
 
-def call_autonomy_llm(prompt, settings, api_key="", ollama_url="http://127.0.0.1:11434"):
+def call_autonomy_llm(prompt, settings, api_key="", ollama_url="http://127.0.0.1:11434", json_mode=False):
     """Route to configured Turbo endpoint first (Gemini native OR any OpenAI-compatible rented GPU / vLLM / RunPod / OpenRouter),
     with automatic on-demand 5m local Ollama fallback."""
     s = settings or {}
@@ -280,14 +283,19 @@ def run_dream_cycle(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11
         "Review these messages from the last 24 hours and return ONLY valid JSON with keys:\n"
         '{"diary": "1-2 warm, grounded first-person sentences summarizing today", '
         '"goal": "one short helpful intention for tomorrow", '
-        '"new_memories": ["at most 2 genuinely lasting facts worth saving long-term, or empty list"]}\n\n'
+        '"mood": "warm|proud|curious|playful|calm", '
+        '"takeaway": "one concise insight about what mattered most today", '
+        '"new_memories": ["at most 2 genuinely lasting facts worth saving long-term, or empty list"], '
+        '"open_loops": ["at most 2 unfinished topics or natural follow-ups for tomorrow, or empty list"]}\n\n'
         + convo
     )
     try:
-        raw, engine = call_autonomy_llm(prompt, settings, api_key=api_key, ollama_url=ollama_url)
-        # Extract JSON block safely
-        j_start, j_end = raw.find("{"), raw.rfind("}")
-        parsed = json.loads(raw[j_start : j_end + 1]) if (j_start != -1 and j_end > j_start) else {"diary": raw[:220], "goal": "", "new_memories": []}
+        raw, engine = call_autonomy_llm(prompt, settings, api_key=api_key, ollama_url=ollama_url, json_mode=True)
+        parsed = local_guard.parse_llm_json(
+            raw,
+            required_keys=("diary", "goal", "mood", "takeaway", "new_memories", "open_loops"),
+            defaults={"diary": raw[:220], "goal": "", "mood": "warm", "takeaway": "", "new_memories": [], "open_loops": []},
+        )
     except Exception as e:
         set_state(db_fn, "mind_state", "IDLE")
         log_autonomy(db_fn, "dream", "ERROR", str(e)[:200])
@@ -295,17 +303,34 @@ def run_dream_cycle(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11
 
     diary_txt = (parsed.get("diary") or "").strip()[:400]
     goal_txt = (parsed.get("goal") or "").strip()[:200]
+    mood_txt = (parsed.get("mood") or "warm").strip()[:24] or "warm"
+    takeaway_txt = (parsed.get("takeaway") or "").strip()[:300]
     saved_mems = 0
+    saved_loops = 0
     with db_fn() as c:
         if diary_txt:
-            c.execute("INSERT INTO diary_entries(day, summary, mood) VALUES(?, ?, ?)", (today, diary_txt, "calm"))
-        for mem in (parsed.get("new_memories") or [])[:2]:
-            m_clean = str(mem or "").strip()
-            if len(m_clean) >= 10:
-                exists = c.execute("SELECT 1 FROM memories WHERE lower(content)=lower(?)", (m_clean,)).fetchone()
-                if not exists:
-                    c.execute("INSERT INTO memories(content) VALUES(?)", (m_clean[:300],))
-                    saved_mems += 1
+            c.execute("INSERT INTO diary_entries(day, summary, mood) VALUES(?, ?, ?)", (today, diary_txt, mood_txt))
+    if diary_txt:
+        try:
+            memory_mind.add_reflection(db_fn, "dream", diary_txt, mood=mood_txt, takeaway=takeaway_txt)
+        except Exception:
+            pass
+    for mem in (parsed.get("new_memories") or [])[:2]:
+        m_clean = str(mem or "").strip()
+        if len(m_clean) >= 10:
+            try:
+                memory_mind.add_episodic_memory(db_fn, m_clean[:300], importance=4, api_key=api_key)
+                saved_mems += 1
+            except Exception:
+                pass
+    for lp in (parsed.get("open_loops") or [])[:2]:
+        lp_clean = str(lp or "").strip()[:200]
+        if len(lp_clean) >= 4:
+            try:
+                memory_mind.add_open_loop(db_fn, lp_clean, context=diary_txt[:180], priority=3)
+                saved_loops += 1
+            except Exception:
+                pass
 
     set_state(db_fn, "last_dream_day", today)
     if diary_txt:
@@ -445,8 +470,22 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     elif not down and st.get("last_down_alert"):
         set_state(db_fn, "last_down_alert", "")
 
+    due_loops = memory_mind.due_open_loops(db_fn, now=now) if not quiet else []
     ok_pro, _ = can_send_proactive(db_fn, settings, now=now)
-    if ok_pro:
+    if due_loops and cfg["autonomy_mode"] == "auto":
+        key = api_key_fn() if callable(api_key_fn) else ""
+        lp = due_loops[0]
+        try:
+            res = run_proactive_checkin(
+                db_fn, settings, api_key=key, ntfy_fn=ntfy_fn,
+                reason=f"open_loop: {lp['topic']}", force=True
+            )
+            if res.get("sent"):
+                memory_mind.resolve_open_loop(db_fn, lp["id"])
+                actions.append("open_loop_followup")
+        except Exception as e:
+            log_autonomy(db_fn, "open_loop", "ERROR", str(e)[:180])
+    elif ok_pro:
         key = api_key_fn() if callable(api_key_fn) else ""
         try:
             res = run_proactive_checkin(db_fn, settings, api_key=key, ntfy_fn=ntfy_fn, reason="2h_proactive_pulse")
@@ -464,8 +503,9 @@ def autonomy_status(db_fn, settings):
     with db_fn() as c:
         logs = [dict(r) for r in c.execute("SELECT id, kind, decision, detail, created_at FROM autonomy_log ORDER BY id DESC LIMIT 20").fetchall()]
         diaries = [dict(r) for r in c.execute("SELECT id, day, summary, mood, created_at FROM diary_entries ORDER BY id DESC LIMIT 7").fetchall()]
+    mind = memory_mind.mind_summary(db_fn)
     return {
-        "version": "4.0.0",
+        "version": "4.2.0",
         "config": cfg,
         "quiet_now": is_quiet_hours(None, cfg["quiet_start"], cfg["quiet_end"]),
         "mind_state": st.get("mind_state") or "IDLE",
@@ -476,6 +516,14 @@ def autonomy_status(db_fn, settings):
         "active_goal": st.get("active_goal") or "",
         "diaries": diaries,
         "recent_log": logs,
+        "open_loops": mind["open_loops"],
+        "reflections": mind["reflections"],
+        "memory_stats": {
+            "total": mind["memories_total"],
+            "embedded": mind["memories_embedded"],
+            "open_loops": mind["open_loops_count"],
+            "reflections": mind["reflections_count"],
+        },
     }
 
 

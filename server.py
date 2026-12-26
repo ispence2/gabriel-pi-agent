@@ -28,6 +28,8 @@ import urllib.request
 import mood_engine
 import abilities
 import autonomy
+import memory_mind
+import local_guard
 import db_layer
 import pi_metrics
 import voice_tts
@@ -48,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.1.1"
+VERSION = "4.2.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -211,6 +213,7 @@ def init_db():
     db_layer.init_core_schema(DB_PATH, SEED_MEMORIES)
     abilities.init_abilities_db(db)
     autonomy.init_autonomy_db(db)
+    memory_mind.init_mind_db(db)
 
 # v2.3.7: NSFW mode gets its own, completely separate base persona. It is NOT Gracie and never sees Gracie's persona,
 # custom instructions or memories; Gracie (Default/Turbo) never sees NSFW chats.
@@ -2688,10 +2691,14 @@ def _tool_calls_from_text(txt):
 
 def agent_round(messages, settings, use_tools=True, num_predict=None, tools=None):
     """One streamed /api/chat call. Yields ('delta', text) | ('calls', [..]) | ('stats', {...}) | ('held', text)."""
-    payload = {"model": settings["model"], "messages": messages, "stream": True, "keep_alive": "5m",
-               "options": llm_options(settings, num_predict)}
+    guarded_msgs = local_guard.prepare_local_messages(messages, max_turns=10, max_system_chars=3200)
+    payload = {"model": settings["model"], "messages": guarded_msgs, "stream": True, "keep_alive": "5m",
+               "options": local_guard.tuned_local_options(llm_options(settings, num_predict))}
     if use_tools:
-        payload["tools"] = tools or AGENT_TOOLS
+        _last_u = next((m.get("content") or "" for m in reversed(guarded_msgs) if m.get("role") == "user"), "")
+        _pruned = local_guard.prune_tools_for_local(_last_u, tools or AGENT_TOOLS, max_tools=4)
+        if _pruned:
+            payload["tools"] = _pruned
     req = urllib.request.Request(OLLAMA + "/api/chat", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
     held, holding, started, calls = "", None, False, []
     with LLM_LOCK:
@@ -2950,9 +2957,26 @@ def respond(text, conversation_id=None, attachments=None):
             settings = dict(settings, temperature=mood_temperature(cur_mood_state["mood"], mode, settings))
             nov_guard = mood_engine.novelty_guard_prompt(recent_assistant_messages(cid, 3))
             autonomy.mark_user_engaged(db)
-            somatic_blk = ("\n\n" + autonomy.somatic_briefing(db, vitals_fn=get_pi_vitals)) if mode != "nsfw" else ""
-            sysmsg = build_agent_system(settings, mode) + "\n\n" + mood_state_prompt(cur_mood_state) + somatic_blk + ("\n\n" + nov_guard if nov_guard else "")
             engine = "turbo" if mode != "nsfw" and turbo_ready(settings) else "local"
+            somatic_blk = ("\n\n" + autonomy.somatic_briefing(db, vitals_fn=get_pi_vitals)) if mode != "nsfw" else ""
+            mind_blk = ""
+            if mode != "nsfw":
+                try:
+                    _gkey = (settings.get("turbo_api_key") or os.environ.get("GEMINI_API_KEY", "")) if engine == "turbo" else ""
+                    _mc = memory_mind.build_mind_context(db, text, limit_mem=5 if engine == "local" else 8, limit_loops=3, compact=(engine == "local"), api_key=_gkey)
+                    if _mc:
+                        mind_blk = "\n\n" + _mc
+                except Exception:
+                    pass
+            local_blk = ""
+            if engine == "local":
+                try:
+                    _lb, _ = local_guard.preroute_local_tools(text, settings, db, vitals_fn=get_pi_vitals, abilities_mod=abilities)
+                    if _lb:
+                        local_blk = "\n\n" + _lb
+                except Exception:
+                    pass
+            sysmsg = build_agent_system(settings, mode) + "\n\n" + mood_state_prompt(cur_mood_state) + somatic_blk + mind_blk + local_blk + ("\n\n" + nov_guard if nov_guard else "")
             if engine == "turbo":
                 sysmsg += ("\n\nRight now you are thinking with a cloud model (%s) through the optional Turbo Brain; "
                            "your tools still run live on %s." % (settings["turbo_model"], DEVICE))
@@ -6235,6 +6259,8 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 if not p.startswith("/api/"):
                     return self._static(p)
+                if p == "/api/mind":
+                    return self._json(memory_mind.mind_summary(db))
                 if p == "/api/autonomy":
                     return self._json(autonomy.autonomy_status(db, get_settings()))
                 if p == "/api/abilities":
@@ -6463,6 +6489,18 @@ class Handler(BaseHTTPRequestHandler):
                             for k, v in allowed.items():
                                 c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (k, json.dumps(v)))
                     return self._json(autonomy.autonomy_status(db, get_settings()))
+                if p == "/api/open-loops":
+                    b = self._body()
+                    act = (b.get("action") or "add").lower()
+                    if act == "resolve":
+                        return self._json({"ok": True, "loop": memory_mind.resolve_open_loop(db, int(b["id"]))})
+                    return self._json({"ok": True, "loop": memory_mind.add_open_loop(db, b.get("topic", ""), b.get("context", ""), b.get("priority", 3), b.get("due_at", ""))})
+                if p == "/api/memories/search":
+                    b = self._body()
+                    s_cur = get_settings()
+                    gkey = (s_cur.get("turbo_api_key") or os.environ.get("GEMINI_API_KEY", ""))
+                    res = memory_mind.recall_relevant_memories(db, b.get("query", ""), limit=int(b.get("limit") or 8), api_key=gkey, bump_recall=False)
+                    return self._json({"ok": True, "memories": res})
                 if p == "/api/autonomy/pulse":
                     b = self._body()
                     act = (b.get("action") or "heartbeat").lower()
