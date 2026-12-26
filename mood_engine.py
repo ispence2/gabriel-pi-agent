@@ -61,7 +61,7 @@ _TOOL_NARRATION_RE = re.compile(
     re.I | re.M,
 )
 _PET_CRUTCH_RE = re.compile(r"\b(mi amor|mijo|mija|papi|babe|baby|boo|cariño|corazón|dale|mira|mire|ay)\b", re.I)
-_ITALIC_SPANISH_RE = re.compile(r"\*(?:dale|mira|mire|ay|pero|mi amor|mijo|ooh|ayy)\*", re.I)
+_ITALIC_SPANISH_RE = re.compile(r"\*(?:dale|mira|mire|ay|pero|mi amor|mijo|papi|guey|me encanta|amor|ooh|ayy)\*", re.I)
 
 
 def strength_to_level(strength):
