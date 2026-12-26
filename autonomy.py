@@ -392,7 +392,7 @@ def run_proactive_checkin(db_fn, settings, api_key="", ollama_url="http://127.0.
 
 
 def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11434"):
-    """v4.6.1: Gracie autonomously searches the web for something she is curious about, forms her own opinion, and evolves gracie_traits."""
+    """v4.6.2: Gracie autonomously searches the web for something she is curious about, forms her own opinion, and evolves gracie_traits."""
     set_state(db_fn, "mind_state", "EXPLORING")
     today = datetime.now().strftime("%Y-%m-%d")
     traits = memory_mind.list_gracie_traits(db_fn, limit=18)
@@ -584,7 +584,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="4.6.1"):
+def autonomy_status(db_fn, settings, version="4.6.2"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:

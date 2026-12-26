@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.6.1")
+        self.assertEqual(server.VERSION, "4.6.2")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "4.6.1")
+        self.assertEqual(res["ui_version"], "4.6.2")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -762,6 +762,20 @@ class TestGracieV280(unittest.TestCase):
             self.assertIn("Hector Lavoe", traits[0]["trait"])
             ctx = memory_mind.build_mind_context(_db, "music", compact=False)
             self.assertIn("[music]", ctx)
+
+
+    def test_v462_strip_bracket_tool_leaks_and_stale_echo(self):
+        import mood_engine
+        raw = (
+            "[mood:excited:2|new update dropped]\n"
+            "[inspect_my_github: live repository overview loaded successfully]\n\n"
+            "Ay, dios mio, v4.6.2 is live!\n"
+            "[that reply used live tools (inspect_my_github); its live values are now stale]"
+        )
+        cleaned = mood_engine.strip_mood_tag(raw)
+        self.assertNotIn("inspect_my_github", cleaned)
+        self.assertNotIn("that reply used live tools", cleaned)
+        self.assertIn("v4.6.2 is live!", cleaned)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

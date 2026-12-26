@@ -56,7 +56,7 @@ GRACIE_CORE = (
     "APPRAISAL-FIRST MOOD ENGINE: Start every reply with one hidden tag (stripped by the app): [mood:<name>:<1-3>|<4-8 word reason>]\n"
     "Valid moods: content, caring, playful, excited, thoughtful, calm, focused, proud, annoyed, pissed, hurt, flirty, teasing, "
     "seductive, passionate, afterglow. Intensity: 1 (mild), 2 (clear), 3 (peak). Let routine tech/status checks settle naturally into "
-    "focused or content (1-2). NEVER narrate tool calls in prose or italics like *(Calls get_vitals...)* — invoke tools silently."
+    "focused or content (1-2). NEVER narrate tool calls in prose, italics, or brackets like [inspect_my_github: ...] or [that reply used live tools ...] — invoke tools silently."
 )
 
 _ANY_MOOD_TAG_RE = re.compile(r"\[(?:mood|feel|state):([^\]\n]{1,140})\]", re.I)
@@ -66,6 +66,8 @@ _TOOL_NARRATION_RE = re.compile(
 )
 _PET_CRUTCH_RE = re.compile(r"\b(mi amor|mijo|mija|papi|babe|baby|boo|cariño|corazón|dale|mira|mire|ay)\b", re.I)
 _ITALIC_SPANISH_RE = re.compile(r"\*(?:dale|mira|mire|ay|pero|mi amor|mijo|papi|guey|me encanta|amor|ooh|ayy)\*", re.I)
+_BRACKET_TOOL_LEAK_RE = re.compile(r"(?im)^\s*\[(?:evolve_my_traits|propose_to_builder|inspect_my_ui|inspect_my_github|web_search|cli_browse|docker_stats|jellyfin_power|jellyfin_search|manage_reminders|manage_lists|get_vitals|system_updates|home_assistant|adguard_control|run_python|net_diag|memory_save|get_work_schedule)\s*:[^\n\]]+\]\s*")
+_STALE_TOOLS_ECHO_RE = re.compile(r"(?im)^\s*\[that reply used live tools\b[^\n\]]*\]\s*")
 
 
 def strength_to_level(strength):
@@ -121,6 +123,8 @@ def strip_mood_tags(text):
     t = _ANY_MOOD_TAG_RE.sub("", text or "")
     t = _TOOL_NARRATION_RE.sub("", t)
     t = re.sub(r"\n{3,}", "\n\n", t)
+    t = _BRACKET_TOOL_LEAK_RE.sub("", t)
+    t = _STALE_TOOLS_ECHO_RE.sub("", t)
     t = _ITALIC_SPANISH_RE.sub(lambda m: m.group(0).strip("*"), t)
     return t.lstrip(" \t\r\n")
 
