@@ -2059,3 +2059,9 @@ body[data-mood-level="3"] .composer-wrap{box-shadow:inset 0 1px 0 var(--accent-l
 }
 /* v2.8.0: Gracie Voice active speaking indicator */
 .msg-act.speaking{color:var(--accent2)!important;border-color:var(--accent-line)!important;background:var(--accent-soft)!important}
+
+/* v4.1.0: Voice Mic & Mind/Pulse Card */
+.mic-btn.rec{color:#ff5c7c;animation:micPulse 1.1s ease-in-out infinite}
+@keyframes micPulse{0%,100%{opacity:1}50%{opacity:.45}}
+.mind-pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(147,51,234,.22);color:#e9d5ff;margin-left:6px}
+.mind-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}

@@ -11,11 +11,11 @@
 <meta name="color-scheme" content="dark">
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/icon-180.png?v=4.0.2">
-<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=4.0.2">
-<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=4.0.2">
+<link rel="apple-touch-icon" href="/icon-180.png?v=4.1.0">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=4.1.0">
+<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=4.1.0">
 <meta name="application-name" content="Gracie">
-<link rel="stylesheet" href="/app.css?v=4.0.2">
+<link rel="stylesheet" href="/app.css?v=4.1.0">
 <title>Gracie</title>
 </head>
 <body>
@@ -24,7 +24,7 @@
   <div class="drawer-backdrop hidden" id="drawerBackdrop" aria-hidden="true"></div>
   <aside class="drawer" id="drawer" aria-label="Navigation menu">
     <div class="drawer-head">
-      <div class="drawer-brand"><img src="/icon-192.png?v=4.0.2" alt=""><span>Gracie</span><small class="ver-pill">v4.0.2</small></div>
+      <div class="drawer-brand"><img src="/icon-192.png?v=4.1.0" alt=""><span>Gracie</span><small class="ver-pill">v4.1.0</small></div>
       <button type="button" class="icon-btn drawer-close" id="drawerClose" aria-label="Close menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <button type="button" class="drawer-new" id="drawerNewChat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New Chat</span></button>
@@ -71,7 +71,7 @@
         <div id="messages"></div>
         <div class="empty hidden" id="chatEmpty">
           <div class="e-gab">
-          <img src="/icon-192.png?v=4.0.2" alt="">
+          <img src="/icon-192.png?v=4.1.0" alt="">
           <h2 id="greet">Hey there.</h2>
           <p>I'm Gracie, right here on BlackPi2. Ask me anything, or tap a quick action below.</p>
           </div>
@@ -95,6 +95,7 @@
           <button type="button" class="attach-btn" id="attachBtn" aria-label="Attach photo or file" title="Attach photo or file"><svg viewBox="0 0 24 24"><path d="m21 12.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2"/></svg></button>
           <input type="file" id="chatFileInput" multiple hidden accept="image/*,.txt,.md,.pdf,.docx,.csv,.json,.log,.py,.js,.html,.css,.sh">
           <textarea id="input" rows="1" placeholder="Message Gracie"></textarea>
+          <button type="button" class="attach-btn mic-btn" id="micBtn" aria-label="Voice input" title="Speak to Gracie"><svg viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
           <button type="submit" class="send" id="sendBtn" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
         </form>
       </div>
@@ -157,6 +158,7 @@
 <div class="panel">
         <div class="section-h"><span>Pi 5 Hardware</span><span class="muted small" id="vitalsTime"></span></div>
         <div class="tiles" id="tiles"></div>
+        <div class="card" id="mindCard"><div class="row"><span class="muted">Loading Gracie&#39;s Mind &amp; Pulse…</span></div></div>
         <div class="card" id="bars"></div>
 </div>
 <div class="panel">
@@ -397,7 +399,7 @@
 </div>
 </div>
 
-        <div class="foot-note" id="aboutNote">Gracie v4.0.2 runs on the Pi.</div>
+        <div class="foot-note" id="aboutNote">Gracie v4.1.0 runs on the Pi.</div>
         <div class="foot-note" id="displayNote"></div>
       </div>
     </section>
@@ -498,7 +500,7 @@
 </div>
 <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" tabindex="-1"><img id="lightboxImg" alt=""><button class="btn small" id="lightboxClose">Close</button></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=4.0.2"></script>
+<script src="/app.js?v=4.1.0"></script>
 </body>
 </html>
 

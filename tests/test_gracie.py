@@ -1,4 +1,4 @@
-"""Automated regression test suite for Gracie v4.0.2 (<3s, zero external deps)."""
+"""Automated regression test suite for Gracie v4.1.0 (<3s, zero external deps)."""
 import os
 import sys
 import tempfile
@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.0.2")
+        self.assertEqual(server.VERSION, "4.1.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -114,14 +114,14 @@ class TestGracieFlagship(unittest.TestCase):
             self.assertEqual(n_msg, n_doc)
 
     def test_07_etag_304_security_headers_and_sw(self):
-        with urllib.request.urlopen(self._url("/app.js?v=4.0.2"), timeout=5) as r:
+        with urllib.request.urlopen(self._url("/app.js?v=4.1.0"), timeout=5) as r:
             self.assertEqual(r.status, 200)
             etag = r.headers.get("ETag")
             self.assertTrue(etag)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
             self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-        req304 = urllib.request.Request(self._url("/app.js?v=4.0.2"), headers={"If-None-Match": etag})
+        req304 = urllib.request.Request(self._url("/app.js?v=4.1.0"), headers={"If-None-Match": etag})
         try:
             urllib.request.urlopen(req304, timeout=5)
             self.fail("Expected HTTP 304")
@@ -438,6 +438,54 @@ class TestGracieV280(unittest.TestCase):
         self.assertIn("system_updates", server.AGENT_NAMES)
         with self.assertRaises(ValueError):
             abilities.system_updates("invalid_mode")
+
+    def test_26_jellyfin_power_ability_contract(self):
+        import abilities
+        self.assertIn("jellyfin_power", abilities.ABILITY_TIERS)
+        self.assertIn("jellyfin_power", server.AGENT_NAMES)
+        with self.assertRaises(ValueError):
+            abilities.jellyfin_power("invalid")
+
+    def test_27_mcp_jsonrpc_fail_closed_and_tools_call(self):
+        import json as _j, shutil as _sh, threading, urllib.error, urllib.request
+        from http.server import ThreadingHTTPServer
+        td = tempfile.mkdtemp()
+        old_db = server.DB_PATH
+        server.DB_PATH = os.path.join(td, "t27.db")
+        server.init_db()
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{port}/api/mcp"
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(urllib.request.Request(url, data=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}', headers={"Content-Type": "application/json"}, method="POST"), timeout=5)
+            self.assertEqual(ctx.exception.code, 401)
+            os.environ["GRACIE_SHORTCUT_TOKEN"] = "mcp-test-tok"
+            try:
+                hdrs = {"Content-Type": "application/json", "Authorization": "Bearer mcp-test-tok"}
+                with urllib.request.urlopen(urllib.request.Request(url, data=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}', headers=hdrs, method="POST"), timeout=5) as r:
+                    d = _j.loads(r.read().decode())
+                    names = [x["name"] for x in d["result"]["tools"]]
+                    self.assertIn("run_python", names)
+                    self.assertIn("jellyfin_power", names)
+                call_body = _j.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_python", "arguments": {"code": "print('mcp-ok')"}}}).encode()
+                with urllib.request.urlopen(urllib.request.Request(url, data=call_body, headers=hdrs, method="POST"), timeout=5) as r:
+                    d2 = _j.loads(r.read().decode())
+                    self.assertIn("mcp-ok", d2["result"]["content"][0]["text"])
+            finally:
+                os.environ.pop("GRACIE_SHORTCUT_TOKEN", None)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            server.DB_PATH = old_db
+            _sh.rmtree(td, ignore_errors=True)
+
+    def test_28_ui_mind_card_and_mic_button_present(self):
+        with open(os.path.join(ROOT, "static", "index.html")) as f:
+            html = f.read()
+        self.assertIn('id="mindCard"', html)
+        self.assertIn('id="micBtn"', html)
 
 
 if __name__ == "__main__":

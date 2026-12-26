@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.0.2";
+  var APP_VERSION = "4.1.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -3038,5 +3038,73 @@
     if (row) speakText(rawOf(row), b);
   });
 
-})();
 
+  // ---------- v4.1.0: Two-Way Voice Mic (Web Speech API) + Mind & Pulse Card ----------
+  (function initVoiceMic() {
+    var btn = $("#micBtn");
+    if (!btn) return;
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { btn.style.display = "none"; return; }
+    var rec = null, listening = false;
+    btn.addEventListener("click", function () {
+      if (listening && rec) { try { rec.stop(); } catch (e) {} return; }
+      try {
+        rec = new SR();
+        rec.lang = "en-US";
+        rec.interimResults = true;
+        rec.continuous = false;
+        listening = true;
+        btn.classList.add("rec");
+        var inp = $("#input"), base = inp ? inp.value : "";
+        rec.onresult = function (ev) {
+          var t = "";
+          for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript;
+          if (inp) { inp.value = (base ? base + " " : "") + t; inp.dispatchEvent(new Event("input")); }
+        };
+        rec.onend = rec.onerror = function () { listening = false; btn.classList.remove("rec"); };
+        rec.start();
+      } catch (e) { listening = false; btn.classList.remove("rec"); toast("Mic unavailable"); }
+    });
+  })();
+
+  function loadMindCard() {
+    var el = $("#mindCard");
+    if (!el) return;
+    api("/api/autonomy").then(function (st) {
+      var mode = (st.config && st.config.autonomy_mode) || "auto";
+      var som = st.somatic || {};
+      var diary = (st.diaries && st.diaries[0]) ? st.diaries[0].summary : "First nightly dream runs at 3:00 AM.";
+      el.innerHTML =
+        '<div class="row"><strong>Gracie&#39;s Mind &amp; Pulse</strong><span class="mind-pill">' + esc(st.mind_state || "IDLE") + '</span></div>' +
+        '<div class="muted" style="font-size:12.5px;margin-top:4px">' +
+          (som.temp_f ? esc(som.temp_f + "°F · " + (som.ram_avail_gib || "?") + " GiB free · ") : "") +
+          'Quiet ' + esc((st.config && st.config.quiet_start) || "22:00") + '–' + esc((st.config && st.config.quiet_end) || "08:00") +
+        '</div>' +
+        (st.active_goal ? '<div style="font-size:12.5px;margin-top:6px"><strong>Focus:</strong> ' + esc(st.active_goal) + '</div>' : '') +
+        '<div class="muted" style="font-size:12px;margin-top:6px"><strong>Latest Dream:</strong> ' + esc(diary) + '</div>' +
+        '<div class="mind-actions">' +
+          ["auto", "quiet", "paused"].map(function (m) {
+            return '<button type="button" class="pill' + (mode === m ? " on" : "") + '" data-amode="' + m + '">' + m.toUpperCase() + '</button>';
+          }).join("") +
+          '<button type="button" class="pill" data-apulse="heartbeat">Pulse Now</button>' +
+          '<button type="button" class="pill" data-apulse="dream">Dream Now</button>' +
+        '</div>';
+    }).catch(function () {});
+  }
+  document.addEventListener("click", function (e) {
+    var mb = e.target.closest("[data-amode]");
+    if (mb) {
+      api("/api/autonomy/config", { method: "POST", body: JSON.stringify({ autonomy_mode: mb.dataset.amode }) })
+        .then(function () { toast("Autonomy: " + mb.dataset.amode.toUpperCase()); loadMindCard(); });
+      return;
+    }
+    var pb = e.target.closest("[data-apulse]");
+    if (pb) {
+      var act = pb.dataset.apulse;
+      toast("Running " + act + "…");
+      api("/api/autonomy/pulse", { method: "POST", body: JSON.stringify({ action: act }) })
+        .then(function () { toast("Done: " + act); loadMindCard(); });
+    }
+  });
+  setTimeout(loadMindCard, 1200);
+})();

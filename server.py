@@ -48,7 +48,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.0.2"
+VERSION = "4.1.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -2401,7 +2401,7 @@ AGENT_PERM = {"search_media": "web_access", "download_media": "web_access", "dow
               "cli_browse": "web_access", "usb_read_file": "usb_and_maidbot", "usb_write_file": "usb_and_maidbot",
               "run_python": None, "manage_reminders": None, "manage_lists": None,
               "docker_stats": "docker_inspect", "net_diag": "pi_vitals",
-              "home_assistant": None, "jellyfin_search": None, "adguard_control": None, "system_updates": None}
+              "home_assistant": None, "jellyfin_search": None, "adguard_control": None, "system_updates": None, "jellyfin_power": "docker_restart"}
 MAX_TOOL_ROUNDS = 3
 AGENT_HISTORY_TURNS = 4
 TURBO_HISTORY_MESSAGES = 28
@@ -6471,6 +6471,37 @@ class Handler(BaseHTTPRequestHandler):
                     if act == "checkin":
                         return self._json(autonomy.run_proactive_checkin(db, get_settings(), api_key=turbo_key(), ntfy_fn=abilities.send_ntfy, reason="manual_pulse", force=bool(b.get("force"))))
                     return self._json(autonomy.run_heartbeat_tick(db, get_settings, get_pi_vitals, containers_fn=get_containers, api_key_fn=turbo_key, ntfy_fn=abilities.send_ntfy))
+                if p == "/api/mcp":
+                    b = self._body()
+                    s_cur = get_settings()
+                    req_tok = (s_cur.get("shortcut_token") or os.environ.get("GRACIE_SHORTCUT_TOKEN", "")).strip()
+                    if not req_tok:
+                        return self._json({"error": "shortcut_token not configured"}, 401)
+                    if (self.headers.get("Authorization") or "").strip() != "Bearer " + req_tok:
+                        return self._json({"error": "unauthorized"}, 401)
+                    rpc_id = b.get("id")
+                    meth = (b.get("method") or "").strip()
+                    params = b.get("params") or {}
+                    if meth == "initialize":
+                        return self._json({"jsonrpc": "2.0", "id": rpc_id, "result": {
+                            "protocolVersion": "2025-03-26",
+                            "serverInfo": {"name": "gracie-pi-mcp", "version": VERSION},
+                            "capabilities": {"tools": {}},
+                        }})
+                    if meth == "tools/list":
+                        tools_out = [
+                            {"name": t["function"]["name"], "description": t["function"]["description"], "inputSchema": t["function"]["parameters"]}
+                            for t in abilities.ABILITY_SCHEMAS
+                        ]
+                        return self._json({"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": tools_out}})
+                    if meth == "tools/call":
+                        tname = (params.get("name") or "").strip()
+                        targs = params.get("arguments") or {}
+                        if tname not in abilities.ABILITY_TIERS:
+                            return self._json({"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "unknown tool"}}, 400)
+                        out = abilities.dispatch_ability(tname, targs, s_cur, db)
+                        return self._json({"jsonrpc": "2.0", "id": rpc_id, "result": {"content": [{"type": "text", "text": json.dumps(out)}]}})
+                    return self._json({"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "method not found"}}, 400)
                 if p == "/api/shortcut":
                     b = self._body()
                     s_cur = get_settings()

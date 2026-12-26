@@ -41,6 +41,7 @@ ABILITY_TIERS = {
     "jellyfin_search": "read",
     "adguard_control": "write",
     "system_updates": "write",
+    "jellyfin_power": "write",
 }
 
 
@@ -155,6 +156,12 @@ ABILITY_SCHEMAS = [
         "system_updates",
         "Check for pending Raspberry Pi OS apt package updates or run a safe non-interactive sudo upgrade (preserves configs, cleans cache, reports if reboot is needed).",
         {"action": {"type": "string", "enum": ["check", "upgrade"], "description": "check (default) or upgrade"}},
+        ["action"],
+    ),
+    _fn(
+        "jellyfin_power",
+        "Start (wake), stop (sleep), or check status of the Jellyfin Docker container on demand to save ~200 MiB RAM when not watching movies.",
+        {"action": {"type": "string", "enum": ["status", "wake", "sleep"], "description": "status, wake, or sleep"}},
         ["action"],
     ),
 ]
@@ -578,6 +585,19 @@ def system_updates(action="check"):
     return data
 
 
+
+def jellyfin_power(action="status"):
+    act = (action or "status").lower()
+    if act not in ("status", "wake", "sleep"):
+        raise ValueError("action must be 'status', 'wake', or 'sleep'")
+    if act == "status":
+        p = subprocess.run(["docker", "inspect", "-f", "{{.State.Status}}", "jellyfin"], capture_output=True, text=True, timeout=8)
+        return {"ok": p.returncode == 0, "container": "jellyfin", "state": (p.stdout or "").strip() or "unknown"}
+    cmd = ["docker", "start", "jellyfin"] if act == "wake" else ["docker", "stop", "jellyfin"]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    return {"ok": p.returncode == 0, "container": "jellyfin", "action": act, "state": "running" if act == "wake" else "exited"}
+
+
 def send_ntfy(settings, title, message):
     topic = (settings or {}).get("ntfy_topic") or os.environ.get("NTFY_TOPIC", "")
     if not topic:
@@ -643,6 +663,8 @@ def dispatch_ability(name, args, settings, db_fn):
             res = adguard_control(settings, a.get("action", "status"))
         elif name == "system_updates":
             res = system_updates(a.get("action", "check"))
+        elif name == "jellyfin_power":
+            res = jellyfin_power(a.get("action", "status"))
         else:
             return None
         log_audit(db_fn, name, True, json.dumps(a)[:180])
