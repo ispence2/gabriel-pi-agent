@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "5.2.0";
+  var APP_VERSION = "5.3.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -651,7 +651,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v5.2.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v5.3.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3214,8 +3214,21 @@
     }
   });
 
-  // ---------- v5.2.0: Gracie's Read-Only Soul & Journal Tab
-  // ---------- v5.2.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
+  // ---------- v5.3.0: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v5.3.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
+  var _wSprites = {};
+  function getWorldSprite(key) {
+    if (!key) return null;
+    if (_wSprites[key] === false) return null;
+    if (_wSprites[key] && _wSprites[key].complete && _wSprites[key].naturalWidth > 0) return _wSprites[key];
+    if (!_wSprites[key]) {
+      var img = new Image();
+      img.onerror = function () { _wSprites[key] = false; };
+      img.src = "/sprites/" + encodeURIComponent(key) + ".png";
+      _wSprites[key] = img;
+    }
+    return null;
+  }
   var _wData = null, _wRaf = 0, _wPoll = 0, _wGx = 54, _wGy = 74, _wBound = false, _wActive = false;
   var _wLighting = {
     violet:   { glow: "rgba(139,92,246,0.22)", rim: "#a78bfa", floor: "#121020" },
@@ -3266,7 +3279,7 @@
           '<div style="height:6px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden"><div style="height:100%;width:' + v + '%;background:' + col + ';border-radius:999px;transition:width .4s"></div></div></div>';
       };
       sc.innerHTML =
-        '<div style="font-size:13px;margin-bottom:8px"><strong>Now:</strong> ' + esc(st.activity || "Chilling") + '</div>' +
+        '<div class="row" style="font-size:13px;margin-bottom:8px"><span><strong>Now:</strong> ' + esc(st.activity || "Chilling") + '</span><span class="mind-pill" style="margin-left:6px">⚡ ' + esc(st.sparks != null ? st.sparks : 120) + ' Sparks</span></div>' +(st.music_on && st.now_playing ? '<div class="muted" style="font-size:11.5px;margin-bottom:8px">💿 Spinning: <strong>' + esc(st.now_playing) + '</strong></div>' : '') +
         bar("⚡ Energy", st.energy, "#a78bfa") +
         bar("✨ Vibe", st.vibe, "#f59e0b") +
         bar("🔍 Curiosity", st.curiosity, "#38bdf8") +
@@ -3283,6 +3296,24 @@
         }).join("") : '<div class="muted" style="font-size:12.5px">No items yet.</div>') + '</div>';
     }
 
+    var cp = $("#worldCatalogPanel");
+    if (cp && _wData.catalog) {
+      var spk = Number(st.sparks || 0);
+      var ownedSet = {}; (_wData.items || []).forEach(function (it) { ownedSet[it.name] = true; });
+      var cKeys = Object.keys(_wData.catalog);
+      cp.innerHTML = '<div class="muted" style="font-size:11.5px;margin-bottom:6px">Loft Catalog (Balance: <strong>⚡ ' + spk + ' Sparks</strong>)</div><div style="display:flex;flex-wrap:wrap;gap:6px">' +
+        cKeys.map(function (k) {
+          var it = _wData.catalog[k], own = !!ownedSet[it.name];
+          return '<button type="button" class="btn sm w-buy-btn" data-key="' + esc(k) + '"' + (own || spk < it.price ? ' disabled style="opacity:.5"' : '') + '>' + esc(it.icon) + ' ' + esc(it.name) + ' · ' + (own ? 'Owned' : ('⚡' + it.price)) + '</button>';
+        }).join("") + '</div>';
+    }
+    var rb = $("#worldRecipesBox");
+    if (rb && _wData.recipes) {
+      rb.innerHTML = Object.keys(_wData.recipes).map(function (k) {
+        var r = _wData.recipes[k];
+        return '<button type="button" class="btn sm w-craft-btn" data-key="' + esc(k) + '">' + esc(r.icon) + ' ' + esc(r.name) + '</button>';
+      }).join("");
+    }
     var lb = $("#worldLogBox");
     if (lb) {
       var log = _wData.log || [];
@@ -3385,11 +3416,30 @@
       }
     });
 
+    // Drawn 2D Appliances: Dual Monitors on Desk, Steaming Espresso Machine, Spinning Vinyl Turntable
+    ctx.fillStyle = "#1e1b4b"; ctx.fillRect(54, 166, 46, 28); ctx.strokeStyle = "#8b5cf6"; ctx.lineWidth = 1.5; ctx.strokeRect(54, 166, 46, 28);
+    ctx.fillStyle = "#0f172a"; ctx.fillRect(108, 170, 38, 24); ctx.strokeStyle = "#f59e0b"; ctx.strokeRect(108, 170, 38, 24);
+    // Espresso steam particles on Cafecito Bar
+    ctx.fillStyle = "rgba(255,255,255,0.22)";
+    for (var sti = 0; sti < 3; sti++) {
+      ctx.beginPath(); ctx.arc(604 + Math.sin(t * 2 + sti) * 4, 170 - ((t * 14 + sti * 11) % 24), 3, 0, Math.PI * 2); ctx.fill();
+    }
+    // Spinning Vinyl Record on Synth Deck
+    ctx.save(); ctx.translate(206, 368); ctx.rotate(st.music_on ? t * 2.4 : 0);
+    ctx.fillStyle = "#09090b"; ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 1.4); ctx.stroke();
+    ctx.fillStyle = "#f59e0b"; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // Render Keepsakes & Placed Furniture (uses /sprites/<sprite_key>.png if present, else crisp emoji)
+    ctx.imageSmoothingEnabled = false;
     var items = (_wData && _wData.items) || [];
     ctx.font = "20px system-ui, sans-serif";
-    items.slice(0, 12).forEach(function (it) {
+    items.slice(0, 18).forEach(function (it) {
       var px = (Number(it.x) / 100) * W, py = (Number(it.y) / 100) * H;
-      ctx.fillText(it.icon || "✨", px - 10, py + 8);
+      var spr = getWorldSprite(it.sprite_key);
+      if (spr) ctx.drawImage(spr, px - 16, py - 16, 32, 32);
+      else ctx.fillText(it.icon || "✨", px - 10, py + 8);
     });
 
     var gxPx = (_wGx / 100) * W, gyPx = (_wGy / 100) * H;
@@ -3516,6 +3566,27 @@
       var btn = ev.target && ev.target.closest ? ev.target.closest(".w-rm-item") : null;
       if (!btn) return;
       worldInteract("remove_item", { id: Number(btn.getAttribute("data-id")) }, "Tidied up item");
+    });
+    var bCat = $("#wBtnCatalog"), bCrf = $("#wBtnCraft"), cPan = $("#worldCatalogPanel"), fPan = $("#worldCraftPanel");
+    if (bCat && cPan) bCat.addEventListener("click", function () { cPan.classList.toggle("hidden"); if (gPan) gPan.classList.add("hidden"); if (nPan) nPan.classList.add("hidden"); if (fPan) fPan.classList.add("hidden"); });
+    if (bCrf && fPan) bCrf.addEventListener("click", function () { fPan.classList.toggle("hidden"); if (gPan) gPan.classList.add("hidden"); if (nPan) nPan.classList.add("hidden"); if (cPan) cPan.classList.add("hidden"); });
+    if (cPan) cPan.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest(".w-buy-btn") : null;
+      if (!btn || btn.disabled) return;
+      worldInteract("buy_item", { item_key: btn.getAttribute("data-key") }, "Purchased for Gracie's loft! ✨");
+    });
+    if (fPan) fPan.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest(".w-craft-btn") : null;
+      if (!btn) return;
+      worldInteract("craft_item", { recipe_key: btn.getAttribute("data-key") }, "Crafted at Workbench! 🔧 (+15 Sparks)");
+      fPan.classList.add("hidden");
+    });
+    var crSend = $("#wCraftSend");
+    if (crSend) crSend.addEventListener("click", function () {
+      var ci = $("#wCraftName"), nm = (ci && ci.value || "").trim();
+      if (!nm) return toast("Name what you want to build");
+      worldInteract("craft_item", { name: nm, icon: "🔧" }, "Built " + nm + "! (+15 Sparks)");
+      if (ci) ci.value = ""; if (fPan) fPan.classList.add("hidden");
     });
   }
 

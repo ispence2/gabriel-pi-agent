@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "5.2.0")
+        self.assertEqual(server.VERSION, "5.3.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "5.2.0")
+        self.assertEqual(res["ui_version"], "5.3.0")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -769,13 +769,13 @@ class TestGracieV280(unittest.TestCase):
         raw = (
             "[mood:excited:2|new update dropped]\n"
             "[inspect_my_github: live repository overview loaded successfully]\n\n"
-            "Ay, dios mio, v5.2.0 is live!\n"
+            "Ay, dios mio, v5.3.0 is live!\n"
             "[that reply used live tools (inspect_my_github); its live values are now stale]"
         )
         cleaned = mood_engine.strip_mood_tags(raw)
         self.assertNotIn("inspect_my_github", cleaned)
         self.assertNotIn("that reply used live tools", cleaned)
-        self.assertIn("v5.2.0 is live!", cleaned)
+        self.assertIn("v5.3.0 is live!", cleaned)
 
 
     def test_v470_soul_blueprint_and_resend_dedup(self):
@@ -974,6 +974,43 @@ class TestGracieV280(unittest.TestCase):
             for tok in ("function startWorldSim()", "worldCanvas", "wBtnCafecito", "/api/world/interact"):
                 self.assertIn(tok, ajs)
             self.assertNotIn("body: JSON.stringify(payload)", ajs)
+
+
+    def test_v530_sparks_catalog_crafting_and_full_inventory(self):
+        import tempfile, sqlite3, world_sim
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "w53.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            world_sim.init_world_db(_db)
+            # Buy from Loft Catalog
+            r1, c1 = world_sim.interact(_db, "buy_item", {"item_key": "arcade_cab"}, actor="gracie")
+            self.assertEqual(c1, 200)
+            self.assertEqual(r1["state"]["sparks"], 60)
+            self.assertTrue(any(it["sprite_key"] == "arcade_cab" for it in r1["items"]))
+            # Insufficient Sparks -> 400
+            r2, c2 = world_sim.interact(_db, "buy_item", {"item_key": "synth_rack"}, actor="gracie")
+            self.assertEqual(c2, 400)
+            # Workbench Crafting earns +15 Sparks
+            r3, c3 = world_sim.interact(_db, "craft_item", {"recipe_key": "dembow_box"}, actor="gracie")
+            self.assertEqual(c3, 200)
+            self.assertEqual(r3["state"]["sparks"], 75)
+            # Move item & full inventory in build_world_context
+            iid = r3["items"][0]["id"]
+            r4, c4 = world_sim.interact(_db, "move_item", {"id": iid, "room": "couch"}, actor="gracie")
+            self.assertEqual(c4, 200)
+            ctx = world_sim.build_world_context(_db)
+            self.assertIn("Neon Arcade Cabinet", ctx)
+            self.assertIn("Circuit-Bent Dembow Box", ctx)
+            self.assertIn("Sparks=75", ctx)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

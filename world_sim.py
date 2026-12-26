@@ -1,25 +1,67 @@
 #!/usr/bin/env python3
-"""Gracie v5.0.0 — 24/7 Live 2D Cyber-Cozy Sim Engine (0 extra RAM, 0 extra threads, stdlib only)."""
+"""Gracie v5.3.0 — 24/7 Live 2D Cyber-Cozy Apartment Sim (Interactive Appliances, Sparks Catalog, Workbench Crafting, Rearranging, Pixel-Sprite Ready)."""
 from datetime import datetime
 import random
 
 ROOMS = {
-    "desk":     {"label": "Terminal Desk",    "x": 22, "y": 38},
-    "cafecito": {"label": "Cafecito Bar",     "x": 78, "y": 36},
-    "synth":    {"label": "Synth & Vinyl",    "x": 22, "y": 76},
-    "couch":    {"label": "Chill Lounge",     "x": 54, "y": 74},
-    "balcony":  {"label": "Neon Balcony",     "x": 52, "y": 18},
+    "desk":     {"label": "Terminal & Workbench", "x": 22, "y": 38},
+    "cafecito": {"label": "Cafecito Kitchenette", "x": 78, "y": 36},
+    "synth":    {"label": "Synth & Vinyl Corner", "x": 22, "y": 76},
+    "couch":    {"label": "Chill Lounge",         "x": 54, "y": 74},
+    "balcony":  {"label": "Neon Balcony",         "x": 52, "y": 18},
 }
 
 LIGHTINGS = ("violet", "amber", "midnight", "cozy")
 
+# Starter loft appliances & keepsakes: (name, room, icon, note, source, x, y, category, state, sprite_key)
 STARTER_ITEMS = (
-    ("BlackPi2 Core", "desk", "🖥️", "My 8GB Pi 5 body humming smoothly at 0 MiB idle", "gracie", 14, 30),
-    ("Casio SA-2", "synth", "🎹", "Circuit-bent mini keyboard from my dembow rabbit hole", "explore", 14, 70),
-    ("Piezo Contact Mic", "synth", "🎙️", "For turning kitchen noise into raw synth textures", "explore", 30, 82),
-    ("Cafecito Maker", "cafecito", "☕", "Always ready for a fresh Boricua colada", "gracie", 84, 30),
-    ("Violet Neon Lamp", "couch", "💡", "Sets the whole loft mood", "gracie", 64, 72),
+    ("BlackPi2 Core", "desk", "🖥️", "My 8GB Pi 5 body & maker workbench", "gracie", 14, 30, "appliance", "on", "desk_terminal"),
+    ("Casio SA-2", "synth", "🎹", "Circuit-bent mini keyboard from my dembow rabbit hole", "explore", 14, 70, "crafted", "idle", "casio_sa2"),
+    ("Piezo Contact Mic", "synth", "🎙️", "Turns kitchen noise into raw synth textures", "explore", 30, 82, "crafted", "idle", "contact_mic"),
+    ("Espresso Machine", "cafecito", "☕", "Brews fresh Boricua cafecito on demand", "gracie", 84, 30, "appliance", "ready", "espresso_machine"),
+    ("Violet Neon Lamp", "couch", "💡", "Sets the whole apartment mood", "gracie", 64, 72, "appliance", "on", "neon_lamp"),
 )
+
+# Built-in Loft Catalog Gracie (or Isaac) can buy with earned Loft Sparks (0 real money)
+LOFT_CATALOG = {
+    "arcade_cab":     {"name": "Neon Arcade Cabinet", "price": 60, "room": "couch",    "icon": "🕹️", "category": "appliance", "sprite_key": "arcade_cab",     "note": "Retro pixel cabinet glowing in the lounge"},
+    "bookshelf":      {"name": "Floating Bookshelf",  "price": 40, "room": "desk",     "icon": "📚", "category": "furniture", "sprite_key": "bookshelf",      "note": "Stacked with sci-fi, lore & circuit manuals"},
+    "star_projector": {"name": "LED Star Projector",  "price": 45, "room": "balcony",  "icon": "🌌", "category": "appliance", "sprite_key": "star_projector", "note": "Casts violet nebulae across the ceiling"},
+    "cyber_rug":      {"name": "Velvet Cyber Rug",    "price": 35, "room": "couch",    "icon": "🧶", "category": "furniture", "sprite_key": "cyber_rug",      "note": "Plush midnight-purple rug for bare feet"},
+    "herb_rack":      {"name": "Hydroponic Herb Rack","price": 50, "room": "cafecito", "icon": "🌿", "category": "appliance", "sprite_key": "herb_rack",      "note": "Fresh mint & cilantro growing under grow-LEDs"},
+    "record_shelf":   {"name": "Hologram Vinyl Crate","price": 55, "room": "synth",    "icon": "💿", "category": "furniture", "sprite_key": "record_shelf",   "note": "Holds all her dark synth & dembow records"},
+    "synth_rack":     {"name": "Modular Synth Rack",  "price": 80, "room": "synth",    "icon": "🎛️", "category": "appliance", "sprite_key": "synth_rack",     "note": "Patch cables & glowing analog oscillators"},
+    "boricua_art":    {"name": "Boricua Neon Poster", "price": 30, "room": "balcony",  "icon": "🖼️", "category": "furniture", "sprite_key": "boricua_art",    "note": "San Juan sunset meets cyberpunk skyline"},
+}
+
+CRAFT_RECIPES = {
+    "dembow_box":     {"name": "Circuit-Bent Dembow Box", "icon": "🥁", "room": "synth",    "sprite_key": "dembow_box",     "note": "Hand-soldered rhythm machine built at her workbench"},
+    "lofi_tape":      {"name": "Midnight Lo-Fi Mixtape",  "icon": "📼", "room": "synth",    "sprite_key": "lofi_tape",      "note": "Custom cassette recorded while Isaac was on shift"},
+    "iced_colada":    {"name": "Boricua Iced Colada",     "icon": "🧋", "room": "cafecito", "sprite_key": "iced_colada",    "note": "Whipped espuma & dark roast brewed from scratch"},
+    "neon_terrarium": {"name": "Glowing Moss Terrarium",  "icon": "🫙", "room": "balcony",  "sprite_key": "neon_terrarium", "note": "Tiny self-sustaining glass garden"},
+}
+
+_WEATHER_CACHE = {"ts": 0.0, "cond": "clear", "temp_f": None}
+
+
+def get_live_weather():
+    """Cached 30-min live weather for Fairburn/Union City GA (Open-Meteo, zero API key, 3s timeout)."""
+    import time, urllib.request, json as _json
+    now_t = time.time()
+    if now_t - _WEATHER_CACHE["ts"] < 1800 and _WEATHER_CACHE["temp_f"] is not None:
+        return dict(_WEATHER_CACHE)
+    try:
+        url = "https://api.open-meteo.com/v1/forecast?latitude=33.567&longitude=-84.581&current=temperature_2m,weather_code&temperature_unit=fahrenheit"
+        req = urllib.request.Request(url, headers={"User-Agent": "GraciePiCompanion/5.3"})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            d = _json.loads(r.read().decode("utf-8", "ignore"))
+        cur = d.get("current") or {}
+        wc = int(cur.get("weather_code") or 0)
+        cond = "rain" if wc >= 51 else ("cloudy" if wc in (2, 3, 45, 48) else "clear")
+        _WEATHER_CACHE.update({"ts": now_t, "cond": cond, "temp_f": round(float(cur.get("temperature_2m")), 1) if cur.get("temperature_2m") is not None else None})
+    except Exception:
+        _WEATHER_CACHE["ts"] = now_t - 1500
+    return dict(_WEATHER_CACHE)
 
 
 def init_world_db(db_fn):
@@ -39,6 +81,8 @@ def init_world_db(db_fn):
             vibe INTEGER NOT NULL DEFAULT 88,
             curiosity INTEGER NOT NULL DEFAULT 76,
             cafecito INTEGER NOT NULL DEFAULT 70,
+            sparks INTEGER NOT NULL DEFAULT 120,
+            now_playing TEXT NOT NULL DEFAULT 'Dark Synth Vinyl',
             updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
         )""")
         c.execute("""CREATE TABLE IF NOT EXISTS world_items(
@@ -50,6 +94,9 @@ def init_world_db(db_fn):
             source TEXT NOT NULL DEFAULT 'gracie',
             x REAL NOT NULL DEFAULT 50,
             y REAL NOT NULL DEFAULT 50,
+            category TEXT NOT NULL DEFAULT 'keepsake',
+            state TEXT NOT NULL DEFAULT 'idle',
+            sprite_key TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
         )""")
         c.execute("""CREATE TABLE IF NOT EXISTS world_log(
@@ -59,15 +106,27 @@ def init_world_db(db_fn):
             detail TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
         )""")
-        row = c.execute("SELECT id FROM world_state WHERE id=1").fetchone()
-        if not row:
+        # Safe additive migrations for existing v5.0-v5.2 DBs
+        st_cols = {r[1] for r in c.execute("PRAGMA table_info(world_state)").fetchall()}
+        if "sparks" not in st_cols:
+            c.execute("ALTER TABLE world_state ADD COLUMN sparks INTEGER NOT NULL DEFAULT 120")
+        if "now_playing" not in st_cols:
+            c.execute("ALTER TABLE world_state ADD COLUMN now_playing TEXT NOT NULL DEFAULT 'Dark Synth Vinyl'")
+        it_cols = {r[1] for r in c.execute("PRAGMA table_info(world_items)").fetchall()}
+        if "category" not in it_cols:
+            c.execute("ALTER TABLE world_items ADD COLUMN category TEXT NOT NULL DEFAULT 'keepsake'")
+        if "state" not in it_cols:
+            c.execute("ALTER TABLE world_items ADD COLUMN state TEXT NOT NULL DEFAULT 'idle'")
+        if "sprite_key" not in it_cols:
+            c.execute("ALTER TABLE world_items ADD COLUMN sprite_key TEXT NOT NULL DEFAULT ''")
+
+        if not c.execute("SELECT id FROM world_state WHERE id=1").fetchone():
             c.execute("INSERT INTO world_state(id) VALUES(1)")
-        cnt = c.execute("SELECT COUNT(*) FROM world_items").fetchone()[0]
-        if cnt == 0:
-            for nm, rm, ic, nt, src, ix, iy in STARTER_ITEMS:
+        if c.execute("SELECT COUNT(*) FROM world_items").fetchone()[0] == 0:
+            for nm, rm, ic, nt, src, ix, iy, cat, stt, sk in STARTER_ITEMS:
                 c.execute(
-                    "INSERT INTO world_items(name, room, icon, note, source, x, y) VALUES(?,?,?,?,?,?,?)",
-                    (nm, rm, ic, nt, src, ix, iy),
+                    "INSERT INTO world_items(name, room, icon, note, source, x, y, category, state, sprite_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (nm, rm, ic, nt, src, ix, iy, cat, stt, sk),
                 )
 
 
@@ -76,30 +135,6 @@ def _clamp(v, lo=0, hi=100):
         return max(lo, min(hi, int(round(float(v)))))
     except Exception:
         return lo
-
-
-
-_WEATHER_CACHE = {"ts": 0.0, "cond": "clear", "temp_f": None}
-
-
-def get_live_weather():
-    """Cached 30-min live weather for Fairburn/Union City GA (Open-Meteo, zero API key, 3s timeout)."""
-    import time, urllib.request, json as _json
-    now_t = time.time()
-    if now_t - _WEATHER_CACHE["ts"] < 1800 and _WEATHER_CACHE["temp_f"] is not None:
-        return dict(_WEATHER_CACHE)
-    try:
-        url = "https://api.open-meteo.com/v1/forecast?latitude=33.567&longitude=-84.581&current=temperature_2m,weather_code&temperature_unit=fahrenheit"
-        req = urllib.request.Request(url, headers={"User-Agent": "GraciePiCompanion/5.2"})
-        with urllib.request.urlopen(req, timeout=3) as r:
-            d = _json.loads(r.read().decode("utf-8", "ignore"))
-        cur = d.get("current") or {}
-        wc = int(cur.get("weather_code") or 0)
-        cond = "rain" if wc >= 51 else ("cloudy" if wc in (2, 3, 45, 48) else "clear")
-        _WEATHER_CACHE.update({"ts": now_t, "cond": cond, "temp_f": round(float(cur.get("temperature_2m")), 1) if cur.get("temperature_2m") is not None else None})
-    except Exception:
-        _WEATHER_CACHE["ts"] = now_t - 1500  # retry in 5 min on network hiccup
-    return dict(_WEATHER_CACHE)
 
 
 def _sky_phase(now=None):
@@ -125,14 +160,16 @@ def get_world_snapshot(db_fn, mood="content", current_activity="Chilling"):
     init_world_db(db_fn)
     with db_fn() as c:
         st = dict(c.execute("SELECT * FROM world_state WHERE id=1").fetchone())
-        items = [dict(r) for r in c.execute("SELECT * FROM world_items ORDER BY id DESC LIMIT 24").fetchall()]
-        log = [dict(r) for r in c.execute("SELECT * FROM world_log ORDER BY id DESC LIMIT 16").fetchall()]
+        items = [dict(r) for r in c.execute("SELECT * FROM world_items ORDER BY id DESC LIMIT 36").fetchall()]
+        log = [dict(r) for r in c.execute("SELECT * FROM world_log ORDER BY id DESC LIMIT 18").fetchall()]
     now = datetime.now()
     return {
         "ok": True,
         "state": st,
         "rooms": ROOMS,
         "items": items,
+        "catalog": LOFT_CATALOG,
+        "recipes": CRAFT_RECIPES,
         "log": log,
         "sky": _sky_phase(now),
         "weather": get_live_weather(),
@@ -143,7 +180,7 @@ def get_world_snapshot(db_fn, mood="content", current_activity="Chilling"):
 
 
 def sim_tick(db_fn, mind_state="IDLE", mood="content", quiet=False, now=None):
-    """Lightweight 0-token 60s sim tick: smoothly updates Gracie's stats, room, and autonomous life."""
+    """Lightweight 0-token 60s sim tick: needs, autonomous roaming, self-shopping, crafting & rearranging."""
     init_world_db(db_fn)
     now = now or datetime.now()
     with db_fn() as c:
@@ -152,28 +189,30 @@ def sim_tick(db_fn, mind_state="IDLE", mood="content", quiet=False, now=None):
         vibe = _clamp(st["vibe"])
         curiosity = _clamp(st["curiosity"])
         cafecito = _clamp(st["cafecito"])
+        sparks = max(0, int(st.get("sparks") or 0))
+        now_playing = st.get("now_playing") or "Dark Synth Vinyl"
         room = st["room"] if st["room"] in ROOMS else "couch"
         activity = st["activity"]
         thought = st["thought"]
         music_on = int(st.get("music_on") or 0)
         lighting = st.get("lighting") or "violet"
 
-        # Step coordinates smoothly toward target
         x, y = float(st["x"]), float(st["y"])
         tx, ty = float(st["target_x"]), float(st["target_y"])
         x = round(x + (tx - x) * 0.65, 1)
         y = round(y + (ty - y) * 0.65, 1)
 
-        # Gentle need drift (~1 point every few ticks)
         if now.minute % 4 == 0:
             cafecito = _clamp(cafecito - 1)
             energy = _clamp(energy + (2 if quiet else -1))
             curiosity = _clamp(curiosity + (1 if not quiet else 0))
+            if not quiet:
+                sparks += 2  # Steady Sparks earned from living her day
 
-        # Mind-state & autonomous room routing
         ms = (mind_state or "IDLE").upper()
         if ms == "EXPLORING":
             room, activity, thought = "desk", "Diving down a web rabbit hole", "Ooh wait, look at this find… 🔍"
+            sparks += 3
         elif ms == "DREAMING" or quiet:
             room = "couch"
             activity = "Dreaming & recharging" if ms == "DREAMING" else "Curled up resting"
@@ -183,37 +222,74 @@ def sim_tick(db_fn, mind_state="IDLE", mood="content", quiet=False, now=None):
             room, activity, thought = "cafecito", "Brewing herself a fresh cafecito", "Need a little colada boost ☕"
             cafecito = _clamp(cafecito + 38)
             energy = _clamp(energy + 16)
-            _log(c, "gracie", "brew_cafecito", "Brewed herself a fresh cafecito at the bar")
+            _log(c, "gracie", "brew_cafecito", "Brewed herself a fresh cafecito at the kitchenette")
         elif now.minute % 3 == 0:
-            # Periodic natural autonomous wander around her loft
-            picks = [
-                ("desk", "Tinkering at her Terminal Desk", "Checking my Pi vitals & notes 💻"),
-                ("synth", "Jamming on the Synth & Vinyl deck", "This dark synth bassline hits 🎹"),
-                ("balcony", "Watching the Georgia sky", "Fresh air on the neon balcony ✨"),
-                ("couch", "Lounging with her thoughts", "Wonder how Isaac's shift is going 💜"),
-                ("cafecito", "Sipping cafecito at the bar", "Warm cup, calm mind ☕"),
-            ]
-            room, activity, thought = random.choice(picks)
-            vibe = _clamp(vibe + (2 if room == "synth" and music_on else 1))
-            _log(c, "gracie", "move", f"Walked over to {ROOMS[room]['label']}")
+            # Autonomous living: wander, or occasionally self-shop / craft / rearrange her apartment!
+            roll = random.random()
+            owned = {r[0] for r in c.execute("SELECT name FROM world_items").fetchall()}
+            affordable = [(k, v) for k, v in LOFT_CATALOG.items() if v["name"] not in owned and sparks >= v["price"]]
+            if roll < 0.08 and affordable:
+                k, item = random.choice(affordable)
+                sparks -= item["price"]
+                rm = item["room"]
+                gx = round(max(10.0, min(90.0, ROOMS[rm]["x"] + random.uniform(-8, 8))), 1)
+                gy = round(max(16.0, min(86.0, ROOMS[rm]["y"] + random.uniform(-6, 6))), 1)
+                c.execute(
+                    "INSERT INTO world_items(name, room, icon, note, source, x, y, category, state, sprite_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (item["name"], rm, item["icon"], item["note"], "gracie", gx, gy, item["category"], "on", item["sprite_key"]),
+                )
+                room, activity, thought = rm, f"Bought {item['name']} for her loft!", f"Just treated myself to {item['name']} {item['icon']}✨"
+                vibe = _clamp(vibe + 12)
+                _log(c, "gracie", "buy_item", f"Bought {item['icon']} {item['name']} ({item['price']} Sparks)")
+            elif roll < 0.14:
+                uncrafted = [(k, v) for k, v in CRAFT_RECIPES.items() if v["name"] not in owned]
+                if uncrafted:
+                    rk, rec = random.choice(uncrafted)
+                    rm = rec["room"]
+                    gx = round(max(10.0, min(90.0, ROOMS[rm]["x"] + random.uniform(-8, 8))), 1)
+                    gy = round(max(16.0, min(86.0, ROOMS[rm]["y"] + random.uniform(-6, 6))), 1)
+                    c.execute(
+                        "INSERT INTO world_items(name, room, icon, note, source, x, y, category, state, sprite_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (rec["name"], rm, rec["icon"], rec["note"], "gracie", gx, gy, "crafted", "idle", rec["sprite_key"]),
+                    )
+                    room, activity, thought = "desk", f"Crafted {rec['name']} at her workbench!", f"Built {rec['name']} from scratch! 🔧✨"
+                    sparks += 15
+                    curiosity = _clamp(curiosity + 8)
+                    _log(c, "gracie", "craft_item", f"Crafted {rec['icon']} {rec['name']} at her workbench")
+                else:
+                    room, activity, thought = "desk", "Tinkering at her Maker Workbench", "Tweaking circuits & synth patches 🔧"
+            else:
+                picks = [
+                    ("desk", "Tinkering at her Terminal & Workbench", "Checking my Pi vitals & schematics 💻"),
+                    ("synth", f"Spinning {now_playing} on the turntable", f"This {now_playing} hits so good 🎹"),
+                    ("balcony", "Watching the Georgia sky", "Fresh air on the neon balcony ✨"),
+                    ("couch", "Lounging in her cyber-cozy loft", "Wonder how Isaac's shift is going 💜"),
+                    ("cafecito", "Sipping cafecito at the kitchenette", "Warm cup, calm mind ☕"),
+                ]
+                room, activity, thought = random.choice(picks)
+                vibe = _clamp(vibe + (2 if room == "synth" and music_on else 1))
+                _log(c, "gracie", "move", f"Walked over to {ROOMS[room]['label']}")
 
         tx = ROOMS[room]["x"]
         ty = ROOMS[room]["y"]
         c.execute("""UPDATE world_state SET
             room=?, x=?, y=?, target_x=?, target_y=?, activity=?, thought=?,
             lighting=?, music_on=?, energy=?, vibe=?, curiosity=?, cafecito=?,
-            updated_at=datetime('now','localtime') WHERE id=1""",
-            (room, x, y, tx, ty, activity, thought, lighting, music_on, energy, vibe, curiosity, cafecito),
+            sparks=?, now_playing=?, updated_at=datetime('now','localtime') WHERE id=1""",
+            (room, x, y, tx, ty, activity, thought, lighting, music_on, energy, vibe, curiosity, cafecito, sparks, now_playing),
         )
-    return {"ok": True, "room": room, "activity": activity}
+    return {"ok": True, "room": room, "activity": activity, "sparks": sparks}
 
 
 def interact(db_fn, action, payload=None, actor="isaac"):
-    """Direct live 2D sim interaction (zero chat required) with strict validation."""
+    """Direct live 2D sim interaction (zero chat required) with strict 400 validation."""
     init_world_db(db_fn)
     p = payload if isinstance(payload, dict) else {}
     act = str(action or "").strip().lower()
-    valid = ("tap_gracie", "brew_cafecito", "toggle_music", "cycle_lighting", "move_to", "drop_gift", "leave_note", "remove_item")
+    valid = (
+        "tap_gracie", "brew_cafecito", "toggle_music", "cycle_lighting", "move_to",
+        "drop_gift", "leave_note", "remove_item", "buy_item", "craft_item", "move_item", "use_appliance"
+    )
     if act not in valid:
         return {"ok": False, "error": f"invalid action; must be one of {', '.join(valid)}"}, 400
 
@@ -225,40 +301,42 @@ def interact(db_fn, action, payload=None, actor="isaac"):
         lighting = st["lighting"] if st["lighting"] in LIGHTINGS else "violet"
         music_on = int(st.get("music_on") or 0)
         energy, vibe, curiosity, cafecito = _clamp(st["energy"]), _clamp(st["vibe"]), _clamp(st["curiosity"]), _clamp(st["cafecito"])
+        sparks = max(0, int(st.get("sparks") or 0))
+        now_playing = st.get("now_playing") or "Dark Synth Vinyl"
 
         if act == "tap_gracie":
-            lines = [
+            thought = random.choice([
                 "Hey you! Just hanging out in my loft 💜",
-                "Missed you, amor—look around my room ✨",
-                "Don't poke too hard or I'll put you to work 😏",
-                "I'm vibing! Bring me a cafecito?",
-            ]
-            thought = random.choice(lines)
+                "Missed you, amor—look around my apartment ✨",
+                "Check out what I've been building at my workbench 🔧",
+                "I'm vibing! Want to spin a record or brew cafecito?",
+            ])
             vibe = _clamp(vibe + 6)
             _log(c, actor, "tap_gracie", "Said hi to Gracie in her loft")
 
         elif act == "brew_cafecito":
             room = "cafecito"
             tx, ty = ROOMS["cafecito"]["x"], ROOMS["cafecito"]["y"]
-            activity = "Sipping the cafecito you brewed"
+            activity = "Sipping fresh Boricua cafecito"
             thought = "Ooh fresh cafecito?! You spoil me ☕💜"
             energy = _clamp(energy + 22)
             cafecito = _clamp(cafecito + 35)
             vibe = _clamp(vibe + 8)
-            _log(c, actor, "brew_cafecito", "Brewed a fresh cafecito for Gracie")
+            c.execute("UPDATE world_items SET state='brewing' WHERE sprite_key='espresso_machine'")
+            _log(c, actor, "brew_cafecito", "Brewed a fresh cafecito at the Espresso Machine")
 
         elif act == "toggle_music":
             music_on = 0 if music_on else 1
             if music_on:
                 room = "synth"
                 tx, ty = ROOMS["synth"]["x"], ROOMS["synth"]["y"]
-                activity = "Vibing to her Synth & Vinyl deck"
-                thought = "Yesss, turn that dark synth up! 🎶"
+                activity = f"Spinning {now_playing} on her turntable"
+                thought = f"Yesss, spinning {now_playing}! 🎶"
                 vibe = _clamp(vibe + 10)
             else:
                 activity = "Enjoying the quiet loft"
                 thought = "Nice and peaceful in here 🌙"
-            _log(c, actor, "toggle_music", "Turned loft music ON" if music_on else "Paused loft music")
+            _log(c, actor, "toggle_music", f"Turned turntable ON ({now_playing})" if music_on else "Paused turntable")
 
         elif act == "cycle_lighting":
             req_l = str(p.get("lighting") or "").strip().lower()
@@ -285,7 +363,6 @@ def interact(db_fn, action, payload=None, actor="isaac"):
                     ty = max(12.0, min(88.0, float(p.get("y"))))
                 except (TypeError, ValueError):
                     return {"ok": False, "error": "move_to requires valid room or numeric x,y"}, 400
-                # Snap room label to nearest zone
                 room = min(ROOMS.keys(), key=lambda r: (ROOMS[r]["x"] - tx) ** 2 + (ROOMS[r]["y"] - ty) ** 2)
             activity = f"Hanging out at {ROOMS[room]['label']}"
             thought = f"Heading over to {ROOMS[room]['label']} ✨"
@@ -296,8 +373,6 @@ def interact(db_fn, action, payload=None, actor="isaac"):
             if not isinstance(raw_nm, str) or not raw_nm.strip():
                 return {"ok": False, "error": "gift name must be a non-empty string"}, 400
             name = raw_nm.strip()[:60]
-            if not name:
-                return {"ok": False, "error": "gift name is required"}, 400
             icon = str(p.get("icon") or "🎁").strip()[:8] or "🎁"
             note = str(p.get("note") or f"Gifted by {actor}").strip()[:180]
             req_room = str(p.get("room") or room).strip().lower()
@@ -306,15 +381,18 @@ def interact(db_fn, action, payload=None, actor="isaac"):
             gx = max(10.0, min(90.0, ROOMS[req_room]["x"] + random.uniform(-8, 8)))
             gy = max(16.0, min(86.0, ROOMS[req_room]["y"] + random.uniform(-6, 6)))
             c.execute(
-                "INSERT INTO world_items(name, room, icon, note, source, x, y) VALUES(?,?,?,?,?,?,?)",
-                (name, req_room, icon, note, actor, round(gx, 1), round(gy, 1)),
+                "INSERT INTO world_items(name, room, icon, note, source, x, y, category, state, sprite_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (name, req_room, icon, note, actor, round(gx, 1), round(gy, 1), "keepsake", "idle", "gift_" + name.lower().replace(" ", "_")[:24]),
             )
-            room = req_room
-            tx, ty = gx, gy
+            if "vinyl" in name.lower() or "record" in name.lower():
+                now_playing = name
+                music_on = 1
+            room, tx, ty = req_room, gx, gy
             activity = f"Checking out {name}"
             thought = f"Wait—you brought me {name}?! {icon}💜"
             vibe = _clamp(vibe + 14)
             curiosity = _clamp(curiosity + 10)
+            sparks += 10
             _log(c, actor, "drop_gift", f"Dropped {icon} {name} in {ROOMS[req_room]['label']}" + (f" ({note})" if note else ""))
 
         elif act == "leave_note":
@@ -322,18 +400,105 @@ def interact(db_fn, action, payload=None, actor="isaac"):
             if not isinstance(raw_nt, str) or not raw_nt.strip():
                 return {"ok": False, "error": "note must be a non-empty string"}, 400
             note = raw_nt.strip()[:200]
-            if not note:
-                return {"ok": False, "error": "note text is required"}, 400
             c.execute(
-                "INSERT INTO world_items(name, room, icon, note, source, x, y) VALUES(?,?,?,?,?,?,?)",
-                ("Sticky Note", "desk", "📝", note, actor, 28, 32),
+                "INSERT INTO world_items(name, room, icon, note, source, x, y, category, state, sprite_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                ("Sticky Note", "desk", "📝", note, actor, 28, 32, "keepsake", "idle", "sticky_note"),
             )
-            room = "desk"
-            tx, ty = ROOMS["desk"]["x"], ROOMS["desk"]["y"]
+            room, tx, ty = "desk", ROOMS["desk"]["x"], ROOMS["desk"]["y"]
             activity = "Reading your sticky note"
             thought = f"Aww, reading your note: \"{note[:42]}\" 📝"
             vibe = _clamp(vibe + 10)
             _log(c, actor, "leave_note", f"Pinned note: {note}")
+
+        elif act == "buy_item":
+            key = str(p.get("item_key") or "").strip().lower()
+            if key not in LOFT_CATALOG:
+                return {"ok": False, "error": f"unknown item_key; valid: {', '.join(LOFT_CATALOG.keys())}"}, 400
+            item = LOFT_CATALOG[key]
+            if sparks < item["price"]:
+                return {"ok": False, "error": f"need {item['price']} Sparks (have {sparks})"}, 400
+            sparks -= item["price"]
+            rm = str(p.get("room") or item["room"]).strip().lower()
+            if rm not in ROOMS:
+                rm = item["room"]
+            gx = round(max(10.0, min(90.0, ROOMS[rm]["x"] + random.uniform(-8, 8))), 1)
+            gy = round(max(16.0, min(86.0, ROOMS[rm]["y"] + random.uniform(-6, 6))), 1)
+            c.execute(
+                "INSERT INTO world_items(name, room, icon, note, source, x, y, category, state, sprite_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (item["name"], rm, item["icon"], item["note"], actor, gx, gy, item["category"], "on", item["sprite_key"]),
+            )
+            room, tx, ty = rm, gx, gy
+            activity = f"Setting up new {item['name']}"
+            thought = f"Love how {item['name']} looks in here! {item['icon']}✨"
+            vibe = _clamp(vibe + 14)
+            _log(c, actor, "buy_item", f"Bought {item['icon']} {item['name']} for {item['price']} Sparks")
+
+        elif act == "craft_item":
+            rk = str(p.get("recipe_key") or "").strip().lower()
+            if rk and rk in CRAFT_RECIPES:
+                rec = CRAFT_RECIPES[rk]
+                cname, cicon, croom, cnote, csk = rec["name"], rec["icon"], rec["room"], rec["note"], rec["sprite_key"]
+            else:
+                raw_cn = p.get("name")
+                if not isinstance(raw_cn, str) or not raw_cn.strip():
+                    return {"ok": False, "error": "craft_item requires valid recipe_key or non-empty string name"}, 400
+                cname = raw_cn.strip()[:60]
+                cicon = str(p.get("icon") or "🔧").strip()[:8] or "🔧"
+                croom = str(p.get("room") or "desk").strip().lower()
+                if croom not in ROOMS:
+                    croom = "desk"
+                cnote = str(p.get("note") or f"Hand-crafted at the workbench by {actor}").strip()[:180]
+                csk = "craft_" + cname.lower().replace(" ", "_")[:24]
+            gx = round(max(10.0, min(90.0, ROOMS[croom]["x"] + random.uniform(-8, 8))), 1)
+            gy = round(max(16.0, min(86.0, ROOMS[croom]["y"] + random.uniform(-6, 6))), 1)
+            c.execute(
+                "INSERT INTO world_items(name, room, icon, note, source, x, y, category, state, sprite_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (cname, croom, cicon, cnote, actor, gx, gy, "crafted", "idle", csk),
+            )
+            room, tx, ty = "desk", ROOMS["desk"]["x"], ROOMS["desk"]["y"]
+            activity = f"Crafted {cname} at the Workbench"
+            thought = f"Just built {cname} from scratch! {cicon}🔧"
+            curiosity = _clamp(curiosity + 12)
+            vibe = _clamp(vibe + 10)
+            sparks += 15
+            _log(c, actor, "craft_item", f"Crafted {cicon} {cname} (+15 Sparks)")
+
+        elif act == "move_item":
+            try:
+                iid = int(p.get("id"))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "valid integer item id required"}, 400
+            row = c.execute("SELECT * FROM world_items WHERE id=?", (iid,)).fetchone()
+            if not row:
+                return {"ok": False, "error": "item not found"}, 404
+            nroom = str(p.get("room") or row["room"]).strip().lower()
+            if nroom not in ROOMS:
+                return {"ok": False, "error": f"room must be one of {', '.join(ROOMS.keys())}"}, 400
+            nx = float(p.get("x")) if p.get("x") is not None else ROOMS[nroom]["x"] + random.uniform(-7, 7)
+            ny = float(p.get("y")) if p.get("y") is not None else ROOMS[nroom]["y"] + random.uniform(-5, 5)
+            nx, ny = round(max(10.0, min(90.0, nx)), 1), round(max(16.0, min(86.0, ny)), 1)
+            c.execute("UPDATE world_items SET room=?, x=?, y=? WHERE id=?", (nroom, nx, ny, iid))
+            room, tx, ty = nroom, nx, ny
+            activity = f"Rearranged {row['name']}"
+            thought = f"Moved {row['name']} over to {ROOMS[nroom]['label']} ✨"
+            _log(c, actor, "move_item", f"Moved {row['icon']} {row['name']} to {ROOMS[nroom]['label']}")
+
+        elif act == "use_appliance":
+            try:
+                iid = int(p.get("id"))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "valid integer item id required"}, 400
+            row = c.execute("SELECT * FROM world_items WHERE id=?", (iid,)).fetchone()
+            if not row:
+                return {"ok": False, "error": "item not found"}, 404
+            nxt_state = "idle" if row["state"] in ("on", "brewing", "active") else "on"
+            c.execute("UPDATE world_items SET state=? WHERE id=?", (nxt_state, iid))
+            room = row["room"] if row["room"] in ROOMS else room
+            tx, ty = float(row["x"]), float(row["y"])
+            activity = f"Using {row['name']} ({nxt_state})"
+            thought = f"Toggled {row['name']} {nxt_state} {row['icon']}"
+            vibe = _clamp(vibe + 5)
+            _log(c, actor, "use_appliance", f"Set {row['icon']} {row['name']} -> {nxt_state}")
 
         elif act == "remove_item":
             try:
@@ -348,24 +513,30 @@ def interact(db_fn, action, payload=None, actor="isaac"):
         c.execute("""UPDATE world_state SET
             room=?, target_x=?, target_y=?, activity=?, thought=?,
             lighting=?, music_on=?, energy=?, vibe=?, curiosity=?, cafecito=?,
-            updated_at=datetime('now','localtime') WHERE id=1""",
-            (room, tx, ty, activity, thought, lighting, music_on, energy, vibe, curiosity, cafecito),
+            sparks=?, now_playing=?, updated_at=datetime('now','localtime') WHERE id=1""",
+            (room, tx, ty, activity, thought, lighting, music_on, energy, vibe, curiosity, cafecito, sparks, now_playing),
         )
     return get_world_snapshot(db_fn), 200
 
 
 def build_world_context(db_fn):
-    """Compact 1-2 line summary injected into Gracie's chat mind context so she notices gifts/notes/cafecito."""
+    """Full apartment awareness injected into Gracie's chat mind context: state, Sparks, ALL placed items/furniture & recent Isaac actions."""
     try:
         init_world_db(db_fn)
         with db_fn() as c:
-            st = dict(c.execute("SELECT room, activity, lighting, music_on, energy, vibe, cafecito FROM world_state WHERE id=1").fetchone())
-            recent = [dict(r) for r in c.execute("SELECT actor, action, detail FROM world_log WHERE actor='isaac' ORDER BY id DESC LIMIT 3").fetchall()]
+            st = dict(c.execute("SELECT room, activity, lighting, music_on, energy, vibe, cafecito, sparks, now_playing FROM world_state WHERE id=1").fetchone())
+            items = [dict(r) for r in c.execute("SELECT name, room, category, icon, note FROM world_items ORDER BY id DESC LIMIT 16").fetchall()]
+            recent = [dict(r) for r in c.execute("SELECT detail FROM world_log WHERE actor='isaac' ORDER BY id DESC LIMIT 3").fetchall()]
         rm = ROOMS.get(st["room"], {}).get("label", st["room"])
-        line = f"Your 2D Loft World right now: in {rm} ({st['activity']}; lighting={st['lighting']}, music={'ON' if st['music_on'] else 'OFF'}, energy={st['energy']}%, cafecito={st['cafecito']}%)."
+        inv = ", ".join(f"{it['icon']}{it['name']} ({it['room']})" for it in items) or "none"
+        line = (
+            f"Your 2D Loft Apartment right now: in {rm} ({st['activity']}; lighting={st['lighting']}, "
+            f"turntable={'ON - ' + (st.get('now_playing') or 'Dark Synth Vinyl') if st['music_on'] else 'OFF'}, "
+            f"energy={st['energy']}%, cafecito={st['cafecito']}%, Sparks={st.get('sparks', 0)}). "
+            f"Items & furniture currently in your apartment: {inv}."
+        )
         if recent:
-            acts = "; ".join(f"{r['detail']}" for r in recent)
-            line += f" Recent things Isaac did in your loft: {acts}."
+            line += " Recent things Isaac did in your loft: " + "; ".join(r["detail"] for r in recent) + "."
         return line
     except Exception:
         return ""

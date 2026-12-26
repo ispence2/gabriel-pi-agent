@@ -172,8 +172,8 @@ ABILITY_SCHEMAS = [
     ),
     _fn(
         "world_interact",
-        "Move around or decorate your live 2D Loft World (move_to desk|cafecito|synth|couch|balcony, brew_cafecito, toggle_music, cycle_lighting, drop_gift to place a keepsake you discovered, or leave_note for Isaac).",
-        {"action": {"type": "string", "enum": ["move_to", "brew_cafecito", "toggle_music", "cycle_lighting", "drop_gift", "leave_note"]}, "room": {"type": "string", "enum": ["desk", "cafecito", "synth", "couch", "balcony"]}, "name": {"type": "string"}, "icon": {"type": "string"}, "note": {"type": "string"}, "lighting": {"type": "string", "enum": ["violet", "amber", "midnight", "cozy"]}},
+        "Live in and customize your 2D Loft Apartment: move_to, brew_cafecito, toggle_music, cycle_lighting, drop_gift, leave_note, buy_item (from Loft Catalog using Sparks), craft_item (build custom inventions or recipes at your Workbench), move_item (rearrange furniture), or use_appliance.",
+        {"action": {"type": "string", "enum": ["move_to", "brew_cafecito", "toggle_music", "cycle_lighting", "drop_gift", "leave_note", "buy_item", "craft_item", "move_item", "use_appliance"]}, "room": {"type": "string", "enum": ["desk", "cafecito", "synth", "couch", "balcony"]}, "name": {"type": "string"}, "icon": {"type": "string"}, "note": {"type": "string"}, "lighting": {"type": "string", "enum": ["violet", "amber", "midnight", "cozy"]}, "item_key": {"type": "string"}, "recipe_key": {"type": "string"}, "id": {"type": "integer"}},
         ["action"],
     ),
     _fn(
