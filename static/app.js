@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "5.9.0";
+  var APP_VERSION = "6.0.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -651,7 +651,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v5.9.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v6.0.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3214,8 +3214,8 @@
     }
   });
 
-  // ---------- v5.9.0: Gracie's Read-Only Soul & Journal Tab
-  // ---------- v5.9.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
+  // ---------- v6.0.0: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v6.0.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
   var _wSprites = {};
   function getWorldSprite(key) {
     if (!key) return null;
@@ -3279,7 +3279,7 @@
           '<div style="height:6px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden"><div style="height:100%;width:' + v + '%;background:' + col + ';border-radius:999px;transition:width .4s"></div></div></div>';
       };
       sc.innerHTML =
-        '<div class="row" style="font-size:13px;margin-bottom:8px"><span><strong>Now:</strong> ' + esc(st.activity || "Chilling") + '</span><span class="mind-pill" style="margin-left:6px">⚡ ' + esc(st.sparks != null ? st.sparks : 120) + ' Sparks</span></div>' +(st.music_on && st.now_playing ? '<div class="muted" style="font-size:11.5px;margin-bottom:8px">💿 Spinning: <strong>' + esc(st.now_playing) + '</strong></div>' : '') +
+        '<div class="row" style="font-size:13px;margin-bottom:8px"><span><strong>Now:</strong> ' + esc(st.activity || "Chilling") + '</span><span class="mind-pill" style="margin-left:6px">⚡ ' + esc(st.sparks != null ? st.sparks : 120) + ' Sparks</span></div>' +'<div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.5">💿 <strong>' + esc(st.music_on ? (st.now_playing || "Dark Synth Vinyl") : "Paused") + '</strong> · 📺 <strong>' + esc(st.tv_on ? (st.tv_channel || "ON") : "TV Off") + '</strong><br>📖 <strong>' + esc((st.current_book || "Neuromancer").slice(0, 26)) + '</strong> (p.' + esc(st.book_page || 1) + ') · 🖥️ <strong>' + esc(st.computer_app || "BlackPi2 Terminal") + '</strong></div>' +
         bar("⚡ Energy", st.energy, "#a78bfa") +
         bar("✨ Vibe", st.vibe, "#f59e0b") +
         bar("🔍 Curiosity", st.curiosity, "#38bdf8") +
@@ -3392,7 +3392,7 @@
     }
 
     // Live LED Update Marquee Wall Board (Gracie's #507 request!)
-    var updTxt = String((_wData && _wData.latest_update) || "v5.9.0 — Gracie's Living Apartment");
+    var updTxt = String((_wData && _wData.latest_update) || "v6.0.0 — Gracie's Living Apartment");
     ctx.fillStyle = "rgba(8,6,18,0.92)";
     ctx.strokeStyle = "rgba(139,92,246,0.55)";
     ctx.lineWidth = 1.2;
@@ -3461,6 +3461,21 @@
       ctx.fillText("🕰️ " + clkTxt + " ET", 360, 151);
       ctx.textAlign = "left";
       ctx.shadowBlur = 0;
+    }
+
+    // Live Animated CRT TV Screen when TV is ON
+    if (st.tv_on) {
+      ctx.fillStyle = "#090d1a";
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.roundRect(458, 308, 62, 42, 6); ctx.fill(); ctx.stroke();
+      // Animated scanlines / retro glow
+      for (var tvl = 0; tvl < 5; tvl++) {
+        ctx.fillStyle = tvl % 2 ? "rgba(56,189,248,0.35)" : "rgba(167,139,250,0.35)";
+        ctx.fillRect(463, 314 + tvl * 6 + ((t * 8) % 3), 52, 2.5);
+      }
+      ctx.fillStyle = "#bae6fd"; ctx.font = "600 9px monospace";
+      ctx.fillText("TV LIVE", 470, 344);
     }
 
     // Render Keepsakes & Placed Furniture (uses /sprites/<sprite_key>.png if present, else crisp emoji)
@@ -3625,6 +3640,42 @@
       if (!nm) return toast("Name what you want to build");
       worldInteract("craft_item", { name: nm, icon: "🔧" }, "Built " + nm + "! (+15 Sparks)");
       if (ci) ci.value = ""; if (fPan) fPan.classList.add("hidden");
+    });
+    var bTv = $("#wBtnTv"), bTr = $("#wBtnTrack"), bBk = $("#wBtnBook"), bAu = $("#wBtnAudio");
+    if (bTv) bTv.addEventListener("click", function () { worldInteract("use_device", { device: "tv" }, "Changed CRT TV channel 📺"); });
+    if (bTr) bTr.addEventListener("click", function () { worldInteract("use_device", { device: "music" }, "Next track spinning 💿"); });
+    if (bBk) bBk.addEventListener("click", function () { worldInteract("use_device", { device: "book" }, "Read a few pages 📖 (+6 Sparks)"); });
+    var _wAudioCtx = null, _wAudioTimer = 0;
+    function stopLoFi() {
+      if (_wAudioTimer) { clearInterval(_wAudioTimer); _wAudioTimer = 0; }
+      if (_wAudioCtx) { try { _wAudioCtx.close(); } catch (e) {} _wAudioCtx = null; }
+      if (bAu) bAu.textContent = "🔇 Audio";
+    }
+    if (bAu) bAu.addEventListener("click", function () {
+      if (_wAudioTimer) { stopLoFi(); toast("Lo-fi synth muted"); return; }
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        _wAudioCtx = new AC();
+        var chords = [[220, 261.63, 329.63, 392], [174.61, 220, 261.63, 329.63], [196, 246.94, 293.66, 392], [164.81, 196, 246.94, 329.63]];
+        var step = 0;
+        var playChord = function () {
+          if (!_wAudioCtx || document.hidden || !_wActive) return;
+          var now = _wAudioCtx.currentTime, notes = chords[step++ % chords.length];
+          notes.forEach(function (freq) {
+            var osc = _wAudioCtx.createOscillator(), g = _wAudioCtx.createGain();
+            osc.type = "triangle"; osc.frequency.value = freq;
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.exponentialRampToValueAtTime(0.025, now + 0.35);
+            g.gain.exponentialRampToValueAtTime(0.0008, now + 2.6);
+            osc.connect(g); g.connect(_wAudioCtx.destination);
+            osc.start(now); osc.stop(now + 2.7);
+          });
+        };
+        playChord();
+        _wAudioTimer = setInterval(playChord, 2800);
+        bAu.textContent = "🔊 Lo-Fi ON";
+        toast("Lo-fi loft synth playing 🎶");
+      } catch (e) { toast("Audio unavailable on this browser"); }
     });
   }
 

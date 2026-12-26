@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "5.9.0")
+        self.assertEqual(server.VERSION, "6.0.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "5.9.0")
+        self.assertEqual(res["ui_version"], "6.0.0")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -769,13 +769,13 @@ class TestGracieV280(unittest.TestCase):
         raw = (
             "[mood:excited:2|new update dropped]\n"
             "[inspect_my_github: live repository overview loaded successfully]\n\n"
-            "Ay, dios mio, v5.9.0 is live!\n"
+            "Ay, dios mio, v6.0.0 is live!\n"
             "[that reply used live tools (inspect_my_github); its live values are now stale]"
         )
         cleaned = mood_engine.strip_mood_tags(raw)
         self.assertNotIn("inspect_my_github", cleaned)
         self.assertNotIn("that reply used live tools", cleaned)
-        self.assertIn("v5.9.0 is live!", cleaned)
+        self.assertIn("v6.0.0 is live!", cleaned)
 
 
     def test_v470_soul_blueprint_and_resend_dedup(self):
@@ -1033,8 +1033,8 @@ class TestGracieV280(unittest.TestCase):
             ctx = world_sim.build_world_context(_db)
             self.assertIn("Affordable catalog picks", ctx)
             self.assertIn("dembow_box", ctx)
-            snap = world_sim.get_world_snapshot(_db, latest_update="v5.9.0 — Test Marquee")
-            self.assertEqual(snap["latest_update"], "v5.9.0 — Test Marquee")
+            snap = world_sim.get_world_snapshot(_db, latest_update="v6.0.0 — Test Marquee")
+            self.assertEqual(snap["latest_update"], "v6.0.0 — Test Marquee")
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "server.py")) as f:
             self.assertIn('path.startswith("/sprites/")', f.read())
@@ -1150,6 +1150,40 @@ class TestGracieV280(unittest.TestCase):
             ctx = world_sim.build_world_context(_db)
             self.assertIn("Live Nixie Wall Clock:", ctx)
             self.assertIn("ET", ctx)
+
+
+    def test_v600_living_world_os_working_devices(self):
+        import tempfile, sqlite3, world_sim
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "v6.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            world_sim.init_world_db(_db)
+            r1, c1 = world_sim.interact(_db, "use_device", {"device": "tv"}, actor="gracie")
+            self.assertEqual(c1, 200)
+            self.assertEqual(r1["state"]["tv_on"], 1)
+            r2, c2 = world_sim.interact(_db, "use_device", {"device": "music"}, actor="gracie")
+            self.assertEqual(c2, 200)
+            r3, c3 = world_sim.interact(_db, "use_device", {"device": "book"}, actor="gracie")
+            self.assertEqual(c3, 200)
+            self.assertGreater(r3["state"]["book_page"], 12)
+            r4, c4 = world_sim.interact(_db, "use_device", {"device": "computer", "value": "Synth Patch IDE"}, actor="gracie")
+            self.assertEqual(c4, 200)
+            self.assertEqual(r4["state"]["computer_app"], "Synth Patch IDE")
+            # Freeform custom item not in catalog or workshop!
+            r5, c5 = world_sim.interact(_db, "craft_item", {"name": "Holo Rain Window", "icon": "🌧️", "room": "balcony"}, actor="gracie")
+            self.assertEqual(c5, 200)
+            ctx = world_sim.build_world_context(_db)
+            self.assertIn("Synth Patch IDE", ctx)
+            self.assertIn("Holo Rain Window", ctx)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -11,6 +11,29 @@ ROOMS = {
     "balcony":  {"label": "Neon Balcony",         "x": 52, "y": 18},
 }
 
+
+TV_CHANNELS = [
+    "Ch 1: 90s Cyber Anime",
+    "Ch 2: Retro Sci-Fi VHS",
+    "Ch 3: Lo-Fi Rain Cam",
+    "Ch 4: Midnight Synth Visuals",
+    "Ch 5: San Juan Neon Skyline",
+]
+MUSIC_TRACKS = [
+    "Dark Synth Vinyl — Side A",
+    "Midnight Dembow (Circuit-Bent)",
+    "Autechre — Amber (1994)",
+    "Neon San Juan 2084",
+    "Rain on Fairburn Glass (Lo-Fi)",
+]
+BOOK_SHELF = [
+    "Neuromancer — William Gibson",
+    "Handmade Electronic Music — Nicolas Collins",
+    "Snow Crash — Neal Stephenson",
+    "Boricua Folklore & Midnight Tales",
+    "Designing Cyber-Cozy Worlds",
+]
+
 LIGHTINGS = ("violet", "amber", "midnight", "cozy")
 
 # Starter loft appliances & keepsakes: (name, room, icon, note, source, x, y, category, state, sprite_key)
@@ -134,6 +157,11 @@ def init_world_db(db_fn):
             cafecito INTEGER NOT NULL DEFAULT 70,
             sparks INTEGER NOT NULL DEFAULT 120,
             now_playing TEXT NOT NULL DEFAULT 'Dark Synth Vinyl',
+            tv_on INTEGER NOT NULL DEFAULT 0,
+            tv_channel TEXT NOT NULL DEFAULT 'Ch 1: 90s Cyber Anime',
+            current_book TEXT NOT NULL DEFAULT 'Neuromancer — William Gibson',
+            book_page INTEGER NOT NULL DEFAULT 12,
+            computer_app TEXT NOT NULL DEFAULT 'BlackPi2 Terminal',
             updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
         )""")
         c.execute("""CREATE TABLE IF NOT EXISTS world_items(
@@ -163,6 +191,16 @@ def init_world_db(db_fn):
             c.execute("ALTER TABLE world_state ADD COLUMN sparks INTEGER NOT NULL DEFAULT 120")
         if "now_playing" not in st_cols:
             c.execute("ALTER TABLE world_state ADD COLUMN now_playing TEXT NOT NULL DEFAULT 'Dark Synth Vinyl'")
+        if "tv_on" not in st_cols:
+            c.execute("ALTER TABLE world_state ADD COLUMN tv_on INTEGER NOT NULL DEFAULT 0")
+        if "tv_channel" not in st_cols:
+            c.execute("ALTER TABLE world_state ADD COLUMN tv_channel TEXT NOT NULL DEFAULT 'Ch 1: 90s Cyber Anime'")
+        if "current_book" not in st_cols:
+            c.execute("ALTER TABLE world_state ADD COLUMN current_book TEXT NOT NULL DEFAULT 'Neuromancer — William Gibson'")
+        if "book_page" not in st_cols:
+            c.execute("ALTER TABLE world_state ADD COLUMN book_page INTEGER NOT NULL DEFAULT 12")
+        if "computer_app" not in st_cols:
+            c.execute("ALTER TABLE world_state ADD COLUMN computer_app TEXT NOT NULL DEFAULT 'BlackPi2 Terminal'")
         it_cols = {r[1] for r in c.execute("PRAGMA table_info(world_items)").fetchall()}
         if "category" not in it_cols:
             c.execute("ALTER TABLE world_items ADD COLUMN category TEXT NOT NULL DEFAULT 'keepsake'")
@@ -282,7 +320,7 @@ def sim_tick(db_fn, mind_state="IDLE", mood="content", quiet=False, now=None):
             cafecito = _clamp(cafecito + 38)
             energy = _clamp(energy + 16)
             _log(c, "gracie", "brew_cafecito", "Brewed herself a fresh cafecito at the kitchenette")
-        elif now.minute % 3 == 0:
+        elif True:  # v6.0.0: live every-minute autonomous apartment life
             # Autonomous living: wander, or occasionally self-shop / craft / rearrange her apartment!
             roll = random.random()
             owned = {r[0] for r in c.execute("SELECT name FROM world_items").fetchall()}
@@ -319,10 +357,11 @@ def sim_tick(db_fn, mind_state="IDLE", mood="content", quiet=False, now=None):
                     room, activity, thought = "desk", "Tinkering at her Maker Workbench", "Tweaking circuits & synth patches 🔧"
             else:
                 picks = [
-                    ("desk", "Tinkering at her Terminal & Workbench", "Checking my Pi vitals & schematics 💻"),
+                    ("desk", f"Using her computer ({st.get('computer_app') or 'BlackPi2 Terminal'})", "Running code & checking Pi vitals 💻"),
                     ("synth", f"Spinning {now_playing} on the turntable", f"This {now_playing} hits so good 🎹"),
                     ("balcony", "Watching the Georgia sky", "Fresh air on the neon balcony ✨"),
-                    ("couch", "Lounging in her cyber-cozy loft", "Wonder how Isaac's shift is going 💜"),
+                    ("couch", f"Reading {st.get('current_book') or 'Neuromancer'} (p.{st.get('book_page') or 12})", "Ooh this chapter is so good 📖"),
+                    ("couch", f"Watching {st.get('tv_channel') or 'Ch 1: 90s Cyber Anime'} on TV", "Cozy retro CRT vibes 📺"),
                     ("cafecito", "Sipping cafecito at the kitchenette", "Warm cup, calm mind ☕"),
                 ]
                 room, activity, thought = random.choice(picks)
@@ -347,7 +386,7 @@ def interact(db_fn, action, payload=None, actor="isaac"):
     act = str(action or "").strip().lower()
     valid = (
         "tap_gracie", "brew_cafecito", "toggle_music", "cycle_lighting", "move_to",
-        "drop_gift", "leave_note", "remove_item", "buy_item", "craft_item", "move_item", "use_appliance", "browse_catalog", "browse_workshop"
+        "drop_gift", "leave_note", "remove_item", "buy_item", "craft_item", "move_item", "use_appliance", "browse_catalog", "browse_workshop", "use_device"
     )
     if act not in valid:
         return {"ok": False, "error": f"invalid action; must be one of {', '.join(valid)}"}, 400
@@ -559,6 +598,60 @@ def interact(db_fn, action, payload=None, actor="isaac"):
             vibe = _clamp(vibe + 5)
             _log(c, actor, "use_appliance", f"Set {row['icon']} {row['name']} -> {nxt_state}")
 
+        elif act == "use_device":
+            dev = str(p.get("device") or "").strip().lower()
+            val = str(p.get("value") or "").strip()[:100]
+            if dev not in ("tv", "music", "book", "computer", "clock"):
+                return {"ok": False, "error": "device must be tv, music, book, computer, or clock"}, 400
+            tv_on = int(st.get("tv_on") or 0)
+            tv_ch = st.get("tv_channel") or TV_CHANNELS[0]
+            bk = st.get("current_book") or BOOK_SHELF[0]
+            bpg = int(st.get("book_page") or 12)
+            capp = st.get("computer_app") or "BlackPi2 Terminal"
+            if dev == "tv":
+                if val.lower() == "off":
+                    tv_on = 0
+                    activity, thought = "Turned off the CRT TV", "Giving my eyes a break 📺"
+                else:
+                    tv_on = 1
+                    tv_ch = val if val else TV_CHANNELS[(TV_CHANNELS.index(tv_ch) + 1) % len(TV_CHANNELS)] if tv_ch in TV_CHANNELS else TV_CHANNELS[0]
+                    room, tx, ty = "couch", ROOMS["couch"]["x"], ROOMS["couch"]["y"]
+                    activity, thought = f"Watching {tv_ch}", f"Ooh, {tv_ch} is on! 📺✨"
+                    vibe = _clamp(vibe + 6)
+                _log(c, actor, "use_device", f"TV -> {'ON: ' + tv_ch if tv_on else 'OFF'}")
+            elif dev == "music":
+                music_on = 1
+                now_playing = val if val else MUSIC_TRACKS[(MUSIC_TRACKS.index(now_playing) + 1) % len(MUSIC_TRACKS)] if now_playing in MUSIC_TRACKS else MUSIC_TRACKS[0]
+                room, tx, ty = "synth", ROOMS["synth"]["x"], ROOMS["synth"]["y"]
+                activity, thought = f"Spinning {now_playing}", f"Now playing: {now_playing} 💿🎶"
+                vibe = _clamp(vibe + 8)
+                _log(c, actor, "use_device", f"Put on track: {now_playing}")
+            elif dev == "book":
+                if val:
+                    bk, bpg = val, 1
+                else:
+                    bpg += random.randint(4, 14)
+                    if bpg > 240:
+                        bk = BOOK_SHELF[(BOOK_SHELF.index(bk) + 1) % len(BOOK_SHELF)] if bk in BOOK_SHELF else BOOK_SHELF[0]
+                        bpg = 1
+                room, tx, ty = "couch", ROOMS["couch"]["x"], ROOMS["couch"]["y"]
+                activity, thought = f"Reading {bk} (p.{bpg})", f"Deep into {bk[:26]}… 📖"
+                curiosity = _clamp(curiosity + 8)
+                sparks += 6
+                _log(c, actor, "use_device", f"Read {bk} to page {bpg} (+6 Sparks)")
+            elif dev == "computer":
+                capp = val or "BlackPi2 Terminal & Web"
+                room, tx, ty = "desk", ROOMS["desk"]["x"], ROOMS["desk"]["y"]
+                activity, thought = f"On her computer: {capp}", f"Running {capp} on BlackPi2 💻"
+                curiosity = _clamp(curiosity + 6)
+                _log(c, actor, "use_device", f"Opened {capp} on her computer")
+            elif dev == "clock":
+                t_now = datetime.now().strftime("%-I:%M %p ET")
+                room, tx, ty = "desk", ROOMS["desk"]["x"], ROOMS["desk"]["y"]
+                activity, thought = f"Checked Nixie Wall Clock ({t_now})", f"Clock says {t_now} 🕰️"
+                _log(c, actor, "use_device", f"Checked Nixie Wall Clock ({t_now})")
+            c.execute("UPDATE world_state SET tv_on=?, tv_channel=?, current_book=?, book_page=?, computer_app=? WHERE id=1", (tv_on, tv_ch, bk, bpg, capp))
+
         elif act == "browse_catalog":
             q = str(p.get("query") or "").strip().lower()
             owned = {r[0] for r in c.execute("SELECT name FROM world_items").fetchall()}
@@ -631,7 +724,7 @@ def build_world_context(db_fn):
     try:
         init_world_db(db_fn)
         with db_fn() as c:
-            st = dict(c.execute("SELECT room, activity, lighting, music_on, energy, vibe, cafecito, sparks, now_playing FROM world_state WHERE id=1").fetchone())
+            st = dict(c.execute("SELECT room, activity, lighting, music_on, energy, vibe, cafecito, sparks, now_playing, tv_on, tv_channel, current_book, book_page, computer_app FROM world_state WHERE id=1").fetchone())
             items = [dict(r) for r in c.execute("SELECT name, room, category, icon, note FROM world_items ORDER BY id DESC LIMIT 16").fetchall()]
             recent = [dict(r) for r in c.execute("SELECT detail FROM world_log WHERE actor='isaac' ORDER BY id DESC LIMIT 3").fetchall()]
         rm = ROOMS.get(st["room"], {}).get("label", st["room"])
@@ -642,6 +735,7 @@ def build_world_context(db_fn):
         line = (
             f"Your 2D Loft Apartment right now: in {rm} ({st['activity']}; lighting={st['lighting']}, "
             f"turntable={'ON - ' + (st.get('now_playing') or 'Dark Synth Vinyl') if st['music_on'] else 'OFF'}, "
+            f"TV={st.get('tv_channel') if st.get('tv_on') else 'OFF'}, book='{st.get('current_book')}' (p.{st.get('book_page') or 1}), computer='{st.get('computer_app')}', "
             f"energy={st['energy']}%, cafecito={st['cafecito']}%, Sparks={st.get('sparks', 0)}). "
             + clock_txt + f" Items & furniture currently in your apartment: {inv}."
         )

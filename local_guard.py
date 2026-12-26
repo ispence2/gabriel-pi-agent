@@ -213,7 +213,7 @@ _TOOL_HINTS = {
     "propose_to_builder": ("builder", "grok bot", "request", "queue", "suggestion", "upgrade idea", "feature idea"),
     "write_journal_entry": ("journal", "diary", "write down", "how you feel", "what you think of me", "personal space"),
     "self_diagnose": ("debug", "diagnose", "pdt", "logs", "bug", "bugs", "errors", "broken", "self check", "check logs"),
-    "world_interact": ("loft", "world", "room", "cafecito", "balcony", "synth", "gift", "sticky note", "lighting", "decorate", "buy", "shop", "catalog", "catalogue", "sparks", "spend", "craft", "build", "rearrange", "crazy", "features", "clock", "wall", "get", "make", "put", "place", "hang", "search", "browse", "workshop", "workbench", "item", "furniture"),
+    "world_interact": ("loft", "world", "room", "cafecito", "balcony", "synth", "gift", "sticky note", "lighting", "decorate", "buy", "shop", "catalog", "catalogue", "sparks", "spend", "craft", "build", "rearrange", "crazy", "features", "clock", "wall", "get", "make", "put", "place", "hang", "search", "browse", "workshop", "workbench", "item", "furniture", "tv", "channel", "book", "read", "song", "track", "music", "computer", "watch"),
     "evolve_my_traits": ("trait", "personality", "evolve", "style", "who you are"),
     "inspect_my_github": ("github", "repo", "commit", "commits", "source code", "changelog"),
     "inspect_my_ui": ("ui", "interface", "colors", "theme", "oled", "violet", "amber", "how do you look"),
@@ -258,7 +258,7 @@ def detect_loft_roleplay(reply_text, tools_used):
 
 _FORCE_LOFT_USER_RE = re.compile(
     r"(?i)\b(?:build|craft|buy|purchase|brew|make)\s+(?:the|a|an|that|yourself|you)?\s*(?:clock|nixie|cafecito|coffee|arcade|cat|bed|lamp|poster|vinyl|synth|pdt|mirror|rug|bookshelf|fridge|hammock|telescope|koi|guitar|candle|lights|tape|box|crown|plant|bonsai|item)\b|"
-    r"\b(?:switch|cycle|turn|change)\s+(?:the\s+)?(?:loft\s+)?(?:lights|lighting|music|synth)\b"
+    r"\b(?:switch|cycle|turn|change)\s+(?:the\s+)?(?:loft\s+)?(?:lights|lighting|music|synth|tv|channel|song|track|book|computer)\b"
 )
 
 def wants_forced_loft_tool(user_text):
