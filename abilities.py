@@ -792,7 +792,7 @@ def dispatch_ability(name, args, settings, db_fn):
             elif act == "remove":
                 res = _mm.remove_gracie_trait(db_fn, int(a.get("id") or 0))
             else:
-                res = {"ok": True, "traits": _mm.list_gracie_traits(db_fn, limit=25)}
+                res = {"ok": True, "traits": _mm.list_gracie_traits(db_fn, limit=100)}
         elif name == "inspect_my_github":
             res = inspect_my_github(section=a.get("section", "overview"))
         elif name == "inspect_my_ui":

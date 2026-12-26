@@ -337,7 +337,7 @@ def build_mind_context(db_fn, query, limit_mem=6, limit_loops=3, compact=False, 
         parts.append("Active open loops (follow up naturally when relevant):\n" + "\n".join(ll))
     if refs and not compact:
         parts.append(f"Latest reflection: {refs[0]['summary'][:220]}")
-    traits = list_gracie_traits(db_fn, limit=18 if not compact else 8)
+    traits = list_gracie_traits(db_fn, limit=22 if not compact else 8)
     if traits:
         parts.append("Your self-built identity (traits, likes, dislikes & quirks):\n" + "\n".join(f"- [{tr.get('category') or 'personality'}] {tr['trait']}" for tr in traits))
     return "\n\n".join(parts)
@@ -415,7 +415,7 @@ def add_gracie_trait(db_fn, trait, category="personality"):
 
 def list_gracie_traits(db_fn, limit=15):
     with db_fn() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM gracie_traits ORDER BY id DESC LIMIT ?", (max(1, min(30, int(limit or 15))),)).fetchall()]
+        return [dict(r) for r in c.execute("SELECT * FROM gracie_traits ORDER BY id DESC LIMIT ?", (max(1, min(200, int(limit or 50))),)).fetchall()]
 
 
 def remove_gracie_trait(db_fn, trait_id):

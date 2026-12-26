@@ -453,11 +453,7 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
         ref_txt = str(r_parsed.get("reflection") or "").strip()[:500]
         saved_trait = None
         if trait_txt:
-            # Keep traits table crisp (prune oldest if > 25)
-            with db_fn() as c:
-                cnt = c.execute("SELECT COUNT(*) FROM gracie_traits").fetchone()[0]
-                if cnt >= 25:
-                    c.execute("DELETE FROM gracie_traits WHERE id IN (SELECT id FROM gracie_traits ORDER BY id ASC LIMIT ?)", (cnt - 24,))
+            # v4.7.3: unlimited Soul Matrix in SQLite — never auto-delete Gracie's traits
             saved_trait = memory_mind.add_gracie_trait(db_fn, trait_txt, category=final_cat)
         if ref_txt:
             memory_mind.add_reflection(db_fn, "explore", ref_txt, mood="curious", takeaway=f"Searched: {query}")
@@ -598,7 +594,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="4.7.2"):
+def autonomy_status(db_fn, settings, version="4.7.3"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:
