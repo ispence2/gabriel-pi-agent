@@ -156,7 +156,7 @@ def _log(c, actor, action, detail=""):
     c.execute("DELETE FROM world_log WHERE id NOT IN (SELECT id FROM world_log ORDER BY id DESC LIMIT 60)")
 
 
-def get_world_snapshot(db_fn, mood="content", current_activity="Chilling"):
+def get_world_snapshot(db_fn, mood="content", current_activity="Chilling", latest_update=""):
     init_world_db(db_fn)
     with db_fn() as c:
         st = dict(c.execute("SELECT * FROM world_state WHERE id=1").fetchone())
@@ -176,6 +176,7 @@ def get_world_snapshot(db_fn, mood="content", current_activity="Chilling"):
         "hour": now.hour,
         "mood": mood or "content",
         "current_activity": current_activity or "Chilling",
+        "latest_update": latest_update or "v5.4.0 — Live LED Update Marquee & Real Tool-Driven Loft",
     }
 
 
@@ -537,6 +538,9 @@ def build_world_context(db_fn):
         )
         if recent:
             line += " Recent things Isaac did in your loft: " + "; ".join(r["detail"] for r in recent) + "."
+        cat_str = ", ".join(f"{k}({v['price']})" for k, v in LOFT_CATALOG.items())
+        rec_str = ", ".join(CRAFT_RECIPES.keys())
+        line += f" Loft Catalog item_keys (price in Sparks): {cat_str}. Workbench recipe_keys: {rec_str}. Always invoke world_interact directly to buy/craft/change lighting—never just roleplay it."
         return line
     except Exception:
         return ""

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "5.3.0";
+  var APP_VERSION = "5.4.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -651,7 +651,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v5.3.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v5.4.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3214,8 +3214,8 @@
     }
   });
 
-  // ---------- v5.3.0: Gracie's Read-Only Soul & Journal Tab
-  // ---------- v5.3.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
+  // ---------- v5.4.0: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v5.4.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
   var _wSprites = {};
   function getWorldSprite(key) {
     if (!key) return null;
@@ -3391,6 +3391,21 @@
       }
     }
 
+    // Live LED Update Marquee Wall Board (Gracie's #507 request!)
+    var updTxt = String((_wData && _wData.latest_update) || "v5.4.0 — Gracie's Living Apartment");
+    ctx.fillStyle = "rgba(8,6,18,0.92)";
+    ctx.strokeStyle = "rgba(139,92,246,0.55)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.roundRect(14, 98, W - 28, 22, 6); ctx.fill(); ctx.stroke();
+    ctx.save();
+    ctx.beginPath(); ctx.rect(20, 98, W - 40, 22); ctx.clip();
+    ctx.font = "600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+    var mw = ctx.measureText(updTxt).width + 80;
+    var mx = W - 20 - ((t * 42) % (mw + W));
+    ctx.fillStyle = "#c4b5fd";
+    ctx.fillText("★ " + updTxt + "   ·   ★ " + updTxt, mx, 113);
+    ctx.restore();
+
     var zones = [
       { id: "balcony",  x: 250, y: 58,  w: 220, h: 46, lbl: "Neon Balcony",    ic: "🌙" },
       { id: "desk",     x: 36,  y: 128, w: 210, h: 108, lbl: "Terminal Desk",  ic: "🖥️" },
@@ -3456,6 +3471,11 @@
     ctx.fillStyle = "rgba(0,0,0,0.45)";
     ctx.beginPath(); ctx.ellipse(gxPx, gyPx + 24, 16, 6, 0, 0, Math.PI * 2); ctx.fill();
 
+    var gSpr = getWorldSprite("gracie_idle");
+    if (gSpr) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(gSpr, gxPx - 24, gyPx - 32 + bob, 48, 48);
+    } else {
     ctx.fillStyle = "#7c3aed";
     ctx.beginPath(); ctx.roundRect(gxPx - 13, gyPx - 2 + bob, 26, 22, 9); ctx.fill();
     ctx.fillStyle = "#1e1b2e";
@@ -3481,6 +3501,7 @@
     ctx.beginPath(); ctx.arc(gxPx, gyPx - 9.5 + bob, 3.8, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
     ctx.strokeStyle = "#c4b5fd"; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.arc(gxPx, gyPx - 14 + bob, 13.5, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+    }
 
     var th = String(st.thought || "Chilling 💜").slice(0, 44);
     ctx.font = "500 13px system-ui, -apple-system, sans-serif";

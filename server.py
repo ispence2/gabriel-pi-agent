@@ -51,7 +51,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "5.3.0"
+VERSION = "5.4.0"
+LATEST_UPDATE = "v5.4.0 — Live LED Update Marquee, real tool-driven Loft shopping/crafting & /sprites/ pixel-art loader"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6201,7 +6202,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             path = "/index.html"
         name = os.path.basename(path)
-        full = os.path.join(STATIC, name)
+        if path.startswith("/sprites/"):
+            full = os.path.join(STATIC, "sprites", name)
+        else:
+            full = os.path.join(STATIC, name)
         ext = os.path.splitext(name)[1]
         if ext not in STATIC_TYPES or not os.path.isfile(full):
             return self._json({"error": "not found"}, 404)
@@ -6270,7 +6274,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(abilities.inspect_my_ui(static_dir=STATIC, settings=get_settings()))
                 if p == "/api/world":
                     st_all = autonomy.get_state_all(db)
-                    return self._json(world_sim.get_world_snapshot(db, mood=get_settings().get("mood") or "content", current_activity=st_all.get("current_activity") or "Chilling"))
+                    return self._json(world_sim.get_world_snapshot(db, mood=get_settings().get("mood") or "content", current_activity=st_all.get("current_activity") or "Chilling", latest_update=LATEST_UPDATE))
                 if p == "/api/soul":
                     return self._json(memory_mind.soul_snapshot(db))
                 if p == "/api/mind":
