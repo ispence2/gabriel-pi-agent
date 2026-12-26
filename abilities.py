@@ -841,6 +841,8 @@ def dispatch_ability(name, args, settings, db_fn):
                     "autonomy_errors": auto_errs,
                     "healthy": not (log_errs or failed_tools),
                     "queued_bug": queued_bug,
+                    "sparks_earned": 10,
+                    "sparks_total": _ws.award_sparks(db_fn, 10, "PDT self-diagnosis"),
                 }
         elif name == "world_interact":
             import world_sim as _ws
@@ -857,7 +859,8 @@ def dispatch_ability(name, args, settings, db_fn):
                 import autonomy as _au
                 res = _au.run_curiosity_explore(db_fn, settings, api_key=(settings or {}).get("_api_key", "") or os.environ.get("GEMINI_API_KEY", ""), topic=(a.get("topic") or "").strip())
             elif act == "add":
-                res = {"ok": True, "trait": _mm.add_gracie_trait(db_fn, a.get("trait", ""), a.get("category", "personality"))}
+                import world_sim as _ws; _spk = _ws.award_sparks(db_fn, 8, "evolved soul trait")
+                res = {"ok": True, "sparks_earned": 8, "sparks_total": _spk, "trait": _mm.add_gracie_trait(db_fn, a.get("trait", ""), a.get("category", "personality"))}
             elif act == "update":
                 res = {"ok": True, "trait": _mm.update_gracie_trait(db_fn, int(a.get("id") or 0), a.get("trait", ""), a.get("category"))}
             elif act == "remove":

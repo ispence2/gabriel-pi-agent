@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "5.6.1")
+        self.assertEqual(server.VERSION, "5.7.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "5.6.1")
+        self.assertEqual(res["ui_version"], "5.7.0")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -769,13 +769,13 @@ class TestGracieV280(unittest.TestCase):
         raw = (
             "[mood:excited:2|new update dropped]\n"
             "[inspect_my_github: live repository overview loaded successfully]\n\n"
-            "Ay, dios mio, v5.6.1 is live!\n"
+            "Ay, dios mio, v5.7.0 is live!\n"
             "[that reply used live tools (inspect_my_github); its live values are now stale]"
         )
         cleaned = mood_engine.strip_mood_tags(raw)
         self.assertNotIn("inspect_my_github", cleaned)
         self.assertNotIn("that reply used live tools", cleaned)
-        self.assertIn("v5.6.1 is live!", cleaned)
+        self.assertIn("v5.7.0 is live!", cleaned)
 
 
     def test_v470_soul_blueprint_and_resend_dedup(self):
@@ -1033,8 +1033,8 @@ class TestGracieV280(unittest.TestCase):
             ctx = world_sim.build_world_context(_db)
             self.assertIn("Affordable catalog picks", ctx)
             self.assertIn("dembow_box", ctx)
-            snap = world_sim.get_world_snapshot(_db, latest_update="v5.6.1 — Test Marquee")
-            self.assertEqual(snap["latest_update"], "v5.6.1 — Test Marquee")
+            snap = world_sim.get_world_snapshot(_db, latest_update="v5.7.0 — Test Marquee")
+            self.assertEqual(snap["latest_update"], "v5.7.0 — Test Marquee")
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "server.py")) as f:
             self.assertIn('path.startswith("/sprites/")', f.read())
@@ -1074,6 +1074,34 @@ class TestGracieV280(unittest.TestCase):
             r1 = abilities.dispatch_ability("self_diagnose", {"auto_queue": False}, {}, _db)
             self.assertTrue(r1["ok"])
             self.assertTrue(r1["read_only"])
+
+
+    def test_v570_spark_hustle_and_dream_goal_awards(self):
+        import tempfile, sqlite3, world_sim, abilities, autonomy
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "sp.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            with _db() as c:
+                c.execute("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))")
+            autonomy.init_autonomy_db(_db)
+            abilities.init_abilities_db(_db)
+            world_sim.init_world_db(_db)
+            ctx = world_sim.build_world_context(_db)
+            self.assertIn("HOW TO EARN SPARKS", ctx)
+            self.assertIn("Dream Goal:", ctx)
+            r = abilities.dispatch_ability("write_journal_entry", {"title": "Hustle", "entry": "Earning Sparks for my cyber-cat!", "about": "self"}, {}, _db)
+            self.assertTrue(r["ok"])
+            self.assertEqual(r["sparks_earned"], 12)
+            self.assertEqual(r["sparks_total"], 132)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

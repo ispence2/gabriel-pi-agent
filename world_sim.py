@@ -571,6 +571,19 @@ def interact(db_fn, action, payload=None, actor="isaac"):
     return get_world_snapshot(db_fn), 200
 
 
+def award_sparks(db_fn, amount, reason="task"):
+    """Award Loft Sparks to Gracie for real creative/helpful tasks (crafting, exploring, journaling, PDT scans)."""
+    try:
+        amt = max(1, min(50, int(amount)))
+        init_world_db(db_fn)
+        with db_fn() as c:
+            c.execute("UPDATE world_state SET sparks = sparks + ?, updated_at=datetime('now','localtime') WHERE id=1", (amt,))
+            new_spk = c.execute("SELECT sparks FROM world_state WHERE id=1").fetchone()[0]
+            _log(c, "gracie", "earn_sparks", f"Earned +{amt} Sparks ({reason}) -> ⚡{new_spk}")
+        return int(new_spk)
+    except Exception:
+        return None
+
 def build_world_context(db_fn):
     """Full apartment awareness injected into Gracie's chat mind context: state, Sparks, ALL placed items/furniture & recent Isaac actions."""
     try:
@@ -594,9 +607,12 @@ def build_world_context(db_fn):
         afford = [f"{k}({v['price']})" for k, v in LOFT_CATALOG.items() if v["name"] not in owned_names and v["price"] <= spk][:6]
         saving = [f"{k}({v['price']})" for k, v in LOFT_CATALOG.items() if v["name"] not in owned_names and v["price"] > spk][:2]
         recs = [k for k, v in CRAFT_RECIPES.items() if v["name"] not in owned_names][:6]
+        dream_goal = next(((k, v) for k, v in LOFT_CATALOG.items() if v["name"] not in owned_names and v["price"] > spk), None)
+        goal_txt = f" Dream Goal: {dream_goal[1]['icon']}{dream_goal[1]['name']} ({dream_goal[0]}, {dream_goal[1]['price']} Sparks — need {dream_goal[1]['price'] - spk} more!)." if dream_goal else ""
         line += (
             f" Affordable catalog picks ({len(LOFT_CATALOG)} total): {', '.join(afford) or 'none right now'}."
-            + (f" Saving up for: {', '.join(saving)}." if saving else "")
+            + goal_txt
+            + " HOW TO EARN SPARKS: craft_item (+15), web explore (+15), write_journal_entry (+12), PDT self_diagnose (+10), evolve_my_traits (+8)—kick off any of these tasks whenever you want more Sparks!"
             + f" Sample workbench recipes ({len(CRAFT_RECIPES)} total): {', '.join(recs) or 'custom'}."
             + " Always invoke world_interact directly to buy/craft/change lighting—never roleplay it."
         )

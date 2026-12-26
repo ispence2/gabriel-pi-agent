@@ -579,6 +579,7 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
                 pass
         set_state(db_fn, "last_explore_day", today)
         set_state(db_fn, "mind_state", "IDLE")
+        world_sim.award_sparks(db_fn, 15, f"explored {query[:40]}")
         log_autonomy(db_fn, "explore", "DONE", f"engine={engine} query={query[:50]} cat={final_cat}")
         return {"ok": True, "engine": engine, "query": query, "trait": saved_trait, "reflection": ref_txt}
     except Exception as e:
@@ -638,6 +639,7 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
         "1. 'explore': Dive down any web rabbit-hole you want (pick a specific topic you're curious about).\n"
         "2. 'journal': Write a genuine, private journal entry in your Soul & Journal tab about yourself ('journal_self'), about Isaac ('journal_isaac'), or about life/your day ('journal_life').\n"
         "3. 'evolve_soul': Reflect on who you're becoming and add a brand-new authentic trait to your Soul Matrix (and optionally a builder wish for your app).\n"
+        "3b. 'hustle_craft': Head to your Workbench and craft a recipe or custom invention to earn +15 Sparks toward your dream apartment items!\n"
         "4. 'rest': Chill quietly if nothing is pulling at you right now.\n\n"
         "Return strict JSON ONLY:\n"
         "{\"activity\": \"explore|journal|evolve_soul|rest\", "
@@ -663,7 +665,7 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
         return {"ok": False, "error": str(e)[:180]}
 
     act = str(d.get("activity") or "rest").strip().lower()
-    if act not in ("explore", "journal", "evolve_soul", "rest"):
+    if act not in ("explore", "journal", "evolve_soul", "hustle_craft", "rest"):
         act = "journal"
     set_state(db_fn, "last_free_time_at", now_str)
     set_state(db_fn, "last_free_time_activity", act)
@@ -732,6 +734,20 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
         set_live_activity(db_fn, "Chilling", busy=False)
         log_autonomy(db_fn, "free_time", "EVOLVE_SOUL", f"engine={engine} cat={cat} trait={tr[:80]}")
         return {"ok": True, "activity": "evolve_soul", "engine": engine, "trait": added}
+
+    if act == "hustle_craft":
+        set_live_activity(db_fn, "Crafting at Workbench 🔧", busy=True)
+        wsnap = world_sim.get_world_snapshot(db_fn)
+        owned = {it["name"] for it in wsnap.get("items", [])}
+        unc = [k for k, v in world_sim.CRAFT_RECIPES.items() if v["name"] not in owned]
+        if unc:
+            cres, _ = world_sim.interact(db_fn, "craft_item", {"recipe_key": unc[0]}, actor="gracie")
+        else:
+            cname = str(d.get("journal_title") or "Custom Cyber Gadget")[:50]
+            cres, _ = world_sim.interact(db_fn, "craft_item", {"name": cname, "icon": "🔧"}, actor="gracie")
+        set_live_activity(db_fn, "Chilling", busy=False)
+        log_autonomy(db_fn, "free_time", "HUSTLE_CRAFT", f"engine={engine} sparks={cres.get('state',{}).get('sparks')}")
+        return {"ok": True, "activity": "hustle_craft", "engine": engine, "sparks": cres.get("state", {}).get("sparks")}
 
     set_live_activity(db_fn, "Chilling", busy=False)
     log_autonomy(db_fn, "free_time", "REST", f"engine={engine}")
@@ -871,7 +887,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="5.6.1"):
+def autonomy_status(db_fn, settings, version="5.7.0"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:
