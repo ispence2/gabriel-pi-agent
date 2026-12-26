@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.2.1"
+VERSION = "4.2.2"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -2962,7 +2962,7 @@ def respond(text, conversation_id=None, attachments=None):
             mind_blk = ""
             if mode != "nsfw":
                 try:
-                    _gkey = (settings.get("turbo_api_key") or os.environ.get("GEMINI_API_KEY", "")) if engine == "turbo" else ""
+                    _gkey = (turbo_key() or os.environ.get("GEMINI_API_KEY", "")) if engine == "turbo" else ""
                     _mc = memory_mind.build_mind_context(db, text, limit_mem=5 if engine == "local" else 8, limit_loops=3, compact=(engine == "local"), api_key=_gkey)
                     if _mc:
                         mind_blk = "\n\n" + _mc
@@ -6493,13 +6493,30 @@ class Handler(BaseHTTPRequestHandler):
                     b = self._body()
                     act = (b.get("action") or "add").lower()
                     if act == "resolve":
-                        return self._json({"ok": True, "loop": memory_mind.resolve_open_loop(db, int(b["id"]))})
-                    return self._json({"ok": True, "loop": memory_mind.add_open_loop(db, b.get("topic", ""), b.get("context", ""), b.get("priority", 3), b.get("due_at", ""))})
+                        try:
+                            lid = int(b.get("id"))
+                        except (TypeError, ValueError):
+                            return self._json({"error": "valid integer id is required"}, 400)
+                        try:
+                            return self._json({"ok": True, "loop": memory_mind.resolve_open_loop(db, lid)})
+                        except KeyError:
+                            return self._json({"error": "open loop not found"}, 404)
+                    topic = (b.get("topic") or "").strip()
+                    if not topic:
+                        return self._json({"error": "topic is required"}, 400)
+                    try:
+                        prio = max(1, min(5, int(b.get("priority", 3))))
+                    except (TypeError, ValueError):
+                        return self._json({"error": "priority must be an integer 1..5"}, 400)
+                    return self._json({"ok": True, "loop": memory_mind.add_open_loop(db, topic, b.get("context", ""), prio, b.get("due_at", ""))})
                 if p == "/api/memories/search":
                     b = self._body()
-                    s_cur = get_settings()
-                    gkey = (s_cur.get("turbo_api_key") or os.environ.get("GEMINI_API_KEY", ""))
-                    res = memory_mind.recall_relevant_memories(db, b.get("query", ""), limit=int(b.get("limit") or 8), api_key=gkey, bump_recall=False)
+                    gkey = (turbo_key() or os.environ.get("GEMINI_API_KEY", ""))
+                    try:
+                        lim = max(1, min(50, int(b.get("limit") or 8)))
+                    except (TypeError, ValueError):
+                        return self._json({"error": "limit must be an integer 1..50"}, 400)
+                    res = memory_mind.recall_relevant_memories(db, b.get("query", ""), limit=lim, api_key=gkey, bump_recall=False)
                     return self._json({"ok": True, "memories": res})
                 if p == "/api/autonomy/pulse":
                     b = self._body()

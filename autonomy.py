@@ -472,13 +472,13 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
 
     due_loops = memory_mind.due_open_loops(db_fn, now=now) if not quiet else []
     ok_pro, _ = can_send_proactive(db_fn, settings, now=now)
-    if due_loops and cfg["autonomy_mode"] == "auto":
+    if ok_pro and due_loops and cfg["autonomy_mode"] == "auto":
         key = api_key_fn() if callable(api_key_fn) else ""
         lp = due_loops[0]
         try:
             res = run_proactive_checkin(
                 db_fn, settings, api_key=key, ntfy_fn=ntfy_fn,
-                reason=f"open_loop: {lp['topic']}", force=True
+                reason=f"open_loop: {lp['topic']}", force=False
             )
             if res.get("sent"):
                 memory_mind.resolve_open_loop(db_fn, lp["id"])

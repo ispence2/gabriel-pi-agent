@@ -60,14 +60,33 @@ def tuned_local_options(base_opts=None):
     return opts
 
 
-def prepare_local_messages(messages, max_turns=8, max_system_chars=2600):
-    """Budget context for 3B/4B local models: keep system concise + last N turns."""
+_DYNAMIC_MARKERS = (
+    "[VERIFIED LIVE DATA",
+    "Relevant memories:",
+    "Active open loops",
+    "[SOMATIC",
+)
+
+
+def prepare_local_messages(messages, max_turns=8, max_system_chars=3200):
+    """Budget context for 3B/4B local models while NEVER slicing off live memory/tool blocks."""
     if not messages:
         return []
     sys_msgs = [dict(m) for m in messages if m.get("role") == "system"]
     chat_msgs = [dict(m) for m in messages if m.get("role") != "system"]
     if sys_msgs:
-        sys_msgs[0]["content"] = (sys_msgs[0].get("content") or "")[:max_system_chars]
+        full = sys_msgs[0].get("content") or ""
+        if len(full) > max_system_chars:
+            # Find earliest dynamic tail marker so live data, memories & open loops survive intact
+            cut = min((full.find(mk) for mk in _DYNAMIC_MARKERS if full.find(mk) != -1), default=-1)
+            if cut != -1:
+                tail = full[cut:]
+                keep_head = max(400, max_system_chars - len(tail) - 4)
+                head = full[:cut][:keep_head]
+                full = head + "\n\n" + tail
+            else:
+                full = full[:max_system_chars]
+        sys_msgs[0]["content"] = full
         sys_msgs = sys_msgs[:1]
     if len(chat_msgs) > max_turns:
         chat_msgs = chat_msgs[-max_turns:]
@@ -175,18 +194,26 @@ def preroute_local_tools(user_text, settings, db_fn, vitals_fn=None, abilities_m
 
 _TOOL_HINTS = {
     "web_search": ("search", "google", "look up", "news", "price", "latest", "who is", "what is", "weather"),
-    "web_fetch": ("http://", "https://", "url", "website", "webpage", "read this link"),
-    "manage_reminders": ("remind", "reminder", "alarm", "schedule", "tomorrow", "later"),
-    "manage_list": ("list", "todo", "to-do", "shopping", "groceries", "checklist"),
-    "jellyfin_power": ("jellyfin", "movie", "movies", "media server"),
-    "docker_stats": ("docker", "container", "immich", "adguard", "vaultwarden", "home assistant"),
-    "file_studio": ("file", "folder", "usb", "usbdata", "save", "read file", "directory"),
+    "cli_browse": ("http://", "https://", "url", "website", "webpage", "read this link", "browse"),
+    "fetch_page": ("http://", "https://", "fetch", "article", "webpage"),
+    "manage_reminders": ("remind", "reminder", "alarm", "tomorrow", "later"),
+    "manage_lists": ("list", "todo", "to-do", "shopping", "groceries", "checklist"),
+    "get_work_schedule": ("shift", "schedule", "work", "family dollar", "off day", "hours"),
+    "jellyfin_power": ("jellyfin", "wake jellyfin", "sleep jellyfin", "stop jellyfin", "start jellyfin"),
+    "jellyfin_search": ("jellyfin", "movie", "movies", "show", "watch", "library"),
+    "docker_stats": ("docker", "container", "immich", "vaultwarden", "services"),
+    "adguard_control": ("adguard", "dns", "adblock", "blocklist"),
+    "home_assistant": ("light", "lights", "thermostat", "lamp", "switch", "home assistant", "sensor"),
+    "usb_read_file": ("file", "usb", "usbdata", "read file", "open file"),
+    "usb_write_file": ("save file", "write file", "create file", "usbdata"),
+    "list_files": ("list files", "folder", "directory", "usbdata"),
     "run_python": ("calculate", "python", "script", "math", "convert", "compute"),
     "net_diag": ("ping", "network", "dns", "tailscale", "wifi", "ip address"),
     "system_updates": ("update", "upgrade", "apt", "packages", "patches"),
-    "home_assistant": ("light", "lights", "thermostat", "lamp", "switch", "home assistant", "sensor"),
+    "get_vitals": ("pi", "cpu", "ram", "temp", "temperature", "disk", "uptime", "vitals"),
+    "memory_save": ("remember", "save this", "don't forget"),
+    "search_past_chats": ("earlier", "yesterday", "last week", "we talked about", "past chat"),
 }
-
 
 def prune_tools_for_local(user_text, tools, max_tools=4):
     """Dynamic tool pruning for 3B/4B local models: pass only 0-4 relevant tools."""

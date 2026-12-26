@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.2.1")
+        self.assertEqual(server.VERSION, "4.2.2")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -566,6 +566,28 @@ class TestGracieV280(unittest.TestCase):
         self.assertEqual(local_guard.prune_tools_for_local("hey how are you doing tonight?", fake_tools), [])
         pruned = local_guard.prune_tools_for_local("wake up jellyfin and check my reminders", fake_tools)
         self.assertEqual({t["function"]["name"] for t in pruned}, {"jellyfin_power", "manage_reminders"})
+
+
+    def test_v422_cheatah_audit_regressions(self):
+        import local_guard, server
+        # 1. Every key in _TOOL_HINTS must be a real registered tool in server.AGENT_TOOLS
+        registered = {t["function"]["name"] for t in server.AGENT_TOOLS}
+        for k in local_guard._TOOL_HINTS:
+            self.assertIn(k, registered, f"Unknown tool in _TOOL_HINTS: {k}")
+        # 2. prepare_local_messages preserves dynamic tail (memories + verified live data) even when base prompt > 3200 chars
+        big_sys = ("BASE_PERSONA " * 400) + "\n\nRelevant memories:\n- Likes Pi 5\n\n[VERIFIED LIVE DATA FROM BLACKPI2]\nTEMP=108F"
+        out = local_guard.prepare_local_messages([{"role": "system", "content": big_sys}, {"role": "user", "content": "hi"}], max_system_chars=1200)
+        self.assertIn("Relevant memories:", out[0]["content"])
+        self.assertIn("TEMP=108F", out[0]["content"])
+        # 3. server.py uses turbo_key(), not stripped settings.get("turbo_api_key")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        srv = open(os.path.join(root, "server.py")).read()
+        self.assertNotIn('settings.get("turbo_api_key")', srv)
+        self.assertNotIn('s_cur.get("turbo_api_key")', srv)
+        # 4. autonomy.py gates due_loops with ok_pro and does NOT pass force=True
+        au = open(os.path.join(root, "autonomy.py")).read()
+        self.assertIn("if ok_pro and due_loops", au)
+        self.assertNotIn("open_loop: {lp['topic']}\" , force=True", au); self.assertIn("force=False", au)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
