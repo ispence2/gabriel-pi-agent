@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "5.1.0";
+  var APP_VERSION = "5.2.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -651,7 +651,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v5.1.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v5.2.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3214,8 +3214,8 @@
     }
   });
 
-  // ---------- v5.1.0: Gracie's Read-Only Soul & Journal Tab
-  // ---------- v5.1.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
+  // ---------- v5.2.0: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v5.2.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
   var _wData = null, _wRaf = 0, _wPoll = 0, _wGx = 54, _wGy = 74, _wBound = false, _wActive = false;
   var _wLighting = {
     violet:   { glow: "rgba(139,92,246,0.22)", rim: "#a78bfa", floor: "#121020" },
@@ -3253,7 +3253,8 @@
     var rLbl = (rooms[st.room] && rooms[st.room].label) || st.room || "Loft";
     var rt = $("#worldRoomTitle"), sp = $("#worldSkyPill");
     if (rt) rt.textContent = "Gracie's Loft · " + rLbl;
-    if (sp) sp.textContent = String(_wData.sky || "live").toUpperCase() + " · " + String(st.lighting || "violet").toUpperCase();
+    var wx = _wData.weather || {}; var wxTxt = wx.temp_f != null ? (" · " + Math.round(wx.temp_f) + "°F " + (wx.cond || "")) : "";
+    if (sp) sp.textContent = String(_wData.sky || "live").toUpperCase() + wxTxt.toUpperCase();
     var mBtn = $("#wBtnMusic");
     if (mBtn) mBtn.textContent = st.music_on ? "🎵 Synth: ON" : "🔇 Synth: OFF";
 
@@ -3343,6 +3344,21 @@
       ctx.fillStyle = "#fde047";
       ctx.beginPath(); ctx.arc(W - 76, 40, 14, 0, Math.PI * 2); ctx.fill();
     }
+    var wxCond = (_wData && _wData.weather && _wData.weather.cond) || "clear";
+    if (wxCond === "cloudy" || wxCond === "rain") {
+      ctx.fillStyle = "rgba(226,232,240,0.28)";
+      for (var ci = 0; ci < 3; ci++) {
+        var cx = 40 + (((t * 14) + ci * 230) % (W - 90));
+        ctx.beginPath(); ctx.ellipse(cx, 32 + (ci % 2) * 14, 34, 12, 0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    if (wxCond === "rain") {
+      ctx.strokeStyle = "rgba(147,197,253,0.55)"; ctx.lineWidth = 1.4;
+      for (var rni = 0; rni < 26; rni++) {
+        var rx = 20 + ((rni * 27) % (W - 40)), ry = 14 + (((t * 130) + rni * 19) % 74);
+        ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 4, ry + 9); ctx.stroke();
+      }
+    }
 
     var zones = [
       { id: "balcony",  x: 250, y: 58,  w: 220, h: 46, lbl: "Neon Balcony",    ic: "🌙" },
@@ -3379,9 +3395,11 @@
     var gxPx = (_wGx / 100) * W, gyPx = (_wGy / 100) * H;
     var bob = Math.sin(t * 3.4) * 3.5;
 
-    var halo = ctx.createRadialGradient(gxPx, gyPx + bob, 4, gxPx, gyPx + bob, 38);
-    halo.addColorStop(0, "rgba(139,92,246,0.55)");
-    halo.addColorStop(1, "rgba(139,92,246,0)");
+    var moodStr = String((_wData && _wData.mood) || "content").toLowerCase();
+    var hCol = /flirty|affectionate|loving|warm/.test(moodStr) ? "244,114,182" : (/pissed|annoyed|fiery/.test(moodStr) ? "245,158,11" : (/sleepy|tired|dream/.test(moodStr) ? "56,189,248" : "139,92,246"));
+    var halo = ctx.createRadialGradient(gxPx, gyPx + bob, 4, gxPx, gyPx + bob, 40);
+    halo.addColorStop(0, "rgba(" + hCol + ",0.58)");
+    halo.addColorStop(1, "rgba(" + hCol + ",0)");
     ctx.fillStyle = halo;
     ctx.beginPath(); ctx.arc(gxPx, gyPx + bob, 38, 0, Math.PI * 2); ctx.fill();
 
@@ -3394,8 +3412,21 @@
     ctx.beginPath(); ctx.arc(gxPx, gyPx - 14 + bob, 17, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#f1c29b";
     ctx.beginPath(); ctx.arc(gxPx, gyPx - 12 + bob, 12.5, 0, Math.PI * 2); ctx.fill();
+    var blinking = (t % 4.2) > 4.05 || /sleepy|dream/.test(moodStr) || /resting|dreaming/i.test(st.activity || "");
     ctx.fillStyle = "#1e1b2e";
-    ctx.beginPath(); ctx.arc(gxPx - 4.5, gyPx - 13 + bob, 2, 0, Math.PI * 2); ctx.arc(gxPx + 4.5, gyPx - 13 + bob, 2, 0, Math.PI * 2); ctx.fill();
+    if (blinking) {
+      ctx.fillRect(gxPx - 6.5, gyPx - 13 + bob, 4, 1.5);
+      ctx.fillRect(gxPx + 2.5, gyPx - 13 + bob, 4, 1.5);
+    } else {
+      ctx.beginPath(); ctx.arc(gxPx - 4.5, gyPx - 13 + bob, 2, 0, Math.PI * 2); ctx.arc(gxPx + 4.5, gyPx - 13 + bob, 2, 0, Math.PI * 2); ctx.fill();
+    }
+    if (/resting|dreaming/i.test(st.activity || "")) {
+      ctx.font = "600 13px system-ui"; ctx.fillStyle = "rgba(186,230,253,0.85)";
+      ctx.fillText("Zzz", gxPx + 16, gyPx - 24 - ((t * 10) % 14));
+    } else if (/flirty|affectionate|loving/.test(moodStr)) {
+      ctx.font = "13px system-ui";
+      ctx.fillText("💜", gxPx + 16, gyPx - 22 - ((t * 12) % 16));
+    }
     ctx.strokeStyle = "#9f1239"; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.arc(gxPx, gyPx - 9.5 + bob, 3.8, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
     ctx.strokeStyle = "#c4b5fd"; ctx.lineWidth = 2.5;
@@ -3442,7 +3473,12 @@
         var py = ((ev.clientY - r.top) / r.height) * 100;
         _wRipples.push({ x: (px / 100) * cv.width, y: (py / 100) * cv.height, t: performance.now() * 0.001 });
         var dist = Math.hypot(px - _wGx, py - _wGy);
+        var hitItem = null;
+        ((_wData && _wData.items) || []).forEach(function (it) {
+          if (!hitItem && Math.hypot(px - Number(it.x), py - Number(it.y)) < 7.5) hitItem = it;
+        });
         if (dist < 11) worldInteract("tap_gracie", {}, "Tapped Gracie 💜");
+        else if (hitItem) worldInteract("move_to", { x: Math.round(Number(hitItem.x)), y: Math.round(Number(hitItem.y)) }, (hitItem.icon || "✨") + " " + hitItem.name + (hitItem.note ? " — " + hitItem.note : ""));
         else worldInteract("move_to", { x: Math.round(px), y: Math.round(py) });
       });
     }

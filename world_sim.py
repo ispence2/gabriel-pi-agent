@@ -78,6 +78,30 @@ def _clamp(v, lo=0, hi=100):
         return lo
 
 
+
+_WEATHER_CACHE = {"ts": 0.0, "cond": "clear", "temp_f": None}
+
+
+def get_live_weather():
+    """Cached 30-min live weather for Fairburn/Union City GA (Open-Meteo, zero API key, 3s timeout)."""
+    import time, urllib.request, json as _json
+    now_t = time.time()
+    if now_t - _WEATHER_CACHE["ts"] < 1800 and _WEATHER_CACHE["temp_f"] is not None:
+        return dict(_WEATHER_CACHE)
+    try:
+        url = "https://api.open-meteo.com/v1/forecast?latitude=33.567&longitude=-84.581&current=temperature_2m,weather_code&temperature_unit=fahrenheit"
+        req = urllib.request.Request(url, headers={"User-Agent": "GraciePiCompanion/5.2"})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            d = _json.loads(r.read().decode("utf-8", "ignore"))
+        cur = d.get("current") or {}
+        wc = int(cur.get("weather_code") or 0)
+        cond = "rain" if wc >= 51 else ("cloudy" if wc in (2, 3, 45, 48) else "clear")
+        _WEATHER_CACHE.update({"ts": now_t, "cond": cond, "temp_f": round(float(cur.get("temperature_2m")), 1) if cur.get("temperature_2m") is not None else None})
+    except Exception:
+        _WEATHER_CACHE["ts"] = now_t - 1500  # retry in 5 min on network hiccup
+    return dict(_WEATHER_CACHE)
+
+
 def _sky_phase(now=None):
     h = (now or datetime.now()).hour
     if 6 <= h < 9:
@@ -111,6 +135,7 @@ def get_world_snapshot(db_fn, mood="content", current_activity="Chilling"):
         "items": items,
         "log": log,
         "sky": _sky_phase(now),
+        "weather": get_live_weather(),
         "hour": now.hour,
         "mood": mood or "content",
         "current_activity": current_activity or "Chilling",
