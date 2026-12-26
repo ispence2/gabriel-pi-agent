@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.2.3")
+        self.assertEqual(server.VERSION, "4.2.4")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -617,6 +617,15 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         srv = open(os.path.join(root, "server.py")).read()
         self.assertIn('if act not in ("heartbeat", "dream", "proactive", "checkin"):', srv)
+
+
+    def test_v424_ios_scroll_lock_fix(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        js = open(os.path.join(root, "static", "app.js")).read()
+        css = open(os.path.join(root, "static", "app.css")).read()
+        self.assertIn("autoScrollUntil", js)
+        self.assertIn("(!kbOpen && kbWasOpen && stick)", js)
+        self.assertIn("overflow-anchor:none", css)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

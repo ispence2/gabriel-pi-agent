@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.2.3";
+  var APP_VERSION = "4.2.4";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -111,9 +111,18 @@
     }
     document.body.classList.toggle("kb", kbOpen);
     fixStandaloneGap();
-    // When the keyboard opens, bring the latest reply up above the composer (also while pinned to the bottom).
-    if (kbOpen && state.tab === "chat" && document.activeElement && document.activeElement.id === "input" && (!kbWasOpen || stick)) {
-      var cs = $("#chatScroll"); if (cs) cs.scrollTop = cs.scrollHeight;
+    // Keep chat pinned to bottom across BOTH keyboard open and keyboard close (iOS Chrome clamps scrollTop on close).
+    if (state.tab === "chat" && (
+      (kbOpen && document.activeElement && document.activeElement.id === "input" && (!kbWasOpen || stick)) ||
+      (!kbOpen && kbWasOpen && stick) ||
+      (stick && state.busy)
+    )) {
+      autoScrollUntil = Date.now() + 450;
+      var cs = $("#chatScroll");
+      if (cs) {
+        cs.scrollTop = cs.scrollHeight;
+        requestAnimationFrame(function () { if (stick) cs.scrollTop = cs.scrollHeight; });
+      }
     }
     kbWasOpen = kbOpen;
   }
@@ -368,7 +377,7 @@
   // ---------- chat
   var msgs = $("#messages");
   // v2.2.1: follow the stream only while the reader is at the bottom; otherwise show a jump button
-  var stick = true;
+  var stick = true, autoScrollUntil = 0;
   function distFromBottom() { var s = $("#chatScroll"); return s.scrollHeight - s.scrollTop - s.clientHeight; }
   function updateJump() {
     var away = distFromBottom() > 80 && $("#messages").children.length > 0;
@@ -377,18 +386,27 @@
   }
   function scrollChat(force) {
     var s = $("#chatScroll");
-    if (force) { stick = true; state.newWhileAway = false; }
-    if (stick) s.scrollTop = s.scrollHeight;
-    else if (state.busy) state.newWhileAway = true;
+    if (force) { stick = true; state.newWhileAway = false; autoScrollUntil = Date.now() + 550; }
+    if (stick) {
+      autoScrollUntil = Math.max(autoScrollUntil, Date.now() + 180);
+      s.scrollTop = s.scrollHeight;
+    } else if (state.busy) {
+      state.newWhileAway = true;
+    }
     updateJump();
   }
   (function () {
     var s = $("#chatScroll"), lastTop = s.scrollTop;
     s.addEventListener("scroll", function () {
       var top = s.scrollTop, d = distFromBottom();
-      if (top < lastTop - 2) { stick = false; }         // user scrolled up -> pause immediately
+      if (Date.now() < autoScrollUntil) {
+        if (stick && d > 8) s.scrollTop = s.scrollHeight;
+        lastTop = s.scrollTop;
+        updateJump();
+        return;
+      }
+      if (top < lastTop - 6 && d > 80) { stick = false; }  // real user scroll up -> pause auto-follow
       else if (d <= 80) { stick = true; state.newWhileAway = false; }
-      else if (d > 80 && state.busy) { stick = false; }
       lastTop = top;
       updateJump();
     }, { passive: true });
@@ -580,8 +598,9 @@
   function dropKeyboard() {
     var touch = document.body.classList.contains("kb") || window.matchMedia("(pointer: coarse)").matches || (navigator.maxTouchPoints > 0 && !window.matchMedia("(hover: hover)").matches);
     if (!touch || document.activeElement !== input) return;
+    autoScrollUntil = Date.now() + 650;
     input.blur();
-    fit(); setTimeout(fit, 120); setTimeout(fit, 400);
+    fit(); setTimeout(function () { fit(); if (stick) scrollChat(true); }, 120); setTimeout(function () { fit(); if (stick) scrollChat(true); }, 400);
   }
   function send(text, retryAtts) {
     var atts = retryAtts ? retryAtts.map(function (id) { return { id: id }; }) : state.attachments.filter(function (a) { return a.id && !a.error; });
