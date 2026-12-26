@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.6.0";
+  var APP_VERSION = "2.6.1";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -2050,11 +2050,12 @@
     else if (act === "cancel") { dthr.editing = null; dthr.confirmDel = null; renderDrawerThreads(); }
     else if (act === "save") renameDrawerThread(id, $(".thr-edit input", row).value);
     else if (act === "del-yes") {
+      b.disabled = true;
       api("/api/conversations/" + id, { method: "DELETE" }).then(function (j) {
         dthr.confirmDel = null; toast("Chat deleted");
         if (id === state.conv) { state.conv = null; loadHistory(j.current && j.current.id); }
         loadDrawerThreads();
-      }).catch(function (e2) { toast(e2.message); });
+      }).catch(function (e2) { b.disabled = false; toast(e2.message || "Could not delete chat"); });
     }
   });
   $("#drawerChatSearch").addEventListener("input", function (e) {

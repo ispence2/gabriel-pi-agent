@@ -41,7 +41,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.6.0"
+VERSION = "2.6.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -6125,7 +6125,11 @@ def conversation_delete(cid):
     with db() as c:
         if not c.execute("SELECT 1 FROM conversations WHERE id=?", (cid,)).fetchone():
             raise KeyError("chat not found")
-        n = c.execute("DELETE FROM messages WHERE conversation_id=?", (cid,)).rowcount
+        try:
+            n = c.execute("DELETE FROM messages WHERE conversation_id=?", (cid,)).rowcount
+        except sqlite3.DatabaseError:
+            c.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+            n = c.execute("DELETE FROM messages WHERE conversation_id=?", (cid,)).rowcount
         c.execute("DELETE FROM conversations WHERE id=?", (cid,))
         left = c.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
         new_id = None
