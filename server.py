@@ -134,7 +134,7 @@ DEFAULT_SETTINGS = {
     "temp_unit": "F",                # v2.4.0: F | C for Pi Vitals and System UI
     "theme_mode": "auto",            # v2.5.0: auto | pinned
     "theme_mood": DEFAULT_MOOD,
-    "auto_speak": False,      # v2.5.0: content | caring | excited | thoughtful | playful | passionate
+    "auto_speak": False, "autonomy_mode": "auto", "quiet_start": "22:00", "quiet_end": "08:00", "proactive_interval_min": 120,      # v2.5.0: content | caring | excited | thoughtful | playful | passionate
 }
 for _p in PERMS:
     DEFAULT_SETTINGS["perm_" + _p] = True
