@@ -1,4 +1,4 @@
-"""Automated regression test suite for Gracie v3.0.2 (<3s, zero external deps)."""
+"""Automated regression test suite for Gracie v4.0.0 (<3s, zero external deps)."""
 import os
 import sys
 import tempfile
@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "3.0.2")
+        self.assertEqual(server.VERSION, "4.0.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -114,14 +114,14 @@ class TestGracieFlagship(unittest.TestCase):
             self.assertEqual(n_msg, n_doc)
 
     def test_07_etag_304_security_headers_and_sw(self):
-        with urllib.request.urlopen(self._url("/app.js?v=3.0.2"), timeout=5) as r:
+        with urllib.request.urlopen(self._url("/app.js?v=4.0.0"), timeout=5) as r:
             self.assertEqual(r.status, 200)
             etag = r.headers.get("ETag")
             self.assertTrue(etag)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
             self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-        req304 = urllib.request.Request(self._url("/app.js?v=3.0.2"), headers={"If-None-Match": etag})
+        req304 = urllib.request.Request(self._url("/app.js?v=4.0.0"), headers={"If-None-Match": etag})
         try:
             urllib.request.urlopen(req304, timeout=5)
             self.fail("Expected HTTP 304")
@@ -306,6 +306,100 @@ class TestGracieV280(unittest.TestCase):
             srv.server_close()
             server.DB_PATH = old_db
             shutil.rmtree(td, ignore_errors=True)
+
+    def test_20_autonomy_quiet_hours_and_proactive_arbiter(self):
+        import autonomy
+        from datetime import datetime
+        self.assertTrue(autonomy.is_quiet_hours(datetime(2026, 12, 26, 22, 30), "22:00", "08:00"))
+        self.assertTrue(autonomy.is_quiet_hours(datetime(2026, 12, 26, 3, 0), "22:00", "08:00"))
+        self.assertFalse(autonomy.is_quiet_hours(datetime(2026, 12, 26, 8, 5), "22:00", "08:00"))
+        self.assertFalse(autonomy.is_quiet_hours(datetime(2026, 12, 26, 14, 0), "22:00", "08:00"))
+
+    def test_21_autonomy_cooldown_and_anti_nag_guard(self):
+        import autonomy
+        from datetime import datetime
+        td = tempfile.mkdtemp()
+        old_db = server.DB_PATH
+        server.DB_PATH = os.path.join(td, "t21.db")
+        try:
+            server.init_db()
+            midday = datetime(2026, 12, 26, 14, 0, 0)
+            ok, why = autonomy.can_send_proactive(server.db, {}, now=midday)
+            self.assertTrue(ok, why)
+            autonomy.set_state(server.db, "last_proactive_at", "2026-12-26 13:30:00")
+            ok2, why2 = autonomy.can_send_proactive(server.db, {}, now=midday)
+            self.assertFalse(ok2)
+            self.assertIn("cooldown", why2)
+            autonomy.set_state(server.db, "last_proactive_at", "2026-12-26 10:00:00")
+            autonomy.set_state(server.db, "unanswered_proactives", 2)
+            ok3, why3 = autonomy.can_send_proactive(server.db, {}, now=midday)
+            self.assertFalse(ok3)
+            self.assertIn("anti_nag", why3)
+            autonomy.mark_user_engaged(server.db)
+            ok4, _ = autonomy.can_send_proactive(server.db, {}, now=midday)
+            self.assertTrue(ok4)
+        finally:
+            server.DB_PATH = old_db
+            import shutil as _sh
+            _sh.rmtree(td, ignore_errors=True)
+
+    def test_22_autonomy_somatic_briefing_and_heartbeat(self):
+        import autonomy, shutil as _sh
+        td = tempfile.mkdtemp()
+        old_db = server.DB_PATH
+        server.DB_PATH = os.path.join(td, "t22.db")
+        try:
+            server.init_db()
+            res = autonomy.run_heartbeat_tick(server.db, server.get_settings, server.get_pi_vitals)
+            self.assertTrue(res["ok"])
+            brief = autonomy.somatic_briefing(server.db)
+            self.assertIn("SELF-AWARENESS & LIVE BODY STATE", brief)
+        finally:
+            server.DB_PATH = old_db
+            _sh.rmtree(td, ignore_errors=True)
+
+    def test_23_autonomy_http_endpoints(self):
+        import json as _j, shutil as _sh, threading, urllib.request
+        from http.server import ThreadingHTTPServer
+        td = tempfile.mkdtemp()
+        old_db = server.DB_PATH
+        server.DB_PATH = os.path.join(td, "t23.db")
+        server.init_db()
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            with urllib.request.urlopen(base + "/api/autonomy", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                st = _j.loads(resp.read().decode())
+                self.assertEqual(st["config"]["quiet_start"], "22:00")
+                self.assertEqual(st["config"]["quiet_end"], "08:00")
+                self.assertEqual(st["config"]["proactive_interval_min"], 120)
+            req = urllib.request.Request(
+                base + "/api/autonomy/config",
+                data=_j.dumps({"autonomy_mode": "quiet"}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                st2 = _j.loads(resp.read().decode())
+                self.assertEqual(st2["config"]["autonomy_mode"], "quiet")
+            req2 = urllib.request.Request(
+                base + "/api/autonomy/pulse",
+                data=_j.dumps({"action": "heartbeat"}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req2, timeout=8) as resp:
+                p_out = _j.loads(resp.read().decode())
+                self.assertTrue(p_out["ok"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            server.DB_PATH = old_db
+            _sh.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 ![Raspberry Pi 5](https://img.shields.io/badge/Raspberry%20Pi%205-8%20GB-C51A4A?logo=raspberrypi&logoColor=white)
 ![Ollama](https://img.shields.io/badge/Ollama-On--Demand%205m-000000)
 ![Tailscale](https://img.shields.io/badge/Tailscale-HTTPS%20Serve-242424?logo=tailscale)
-![Tests](https://img.shields.io/badge/Tests-19%2F19%20Strict-22C55E)
+![Tests](https://img.shields.io/badge/Tests-23%2F23%20Strict-22C55E)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
 ---
@@ -30,6 +30,7 @@
 | `pi_metrics.py` | Thread-safe Pi 5 hardware telemetry (CPU, temp, RAM, disk, Tailscale/LAN IPs) |
 | `mood_engine.py` | Unified Gracie persona, 16 mood palettes, stream scrubber, inertia & Novelty Guard |
 | `voice_tts.py` | Offline Piper TTS (English & Spanish voices) with `HTTP 206` byte-range WAV streaming |
+| `autonomy.py` | Always-on 60s Heartbeat, somatic self-model, 2h Proactive Arbiter (`10 PM–8 AM` Quiet Hours), 3 AM Nightly Dreaming |
 | `abilities.py` | Modular tool plugins (Google AI Mode search, CLI browser, USB studio, Python sandbox, reminders/lists, homelab/smart-home, audit log) |
 | `media_dl.py` | Official-upload YouTube audio/video downloader (`yt-dlp` + MusicBrainz tagging for Jellyfin) |
 | `static/` | iPhone-first PWA (`index.html`, `app.js`, `app.css`, `sw.js`, `manifest.webmanifest`) |
@@ -96,7 +97,7 @@ Configure any of these in **Settings** (or `.env`) — nothing runs in the backg
 python3 -W error::ResourceWarning tests/test_gracie.py
 ```
 
-All 19 tests run against an isolated temporary SQLite database in ~2 seconds with zero `ResourceWarning`s.
+All 23 tests run against an isolated temporary SQLite database in ~2 seconds with zero `ResourceWarning`s.
 
 ---
 

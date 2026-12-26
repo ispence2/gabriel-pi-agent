@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 import mood_engine
 import abilities
+import autonomy
 import db_layer
 import pi_metrics
 import voice_tts
@@ -47,7 +48,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "3.0.2"
+VERSION = "4.0.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -209,6 +210,7 @@ def db_maintain():
 def init_db():
     db_layer.init_core_schema(DB_PATH, SEED_MEMORIES)
     abilities.init_abilities_db(db)
+    autonomy.init_autonomy_db(db)
 
 # v2.3.7: NSFW mode gets its own, completely separate base persona. It is NOT Gracie and never sees Gracie's persona,
 # custom instructions or memories; Gracie (Default/Turbo) never sees NSFW chats.
@@ -2947,7 +2949,9 @@ def respond(text, conversation_id=None, attachments=None):
             cur_mood_state = get_conv_mood(cid)
             settings = dict(settings, temperature=mood_temperature(cur_mood_state["mood"], mode, settings))
             nov_guard = mood_engine.novelty_guard_prompt(recent_assistant_messages(cid, 3))
-            sysmsg = build_agent_system(settings, mode) + "\n\n" + mood_state_prompt(cur_mood_state) + ("\n\n" + nov_guard if nov_guard else "")
+            autonomy.mark_user_engaged(db)
+            somatic_blk = ("\n\n" + autonomy.somatic_briefing(db, vitals_fn=get_pi_vitals)) if mode != "nsfw" else ""
+            sysmsg = build_agent_system(settings, mode) + "\n\n" + mood_state_prompt(cur_mood_state) + somatic_blk + ("\n\n" + nov_guard if nov_guard else "")
             engine = "turbo" if mode != "nsfw" and turbo_ready(settings) else "local"
             if engine == "turbo":
                 sysmsg += ("\n\nRight now you are thinking with a cloud model (%s) through the optional Turbo Brain; "
@@ -6231,6 +6235,8 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 if not p.startswith("/api/"):
                     return self._static(p)
+                if p == "/api/autonomy":
+                    return self._json(autonomy.autonomy_status(db, get_settings()))
                 if p == "/api/abilities":
                     return self._json(abilities.abilities_status(db, get_settings(), google_key_set=bool(turbo_key())))
                 if p == "/api/reminders":
@@ -6449,6 +6455,22 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/chat/stream":
                     b = self._body()
                     return self._stream(b.get("message", ""), b.get("conversation_id"), b.get("attachments"))
+                if p == "/api/autonomy/config":
+                    b = self._body()
+                    allowed = {k: b[k] for k in ("autonomy_mode", "quiet_start", "quiet_end", "proactive_interval_min") if k in b}
+                    if allowed:
+                        with db() as c:
+                            for k, v in allowed.items():
+                                c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (k, json.dumps(v)))
+                    return self._json(autonomy.autonomy_status(db, get_settings()))
+                if p == "/api/autonomy/pulse":
+                    b = self._body()
+                    act = (b.get("action") or "heartbeat").lower()
+                    if act == "dream":
+                        return self._json(autonomy.run_dream_cycle(db, get_settings(), api_key=turbo_key()))
+                    if act == "checkin":
+                        return self._json(autonomy.run_proactive_checkin(db, get_settings(), api_key=turbo_key(), ntfy_fn=abilities.send_ntfy, reason="manual_pulse", force=bool(b.get("force"))))
+                    return self._json(autonomy.run_heartbeat_tick(db, get_settings, get_pi_vitals, containers_fn=get_containers, api_key_fn=turbo_key, ntfy_fn=abilities.send_ntfy))
                 if p == "/api/shortcut":
                     b = self._body()
                     s_cur = get_settings()
@@ -6773,6 +6795,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     init_db()
+    autonomy.start_heartbeat_daemon(db, get_settings, get_pi_vitals, containers_fn=get_containers, api_key_fn=turbo_key, ntfy_fn=abilities.send_ntfy, interval_sec=60)
     media_dl.init(db, _vet_url)
     init_v21()
     init_v22()
