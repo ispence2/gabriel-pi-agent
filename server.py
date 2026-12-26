@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.4.1"
+VERSION = "4.5.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6902,12 +6902,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
-        try:
-            for ev in respond(message, conversation_id, attachments):
+        client_gone = False
+        for ev in respond(message, conversation_id, attachments):
+            if client_gone:
+                continue  # v4.5.0: keep thinking to completion and save full reply even if app closed
+            try:
                 self.wfile.write(("data: " + json.dumps(ev, default=str) + "\n\n").encode())
                 self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                client_gone = True
 
     def do_GET(self):
         self._route("GET")

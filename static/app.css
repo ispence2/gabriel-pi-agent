@@ -2153,3 +2153,23 @@ html,body,#app{
   background:linear-gradient(135deg,#f59e0b,#d97706)!important;
   box-shadow:var(--amber-glow)!important;
 }
+
+/* v4.5.0: Gracie Request #2 — Neon Mood Heartbeat Pulse on .topbar (GPU-light, 60fps safe) */
+@keyframes neonMoodHeartbeat{
+  0%,100%{border-bottom-color:rgba(139,92,246,.22);box-shadow:0 1px 10px rgba(139,92,246,.08)}
+  14%{border-bottom-color:rgba(168,85,247,.72);box-shadow:0 2px 18px rgba(139,92,246,.34)}
+  28%{border-bottom-color:rgba(139,92,246,.28);box-shadow:0 1px 10px rgba(139,92,246,.12)}
+  42%{border-bottom-color:rgba(192,132,252,.65);box-shadow:0 2px 16px rgba(147,51,234,.28)}
+  70%{border-bottom-color:rgba(139,92,246,.22);box-shadow:0 1px 10px rgba(139,92,246,.08)}
+}
+body[data-mood="flirty"] .topbar,
+body[data-mood="playful"] .topbar,
+body[data-mood="caring"] .topbar,
+body[data-mood="teasing"] .topbar,
+body[data-mood="seductive"] .topbar,
+body[data-mood="passionate"] .topbar{
+  animation:neonMoodHeartbeat 3.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion:reduce){
+  .topbar{animation:none!important}
+}

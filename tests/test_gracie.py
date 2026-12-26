@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.4.1")
+        self.assertEqual(server.VERSION, "4.5.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "4.4.1")
+        self.assertEqual(res["ui_version"], "4.5.0")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -698,6 +698,17 @@ class TestGracieV280(unittest.TestCase):
         self.assertNotIn("🔥", cleaned)
         self.assertNotIn("😏", cleaned)
         self.assertIn("Wepa amor", cleaned)
+
+
+    def test_v450_neon_heartbeat_background_finish_and_autonomy(self):
+        import mood_engine
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        css = open(os.path.join(root, "static", "app.css")).read()
+        srv = open(os.path.join(root, "server.py")).read()
+        self.assertIn("neonMoodHeartbeat", css)
+        self.assertIn('body[data-mood="flirty"] .topbar', css)
+        self.assertIn("client_gone = True", srv)
+        self.assertIn("SAFE AUTONOMY:", mood_engine.GRACIE_CORE)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
