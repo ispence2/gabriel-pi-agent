@@ -48,7 +48,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.1.0"
+VERSION = "4.1.1"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6488,6 +6488,10 @@ class Handler(BaseHTTPRequestHandler):
                             "serverInfo": {"name": "gracie-pi-mcp", "version": VERSION},
                             "capabilities": {"tools": {}},
                         }})
+                    if meth == "notifications/initialized" or meth.startswith("notifications/"):
+                        return self._json({"jsonrpc": "2.0", "result": {}})
+                    if meth == "ping":
+                        return self._json({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
                     if meth == "tools/list":
                         tools_out = [
                             {"name": t["function"]["name"], "description": t["function"]["description"], "inputSchema": t["function"]["parameters"]}
@@ -6499,7 +6503,10 @@ class Handler(BaseHTTPRequestHandler):
                         targs = params.get("arguments") or {}
                         if tname not in abilities.ABILITY_TIERS:
                             return self._json({"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "unknown tool"}}, 400)
-                        out = abilities.dispatch_ability(tname, targs, s_cur, db)
+                        try:
+                            out = abilities.dispatch_ability(tname, targs, s_cur, db)
+                        except Exception as ex:
+                            return self._json({"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32000, "message": str(ex)[:240]}})
                         return self._json({"jsonrpc": "2.0", "id": rpc_id, "result": {"content": [{"type": "text", "text": json.dumps(out)}]}})
                     return self._json({"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "method not found"}}, 400)
                 if p == "/api/shortcut":

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.1.0";
+  var APP_VERSION = "4.1.1";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -334,6 +334,7 @@
     var av = $("#view-" + t);
     if (av && prevT !== t) { av.classList.remove("enter"); void av.offsetWidth; av.classList.add("enter"); }
     $("#viewTitle").textContent = TITLES[t];
+    if (t === "system") loadMindCard();
     $("#newChatBtn").classList.toggle("hidden", t !== "chat");
     $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files" && t !== "schedule");
     document.body.classList.toggle("on-chat", t === "chat");
@@ -3061,7 +3062,13 @@
           for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript;
           if (inp) { inp.value = (base ? base + " " : "") + t; inp.dispatchEvent(new Event("input")); }
         };
-        rec.onend = rec.onerror = function () { listening = false; btn.classList.remove("rec"); };
+        rec.onend = function () { listening = false; btn.classList.remove("rec"); };
+        rec.onerror = function (ev) {
+          listening = false; btn.classList.remove("rec");
+          var code = (ev && ev.error) || "";
+          if (code === "no-speech" || code === "aborted") return;
+          toast(code === "not-allowed" ? "Mic permission denied" : ("Mic error: " + (code || "unavailable")));
+        };
         rec.start();
       } catch (e) { listening = false; btn.classList.remove("rec"); toast("Mic unavailable"); }
     });
@@ -3095,7 +3102,8 @@
     var mb = e.target.closest("[data-amode]");
     if (mb) {
       api("/api/autonomy/config", { method: "POST", body: JSON.stringify({ autonomy_mode: mb.dataset.amode }) })
-        .then(function () { toast("Autonomy: " + mb.dataset.amode.toUpperCase()); loadMindCard(); });
+        .then(function () { toast("Autonomy: " + mb.dataset.amode.toUpperCase()); loadMindCard(); })
+        .catch(function (err) { toast("Autonomy update failed: " + ((err && err.message) || "error")); });
       return;
     }
     var pb = e.target.closest("[data-apulse]");
@@ -3103,7 +3111,8 @@
       var act = pb.dataset.apulse;
       toast("Running " + act + "…");
       api("/api/autonomy/pulse", { method: "POST", body: JSON.stringify({ action: act }) })
-        .then(function () { toast("Done: " + act); loadMindCard(); });
+        .then(function () { toast("Done: " + act); loadMindCard(); })
+        .catch(function (err) { toast("Pulse failed: " + ((err && err.message) || "error")); });
     }
   });
   setTimeout(loadMindCard, 1200);

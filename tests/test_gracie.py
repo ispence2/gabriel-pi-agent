@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.1.0")
+        self.assertEqual(server.VERSION, "4.1.1")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -487,6 +487,32 @@ class TestGracieV280(unittest.TestCase):
         self.assertIn('id="mindCard"', html)
         self.assertIn('id="micBtn"', html)
 
+
+
+    def test_v411_jellyfin_power_failure_reports_stderr(self):
+        from unittest import mock
+        import types, abilities
+        fake = types.SimpleNamespace(returncode=1, stdout="", stderr="Error response from daemon: No such container")
+        with mock.patch("abilities.subprocess.run", return_value=fake):
+            res = abilities.jellyfin_power("wake")
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["state"], "error")
+            self.assertIn("No such container", res["error"])
+            st = abilities.jellyfin_power("status")
+            self.assertFalse(st["ok"])
+            self.assertIn("error", st)
+
+    def test_v411_mcp_handshake_and_js_fixes(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        src = open(os.path.join(root, "server.py")).read()
+        self.assertIn('meth == "notifications/initialized"', src)
+        self.assertIn('meth == "ping"', src)
+        self.assertIn('"code": -32000', src)
+        js = open(os.path.join(root, "static", "app.js")).read()
+        self.assertIn("Mic permission denied", js)
+        self.assertIn("Autonomy update failed", js)
+        self.assertIn("Pulse failed", js)
+        self.assertIn('loadMindCard();', js)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -592,10 +592,15 @@ def jellyfin_power(action="status"):
         raise ValueError("action must be 'status', 'wake', or 'sleep'")
     if act == "status":
         p = subprocess.run(["docker", "inspect", "-f", "{{.State.Status}}", "jellyfin"], capture_output=True, text=True, timeout=8)
-        return {"ok": p.returncode == 0, "container": "jellyfin", "state": (p.stdout or "").strip() or "unknown"}
+        out = {"ok": p.returncode == 0, "container": "jellyfin", "state": (p.stdout or "").strip() or "unknown"}
+        if p.returncode != 0:
+            out["error"] = (p.stderr or p.stdout or "docker inspect failed").strip()[:240]
+        return out
     cmd = ["docker", "start", "jellyfin"] if act == "wake" else ["docker", "stop", "jellyfin"]
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
-    return {"ok": p.returncode == 0, "container": "jellyfin", "action": act, "state": "running" if act == "wake" else "exited"}
+    if p.returncode != 0:
+        return {"ok": False, "container": "jellyfin", "action": act, "state": "error", "error": (p.stderr or p.stdout or "docker command failed").strip()[:240]}
+    return {"ok": True, "container": "jellyfin", "action": act, "state": "running" if act == "wake" else "exited"}
 
 
 def send_ntfy(settings, title, message):
