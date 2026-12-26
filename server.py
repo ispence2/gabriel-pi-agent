@@ -39,7 +39,9 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "2.3.7"
+import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
+
+VERSION = "2.3.8"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -2004,6 +2006,23 @@ AGENT_TOOLS = [
         {"url": {"type": "string", "description": "full http(s) URL"}}, ["url"]),
     _fn("kb_search", "Search __OWNER__'s local knowledge base (his saved study notes, learned facts, lore bibles, USB docs). Always use this when he says knowledge base, KB, or my notes.",
         {"query": {"type": "string", "description": "keywords to search for"}}, ["query"]),
+    _fn("search_media", "Search YouTube for a song or video and rank the results so official artist / original creator (OP) uploads "
+        "(artist '- Topic' channels, VEVO, the verified artist or creator channel) come before lyrics videos, re-uploads, slowed/sped-up "
+        "edits, covers and reactions. Use when __OWNER__ wants to see options before downloading.",
+        {"query": {"type": "string", "description": "song/video name, e.g. 'Kendrick Lamar luther', or a direct link"},
+         "kind": {"type": "string", "enum": ["audio", "video"], "description": "audio for songs/music (default), video for videos"},
+         "artist": {"type": "string", "description": "optional artist or creator name if known"}}, ["query"]),
+    _fn("download_media", "Download a song (audio, saved tagged into the Jellyfin music library) or a video (saved into the Jellyfin "
+        "movies folder) with yt-dlp. Give a direct link, or a name to search: Gabriel picks the official artist / OP upload. Audio gets "
+        "Title, Artist, Album, Year, Track and cover art from MusicBrainz + Cover Art Archive. Runs in the background and returns a job id.",
+        {"target": {"type": "string", "description": "direct http(s) link, or the song/video name to search for"},
+         "kind": {"type": "string", "enum": ["audio", "video"], "description": "audio for songs/music (default), video for videos"},
+         "artist": {"type": "string", "description": "optional artist or creator name"},
+         "album": {"type": "string", "description": "optional album name to force into the tags"},
+         "year": {"type": "string", "description": "optional release year to force into the tags"}}, ["target"]),
+    _fn("download_status", "Check media downloads: progress of active jobs and recent finished/failed ones, with the saved file path, "
+        "embedded tags (title, artist, album, year) and where the metadata came from.",
+        {"job_id": {"type": "integer", "description": "optional download job id; omit for recent downloads"}}),
     _fn("kb_save", "Save a verified fact or study note to the knowledge base so you remember it later. Use when __OWNER__ asks you to save/learn something.",
         {"title": {"type": "string"}, "content": {"type": "string"}, "tags": {"type": "string", "description": "comma separated"}}, ["title", "content"]),
     _fn("memory_save", "Save a lasting personal fact or preference about __OWNER__ (only when he shares one or asks you to remember it).",
@@ -2036,7 +2055,7 @@ AGENT_PERSONA = _fill_owner(AGENT_PERSONA)
 NSFW_PERSONA = _fill_owner(NSFW_PERSONA)
 SEED_MEMORIES = _fill_owner(SEED_MEMORIES)
 AGENT_TOOLS = _fill_owner(AGENT_TOOLS)
-AGENT_PERM = {"get_vitals": "pi_vitals", "get_tailnet": "pi_vitals", "get_apps": "docker_inspect",
+AGENT_PERM = {"search_media": "web_access", "download_media": "web_access", "download_status": None,"get_vitals": "pi_vitals", "get_tailnet": "pi_vitals", "get_apps": "docker_inspect",
               "get_container_logs": "docker_inspect", "restart_container": "docker_restart",
               "list_files": "usb_and_maidbot", "get_maid_status": "usb_and_maidbot",
               "web_search": "web_access", "fetch_page": "web_access",
@@ -2096,11 +2115,42 @@ def run_agent_tool(name, args, settings, user_text):
             data = add_memory(str(_arg(args, "content", "fact")))
         elif name == "routines":
             data = routines_tool(str(_arg(args, "action", default="list")), str(_arg(args, "name", "routine")), user_text)
+        elif name == "search_media":
+            sq = str(_arg(args, "query", "q", "target", "name"))
+            if media_dl.is_url(sq) and not URL_RE.search(user_text or ""):
+                sq = media_query_from_text(user_text) or sq
+            data = media_dl.search_media(sq, str(_arg(args, "kind", "type", default="audio")),
+                                         str(_arg(args, "artist", "creator", "channel")))
+        elif name == "download_media":
+            tgt = str(_arg(args, "target", "query", "url", "q", "name"))
+            kind = str(_arg(args, "kind", "type", default="")) or ("video" if MEDIA_VIDEO_RE.search(user_text or "") else "audio")
+            if media_dl.is_url(tgt) and not URL_RE.search(user_text or ""):
+                # small local models sometimes invent a YouTube link: the user didn't give one, so search by his words instead
+                tgt = media_query_from_text(user_text) or str(_arg(args, "artist", "creator"))
+                if not tgt:
+                    raise ValueError("please give the song or video name (no link was provided)")
+            data = media_dl.download_media(tgt, kind, str(_arg(args, "artist", "creator")), str(_arg(args, "album")), str(_arg(args, "year")))
+            data["queued_target"] = tgt
+        elif name == "download_status":
+            data = media_dl.download_status(_arg(args, "job_id", "id", default=None))
         elif name == "save_skill":
             data = skill_save_from_tool(args, user_text)
         return {"name": name, "args": args, "ok": True, "data": data}
     except Exception as e:  # noqa: BLE001
         return {"name": name, "args": args, "ok": False, "error": str(e)[:300]}
+
+
+def media_query_from_text(text):
+    t = URL_RE.sub(" ", text or "")
+    t = re.sub(r"\b(please|can you|could you|pls|hey|gabriel|download|downloading|save|grab|get|find|search|look up|for me|me|"
+               r"song|track|audio|video|mp3|as|into|my|jellyfin|library)\b", " ", t, flags=re.I)
+    return re.sub(r"\s+", " ", t).strip(" .,!?\"'")[:200]
+
+
+MEDIA_VIDEO_RE = re.compile(r"\b(video|videos|movie|clip|episode|film|mp4)\b", re.I)
+MEDIA_DL_RE = re.compile(r"\b(download|downloading|save|grab|get)\b.*\b(song|track|music|audio|video|mp3|album|youtube|soundcloud|bandcamp|"
+                         r"podcast|episode|clip)\b|\b(downloads?|download job)s?\b.*\b(status|progress|done|finished|going)\b|"
+                         r"https?://\S*(youtu|soundcloud|bandcamp|vimeo)\S*", re.I)
 
 
 RUN_ASK_RE = re.compile(r"\b(run|start|trigger|do|kick off|fire)\b", re.I)
@@ -2156,6 +2206,13 @@ def tool_text_for_model(r):
         return "saved memory #%d" % d["id"]
     if n == "save_skill":
         return "%s skill '%s' (id %s). Triggers: %s" % ("updated" if d.get("updated") else "saved", d["name"], d["id"], d["triggers"])
+    if n == "search_media":
+        return "ranked %s results for %r%s:\n%s" % (d.get("kind"), d.get("query"), (" (artist guess: %s)" % d["artist_guess"]) if d.get("artist_guess") else "",
+                                                  media_dl.search_text(d))
+    if n == "download_media":
+        return media_dl.job_text(d)
+    if n == "download_status":
+        return "\n".join(media_dl.job_text(j) for j in d["jobs"]) or "no downloads yet"
     if n == "routines":
         if d.get("run"):
             x = d["run"]
@@ -2179,6 +2236,12 @@ def tool_summary(r):
         return "%d notes" % len(d)
     if n == "save_skill":
         return ("updated" if d.get("updated") else "saved") + " skill: " + d["name"]
+    if n == "search_media":
+        return "%d ranked results" % len(d.get("candidates") or [])
+    if n == "download_media":
+        return "download #%s %s" % (d.get("id"), d.get("status"))
+    if n == "download_status":
+        return "%d download(s), %d active" % (len(d.get("jobs") or []), d.get("active") or 0)
     return "live data"
 
 
@@ -2326,6 +2389,10 @@ def agent_hints(text):
     if WEB_HINT_RE.search(text):
         h.append("Use web_search. If the question has two parts, run one separate web_search per part. Answer only from "
                  "the results and name the source sites.")
+    if MEDIA_DL_RE.search(text):
+        h.append("For media downloads: use download_media when the user asks to download a song/video (kind=video only if he wants the video), "
+                 "search_media when he wants to see or compare options, download_status when he asks how a download is going. "
+                 "Report the chosen source and whether it is the official artist/OP upload.")
     if APP_IDEA_RE.search(text):
         h.append(OWNER + " ALREADY HAS Immich, Jellyfin, Vaultwarden, Home Assistant, AdGuard Home, Maid Bot, Tailscale, Docker "
                  "and Ollama: do not list any of those. Suggest 3-5 NEW lightweight self-hosted apps with a one-line reason each.")
@@ -4364,6 +4431,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(get_container_logs(unquote(m.group(1)), int(q.get("lines", ["30"])[0])))
                 if p == "/api/maidbot":
                     return self._json(get_maid_bot_status())
+                if p == "/api/downloads":
+                    return self._json(media_dl.list_jobs(int(q.get("limit", ["20"])[0] or 20)))
                 if p == "/api/usb":
                     return self._json(browse_usb_files(q.get("path", [""])[0]))
                 if p == "/api/history":
@@ -4724,6 +4793,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     init_db()
+    media_dl.init(db, _vet_url)
     init_v21()
     init_v22()
     init_v23()

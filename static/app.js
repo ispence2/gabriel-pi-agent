@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.3.7";
+  var APP_VERSION = "2.3.8";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -992,7 +992,7 @@
     loadFilesTab();
   }
   $("#filesSeg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) setFilesSub(b.dataset.sub); });
-  function loadFilesTab() { return fx.sub === "maid" ? loadMaid() : loadFiles(fx.root, fx.path); }
+  function loadFilesTab() { pollDownloads(); return fx.sub === "maid" ? loadMaid() : loadFiles(fx.root, fx.path); }
   function loadFiles(root, path) {
     fx.root = root; fx.path = path || "";
     var seq = fx.seq = (fx.seq || 0) + 1;   // v2.3.3: ignore stale folder responses after fast taps
@@ -1155,6 +1155,46 @@
     var ldk = ls.last_done ? (ls.last_done.file + "|" + ls.last_done.at) : "";
     if (ldk && mp.lastDoneKey && ldk !== mp.lastDoneKey && fx.sub === "browse" && fx.root === "usb-files" && HOPPER_RE.test(fx.path) && !fx.busy) loadFiles(fx.root, fx.path);
     if (ldk) mp.lastDoneKey = ldk;
+  }
+  // v2.3.8: media download banner (Files tab), shown only while a download is active or recently finished
+  var dl = { timer: 0 };
+  function dlWhen(ts) { var t = Date.parse(String(ts || "").replace(" ", "T")); return isNaN(t) ? 0 : t; }
+  function renderDownloads(d) {
+    var el = $("#dlLive"); if (!el) return;
+    var jobs = (d && d.jobs) || [], act = jobs.filter(function (j) { return /^(queued|searching|downloading|tagging)$/.test(j.status); });
+    var recent = jobs.filter(function (j) { var t = dlWhen(j.finished_at); return /^(done|error)$/.test(j.status) && t && Date.now() - t < 10 * 60000; });
+    var j = act.length ? act[act.length - 1] : recent[0], cls = "", l = "", s = "", pct = 0;
+    if (!j) { el.classList.add("hidden"); return; }
+    var name = j.chosen_title || j.query_or_url, m = j.metadata || {};
+    if (act.length) {
+      cls = "sorting"; pct = j.status === "downloading" ? Math.round(j.progress_pct || 0) : j.status === "tagging" ? 95 : 4;
+      var verb = { queued: "Queued", searching: "Finding official source", downloading: "Downloading", tagging: "Tagging" }[j.status] || j.status;
+      l = "<span>" + verb + (j.status === "downloading" ? " · " + pct + "%" : "") + "</span><b>" + esc(name) + "</b>";
+      s = (j.kind === "video" ? "Video" : "Song") + (j.chosen_channel ? " · " + esc(j.chosen_channel) : "") + (j.source_badge ? " · " + esc(j.source_badge) : "") + (act.length > 1 ? " · " + (act.length - 1) + " more queued" : "");
+    } else if (j.status === "done") {
+      cls = "idle done"; pct = 100;
+      l = "<span>Downloaded</span><b>" + esc(m.title || name) + "</b>";
+      var tags = [m.artist, m.album, m.year].filter(Boolean).map(esc).join(" · ");
+      s = (tags ? tags + " · " : "") + (m.metadata_source ? esc(m.metadata_source) + " · " : "") + esc(j.saved_to || "");
+    } else {
+      cls = "stopped"; pct = 0;
+      l = "<span>Download failed</span><b>" + esc(name) + "</b>";
+      s = esc(j.error || "unknown error");
+    }
+    el.className = "maid-live dl-live " + cls;
+    $("#dlLiveL").innerHTML = l; $("#dlLiveS").textContent = ""; $("#dlLiveS").innerHTML = s;
+    $("#dlFill").style.width = pct + "%";
+    el.title = j.file_path || name;
+    el.classList.remove("hidden");
+  }
+  function pollDownloads() {
+    clearTimeout(dl.timer); dl.timer = 0;
+    if (state.tab !== "files" || document.hidden) return;
+    api("/api/downloads?limit=10").then(function (d) {
+      renderDownloads(d);
+      var act = (d.jobs || []).some(function (j) { return /^(queued|searching|downloading|tagging)$/.test(j.status); });
+      dl.timer = setTimeout(pollDownloads, act ? 2500 : 15000);
+    }).catch(function () { dl.timer = setTimeout(pollDownloads, 20000); });
   }
   function scheduleMaid(ms) {
     clearTimeout(mp.timer); mp.timer = 0;

@@ -15,7 +15,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
 <meta name="application-name" content="Gabriel">
-<link rel="stylesheet" href="/app.css?v=2.3.7">
+<link rel="stylesheet" href="/app.css?v=2.3.8">
 <title>Gabriel</title>
 </head>
 <body>
@@ -83,6 +83,7 @@
       <div class="pad">
           <div class="upload-progress hidden" id="uploadProg"><div class="meter-top"><b id="upName"></b><span id="upPct"></span></div><div class="track"><div class="fill" id="upFill"></div></div></div>
           <div class="maid-live hidden" id="maidLive" role="status" aria-live="polite"><span class="ml-dot" aria-hidden="true"></span><div class="ml-main"><div class="ml-l" id="maidLiveL"></div><div class="ml-s" id="maidLiveS"></div></div></div>
+          <div class="maid-live dl-live hidden" id="dlLive" role="status" aria-live="polite"><span class="ml-dot" aria-hidden="true"></span><div class="ml-main"><div class="ml-l" id="dlLiveL"></div><div class="ml-s" id="dlLiveS"></div><div class="dl-track"><div class="dl-fill" id="dlFill"></div></div></div></div>
         <div id="files-browse">
           <div class="pills" id="fileRoots"><button data-root="usb-files" class="on">USB Files</button><button data-root="media">Media</button><button data-root="lore-bibles">Lore Bibles</button></div>
           <div class="crumbs" id="crumbs"></div>
@@ -315,7 +316,7 @@
 </div>
 </div>
 
-        <div class="foot-note" id="aboutNote">Gabriel v2.3.7 runs on the Pi.</div>
+        <div class="foot-note" id="aboutNote">Gabriel v2.3.8 runs on the Pi.</div>
         <div class="foot-note" id="displayNote"></div>
       </div>
     </section>
@@ -365,7 +366,7 @@
 </div>
 <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" tabindex="-1"><img id="lightboxImg" alt=""><button class="btn small" id="lightboxClose">Close</button></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=2.3.7"></script>
+<script src="/app.js?v=2.3.8"></script>
 </body>
 </html>
 
