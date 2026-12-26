@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.6.0";
+  var APP_VERSION = "4.6.1";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -392,8 +392,9 @@
         caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }).then(done, done);
       } else done();
     });
-    var main = $(".app-main") || document.body;
-    main.insertBefore(b, main.firstChild);
+    var tb = $(".topbar"), main = $(".app-main") || document.body;
+    if (tb && tb.parentNode) tb.parentNode.insertBefore(b, tb.nextSibling);
+    else main.insertBefore(b, main.firstChild);
   }
 
   // ---------- chat
