@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.3.0"
+VERSION = "4.4.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6259,6 +6259,10 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 if not p.startswith("/api/"):
                     return self._static(p)
+                if p == "/api/builder-queue":
+                    return self._json({"ok": True, "requests": memory_mind.list_builder_requests(db, status="all", limit=30)})
+                if p == "/api/traits":
+                    return self._json({"ok": True, "traits": memory_mind.list_gracie_traits(db, limit=30)})
                 if p == "/api/ui-inspect":
                     return self._json(abilities.inspect_my_ui(static_dir=STATIC, settings=get_settings()))
                 if p == "/api/mind":
@@ -6491,6 +6495,37 @@ class Handler(BaseHTTPRequestHandler):
                             for k, v in allowed.items():
                                 c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (k, json.dumps(v)))
                     return self._json(autonomy.autonomy_status(db, get_settings()))
+                if p == "/api/builder-queue":
+                    b = self._body()
+                    act = ("" if b.get("action") is None else str(b.get("action"))).strip().lower() or "add"
+                    if act == "update":
+                        try:
+                            rid = int(b.get("id"))
+                        except (TypeError, ValueError):
+                            return self._json({"error": "valid integer id is required"}, 400)
+                        try:
+                            return self._json({"ok": True, "request": memory_mind.update_builder_request(db, rid, status=b.get("status"), builder_reply=b.get("builder_reply"))})
+                        except KeyError:
+                            return self._json({"error": "builder request not found"}, 404)
+                        except ValueError as ve:
+                            return self._json({"error": str(ve)}, 400)
+                    title = ("" if b.get("title") is None else str(b.get("title"))).strip()
+                    if not title:
+                        return self._json({"error": "title is required"}, 400)
+                    return self._json({"ok": True, "request": memory_mind.add_builder_request(db, title, b.get("category", "feature"), b.get("spec", ""), b.get("priority", 3))})
+                if p == "/api/traits":
+                    b = self._body()
+                    act = ("" if b.get("action") is None else str(b.get("action"))).strip().lower() or "add"
+                    if act == "remove":
+                        try:
+                            tid = int(b.get("id"))
+                        except (TypeError, ValueError):
+                            return self._json({"error": "valid integer id is required"}, 400)
+                        return self._json(memory_mind.remove_gracie_trait(db, tid))
+                    tr = ("" if b.get("trait") is None else str(b.get("trait"))).strip()
+                    if not tr:
+                        return self._json({"error": "trait is required"}, 400)
+                    return self._json({"ok": True, "trait": memory_mind.add_gracie_trait(db, tr, b.get("category", "personality"))})
                 if p == "/api/open-loops":
                     b = self._body()
                     act = (b.get("action") or "add").lower()

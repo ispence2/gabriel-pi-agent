@@ -43,6 +43,8 @@ ABILITY_TIERS = {
     "system_updates": "write",
     "jellyfin_power": "write",
     "inspect_my_ui": "read",
+    "propose_to_builder": "write",
+    "evolve_my_traits": "write",
 }
 
 
@@ -157,6 +159,18 @@ ABILITY_SCHEMAS = [
         "system_updates",
         "Check for pending Raspberry Pi OS apt package updates or run a safe non-interactive sudo upgrade (preserves configs, cleans cache, reports if reboot is needed).",
         {"action": {"type": "string", "enum": ["check", "upgrade"], "description": "check (default) or upgrade"}},
+        ["action"],
+    ),
+    _fn(
+        "propose_to_builder",
+        "Queue a feature request, UI tweak, bug report, or self-upgrade idea for Grok Bot (your builder), or list pending requests & builder replies.",
+        {"action": {"type": "string", "enum": ["add", "list"], "description": "add or list"}, "title": {"type": "string", "description": "Short title of the request"}, "category": {"type": "string", "description": "ui, feature, bug, memory, voice, or autonomy"}, "spec": {"type": "string", "description": "Detailed spec of what you want built"}, "priority": {"type": "integer", "description": "1 (low) to 5 (high)"}},
+        ["action"],
+    ),
+    _fn(
+        "evolve_my_traits",
+        "Add, list, or remove Gracie's own self-chosen personality/style traits stored safely in SQLite without editing code.",
+        {"action": {"type": "string", "enum": ["add", "list", "remove"]}, "trait": {"type": "string", "description": "One concise trait or style nuance"}, "category": {"type": "string", "description": "personality, humor, music, style, or loyalty"}, "id": {"type": "integer", "description": "Trait ID to remove"}},
         ["action"],
     ),
     _fn(
@@ -705,6 +719,22 @@ def dispatch_ability(name, args, settings, db_fn):
             res = adguard_control(settings, a.get("action", "status"))
         elif name == "system_updates":
             res = system_updates(a.get("action", "check"))
+        elif name == "propose_to_builder":
+            import memory_mind as _mm
+            act = (a.get("action") or "list").lower()
+            if act == "add":
+                res = {"ok": True, "request": _mm.add_builder_request(db_fn, a.get("title", ""), a.get("category", "feature"), a.get("spec", ""), a.get("priority", 3))}
+            else:
+                res = {"ok": True, "requests": _mm.list_builder_requests(db_fn, status="all", limit=15)}
+        elif name == "evolve_my_traits":
+            import memory_mind as _mm
+            act = (a.get("action") or "list").lower()
+            if act == "add":
+                res = {"ok": True, "trait": _mm.add_gracie_trait(db_fn, a.get("trait", ""), a.get("category", "personality"))}
+            elif act == "remove":
+                res = _mm.remove_gracie_trait(db_fn, int(a.get("id") or 0))
+            else:
+                res = {"ok": True, "traits": _mm.list_gracie_traits(db_fn, limit=15)}
         elif name == "inspect_my_ui":
             res = inspect_my_ui(settings=settings)
         elif name == "jellyfin_power":

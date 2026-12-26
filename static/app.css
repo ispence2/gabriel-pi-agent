@@ -2098,23 +2098,27 @@ html,body,#app{
   --gold-soft:rgba(139,92,246,.16);
   --gold-line:rgba(139,92,246,.36);
 }
-.topbar,.composer,.card,.drawer,.sheet,.code pre{
-  background:rgba(10,10,14,.78)!important;
-  -webkit-backdrop-filter:saturate(170%) blur(16px)!important;
-  backdrop-filter:saturate(170%) blur(16px)!important;
+/* v4.4.0: 60fps iOS GPU-friendly OLED glass — blur strictly on fixed chrome, solid surfaces inside scroll */
+.topbar,.composer,.drawer,.sheet{
+  background:rgba(10,10,14,.84)!important;
+  -webkit-backdrop-filter:saturate(140%) blur(10px)!important;
+  backdrop-filter:saturate(140%) blur(10px)!important;
   border-color:var(--glass-border)!important;
-  transition:background .28s cubic-bezier(.22,1,.36,1),border-color .28s cubic-bezier(.22,1,.36,1),box-shadow .28s cubic-bezier(.22,1,.36,1);
+  transition:background .22s ease,border-color .22s ease;
+}
+.card,.code pre{
+  background:#0a0a0e!important;
+  border-color:var(--glass-border)!important;
 }
 .msg.assistant .bubble{
-  background:rgba(12,12,16,.88)!important;
-  border:1px solid rgba(139,92,246,.16)!important;
-  box-shadow:0 8px 28px rgba(0,0,0,.45);
-  transition:border-color .28s ease,box-shadow .28s ease;
+  background:#0d0d12!important;
+  border:1px solid rgba(139,92,246,.18)!important;
+  box-shadow:none!important;
 }
 .msg.user .bubble{
   background:linear-gradient(135deg,#8b5cf6,#9333ea)!important;
   color:#ffffff!important;
-  box-shadow:0 6px 22px rgba(139,92,246,.28);
+  box-shadow:none!important;
 }
 /* Warm amber glow for active pulses, tool calls, streaming, and live status */
 .pill,.mind-pill{

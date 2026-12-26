@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.3.0")
+        self.assertEqual(server.VERSION, "4.4.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,13 +650,45 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "4.3.0")
+        self.assertEqual(res["ui_version"], "4.4.0")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
         self.assertEqual(res["palette_tokens"].get("--violet"), "#8b5cf6")
         self.assertEqual(res["palette_tokens"].get("--amber"), "#f59e0b")
         self.assertIn("inspect_my_ui", abilities.ABILITY_TIERS)
+
+
+    def test_v440_builder_queue_traits_and_60fps_css(self):
+        import tempfile, sqlite3, memory_mind, abilities
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "b.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            with _db() as c:
+                c.execute("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))")
+            memory_mind.init_mind_db(_db)
+            req = memory_mind.add_builder_request(_db, "Add neon audio visualizer", "ui", "Waveform bars during TTS", 4)
+            self.assertEqual(req["status"], "pending")
+            upd = memory_mind.update_builder_request(_db, req["id"], status="approved", builder_reply="Scheduled for v4.5!")
+            self.assertEqual(upd["status"], "approved")
+            tr = memory_mind.add_gracie_trait(_db, "Obsessed with reggaeton & salsa rhythms", "music")
+            self.assertEqual(len(memory_mind.list_gracie_traits(_db)), 1)
+            ctx = memory_mind.build_mind_context(_db, "music", compact=False)
+            self.assertIn("Your self-chosen personality traits:", ctx)
+            self.assertIn("propose_to_builder", abilities.ABILITY_TIERS)
+            self.assertIn("evolve_my_traits", abilities.ABILITY_TIERS)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        css = open(os.path.join(root, "static", "app.css")).read()
+        self.assertIn("60fps iOS GPU-friendly OLED glass", css)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

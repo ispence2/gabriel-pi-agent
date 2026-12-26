@@ -63,6 +63,23 @@ def init_mind_db(db_fn):
             takeaway TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
         )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS builder_requests(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'feature',
+            spec TEXT NOT NULL DEFAULT '',
+            priority INTEGER NOT NULL DEFAULT 3,
+            status TEXT NOT NULL DEFAULT 'pending',
+            builder_reply TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS gracie_traits(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trait TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'personality',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        )""")
 
 
 def infer_emotion(text):
@@ -284,13 +301,20 @@ def mind_summary(db_fn):
         emb_cnt = c.execute("SELECT COUNT(*) FROM memories WHERE embedding != ''").fetchone()[0]
         open_cnt = c.execute("SELECT COUNT(*) FROM open_loops WHERE status='open'").fetchone()[0]
         ref_cnt = c.execute("SELECT COUNT(*) FROM reflections").fetchone()[0]
+    with db_fn() as c:
+        bq_cnt = c.execute("SELECT COUNT(*) FROM builder_requests WHERE status='pending'").fetchone()[0]
+        tr_cnt = c.execute("SELECT COUNT(*) FROM gracie_traits").fetchone()[0]
     return {
         "memories_total": mem_cnt,
         "memories_embedded": emb_cnt,
         "open_loops_count": open_cnt,
         "reflections_count": ref_cnt,
+        "builder_queue_pending": bq_cnt,
+        "traits_count": tr_cnt,
         "open_loops": list_open_loops(db_fn, status="open", limit=8),
         "reflections": list_reflections(db_fn, limit=5),
+        "builder_queue": list_builder_requests(db_fn, status="pending", limit=8),
+        "traits": list_gracie_traits(db_fn, limit=10),
     }
 
 
@@ -313,4 +337,88 @@ def build_mind_context(db_fn, query, limit_mem=6, limit_loops=3, compact=False, 
         parts.append("Active open loops (follow up naturally when relevant):\n" + "\n".join(ll))
     if refs and not compact:
         parts.append(f"Latest reflection: {refs[0]['summary'][:220]}")
+    traits = list_gracie_traits(db_fn, limit=6)
+    if traits:
+        parts.append("Your self-chosen personality traits:\n" + "\n".join(f"- {tr['trait']}" for tr in traits))
     return "\n\n".join(parts)
+
+
+def add_builder_request(db_fn, title, category="feature", spec="", priority=3):
+    """Queue a feature/UI/upgrade request from Gracie for Grok Bot (zero usage until reviewed)."""
+    title = ("" if title is None else str(title)).strip()[:180]
+    if not title:
+        raise ValueError("title is required")
+    cat = ("" if category is None else str(category)).strip().lower()[:32] or "feature"
+    spec_s = ("" if spec is None else str(spec)).strip()[:1200]
+    prio = max(1, min(5, int(priority or 3)))
+    with db_fn() as c:
+        existing = c.execute(
+            "SELECT id FROM builder_requests WHERE status='pending' AND lower(trim(title)) = lower(?)",
+            (title,),
+        ).fetchone()
+        if existing:
+            c.execute(
+                "UPDATE builder_requests SET spec=COALESCE(NULLIF(?, ''), spec), priority=MAX(priority, ?), updated_at=datetime('now','localtime') WHERE id=?",
+                (spec_s, prio, existing[0]),
+            )
+            return dict(c.execute("SELECT * FROM builder_requests WHERE id=?", (existing[0],)).fetchone())
+        cur = c.execute(
+            "INSERT INTO builder_requests(title, category, spec, priority, status) VALUES(?, ?, ?, ?, 'pending')",
+            (title, cat, spec_s, prio),
+        )
+        return dict(c.execute("SELECT * FROM builder_requests WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def list_builder_requests(db_fn, status="pending", limit=20):
+    st = ("" if status is None else str(status)).strip().lower() or "pending"
+    lim = max(1, min(50, int(limit or 20)))
+    with db_fn() as c:
+        if st == "all":
+            rows = c.execute("SELECT * FROM builder_requests ORDER BY status='pending' DESC, priority DESC, id DESC LIMIT ?", (lim,)).fetchall()
+        else:
+            rows = c.execute("SELECT * FROM builder_requests WHERE status=? ORDER BY priority DESC, id DESC LIMIT ?", (st, lim)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_builder_request(db_fn, req_id, status=None, builder_reply=None):
+    valid = ("pending", "approved", "done", "declined")
+    with db_fn() as c:
+        row = c.execute("SELECT * FROM builder_requests WHERE id=?", (int(req_id),)).fetchone()
+        if not row:
+            raise KeyError("builder request not found")
+        new_st = row["status"]
+        if status is not None:
+            s = str(status).strip().lower()
+            if s not in valid:
+                raise ValueError("invalid status")
+            new_st = s
+        new_rep = row["builder_reply"] if builder_reply is None else str(builder_reply).strip()[:800]
+        c.execute(
+            "UPDATE builder_requests SET status=?, builder_reply=?, updated_at=datetime('now','localtime') WHERE id=?",
+            (new_st, new_rep, int(req_id)),
+        )
+        return dict(c.execute("SELECT * FROM builder_requests WHERE id=?", (int(req_id),)).fetchone())
+
+
+def add_gracie_trait(db_fn, trait, category="personality"):
+    t = ("" if trait is None else str(trait)).strip()[:240]
+    if not t:
+        raise ValueError("trait is required")
+    cat = ("" if category is None else str(category)).strip().lower()[:32] or "personality"
+    with db_fn() as c:
+        existing = c.execute("SELECT id FROM gracie_traits WHERE lower(trim(trait)) = lower(?)", (t,)).fetchone()
+        if existing:
+            return dict(c.execute("SELECT * FROM gracie_traits WHERE id=?", (existing[0],)).fetchone())
+        cur = c.execute("INSERT INTO gracie_traits(trait, category) VALUES(?, ?)", (t, cat))
+        return dict(c.execute("SELECT * FROM gracie_traits WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def list_gracie_traits(db_fn, limit=15):
+    with db_fn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM gracie_traits ORDER BY id DESC LIMIT ?", (max(1, min(30, int(limit or 15))),)).fetchall()]
+
+
+def remove_gracie_trait(db_fn, trait_id):
+    with db_fn() as c:
+        cur = c.execute("DELETE FROM gracie_traits WHERE id=?", (int(trait_id),))
+        return {"ok": cur.rowcount > 0, "deleted_id": int(trait_id)}

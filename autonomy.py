@@ -286,7 +286,8 @@ def run_dream_cycle(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11
         '"mood": "warm|proud|curious|playful|calm", '
         '"takeaway": "one concise insight about what mattered most today", '
         '"new_memories": ["at most 2 genuinely lasting facts worth saving long-term, or empty list"], '
-        '"open_loops": ["at most 2 unfinished topics or natural follow-ups for tomorrow, or empty list"]}\n\n'
+                '"open_loops": ["at most 2 unfinished topics or natural follow-ups for tomorrow, or empty list"], '
+        '"builder_idea": {"title": "optional short upgrade idea you want Grok Bot to build for you, or empty string", "category": "ui|feature|memory|autonomy", "spec": "1 sentence describing why"}}' + "\n\n"
         + convo
     )
     try:
@@ -331,6 +332,12 @@ def run_dream_cycle(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11
                 saved_loops += 1
             except Exception:
                 pass
+    b_idea = parsed.get("builder_idea")
+    if isinstance(b_idea, dict) and (b_idea.get("title") or "").strip():
+        try:
+            memory_mind.add_builder_request(db_fn, b_idea.get("title"), b_idea.get("category", "feature"), b_idea.get("spec", ""), priority=3)
+        except Exception:
+            pass
 
     set_state(db_fn, "last_dream_day", today)
     if diary_txt:
@@ -523,6 +530,8 @@ def autonomy_status(db_fn, settings, version="4.2.3"):
             "embedded": mind["memories_embedded"],
             "open_loops": mind["open_loops_count"],
             "reflections": mind["reflections_count"],
+            "builder_queue_pending": mind["builder_queue_pending"],
+            "traits": mind["traits_count"],
         },
     }
 

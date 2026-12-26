@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.3.0";
+  var APP_VERSION = "4.4.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -3122,7 +3122,7 @@
         (function () {
           var ms = st.memory_stats || {};
           var loops = (st.open_loops || []).slice(0, 3);
-          var statsLine = '<div class="muted" style="font-size:11.5px;margin-top:5px">Episodic Memories: <strong>' + esc(ms.total || 0) + '</strong> · Reflections: <strong>' + esc(ms.reflections || 0) + '</strong> · Local Guard: <strong>ON</strong></div>';
+          var statsLine = '<div class="muted" style="font-size:11.5px;margin-top:5px">Episodic Memories: <strong>' + esc(ms.total || 0) + '</strong> · Reflections: <strong>' + esc(ms.reflections || 0) + '</strong> · Builder Queue: <strong>' + esc(ms.builder_queue_pending || 0) + '</strong> · Traits: <strong>' + esc(ms.traits || 0) + '</strong></div>';
           if (!loops.length) return statsLine;
           return statsLine + '<div style="font-size:12px;margin-top:6px"><strong>Open Loops:</strong> ' + loops.map(function (lp) {
             return '<span style="display:inline-flex;align-items:center;gap:4px;margin:2px 6px 0 0;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.07)">' + esc(lp.topic) + ' <button type="button" data-resolve-loop="' + lp.id + '" style="border:0;background:none;color:inherit;cursor:pointer;padding:0 2px;font-weight:700" title="Mark resolved">✓</button></span>';
