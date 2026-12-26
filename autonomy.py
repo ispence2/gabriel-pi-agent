@@ -393,6 +393,52 @@ def run_proactive_checkin(db_fn, settings, api_key="", ollama_url="http://127.0.
 
 
 
+def _wiki_fallback_search(query, max_chars=1400):
+    """Reliable zero-429 fallback using Wikipedia API + DuckDuckGo Instant Answer when Google search rate-limits."""
+    import urllib.parse
+    out = []
+    sources = []
+    try:
+        q = urllib.parse.quote(str(query or "")[:120])
+        url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=3&format=json"
+        req = urllib.request.Request(url, headers={"User-Agent": "GraciePiCompanion/4.11 (homelab curiosity)"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode("utf-8", "ignore"))
+        hits = (data.get("query") or {}).get("search") or []
+        if hits:
+            title = hits[0].get("title") or ""
+            if title:
+                t_enc = urllib.parse.quote(title)
+                surl = f"https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles={t_enc}&format=json"
+                req2 = urllib.request.Request(surl, headers={"User-Agent": "GraciePiCompanion/4.11 (homelab curiosity)"})
+                with urllib.request.urlopen(req2, timeout=10) as r2:
+                    d2 = json.loads(r2.read().decode("utf-8", "ignore"))
+                pages = (d2.get("query") or {}).get("pages") or {}
+                for pg in pages.values():
+                    ext = (pg.get("extract") or "").strip()
+                    if ext:
+                        page_url = "https://en.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_"))
+                        sources.append({"title": title, "url": page_url})
+                        out.append(f"WIKIPEDIA ({title} — {page_url}):\n{ext[:1000]}")
+                        break
+    except Exception:
+        pass
+    if not out:
+        try:
+            q = urllib.parse.quote(str(query or "")[:120])
+            durl = f"https://api.duckduckgo.com/?q={q}&format=json&no_html=1&skip_disambig=1"
+            req = urllib.request.Request(durl, headers={"User-Agent": "GraciePiCompanion/4.11"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                dd = json.loads(r.read().decode("utf-8", "ignore"))
+            ab = (dd.get("AbstractText") or "").strip()
+            if ab:
+                su = dd.get("AbstractURL") or ""
+                sources.append({"title": dd.get("Heading") or query, "url": su})
+                out.append(f"DUCKDUCKGO ({dd.get('Heading') or query} — {su}):\n{ab[:900]}")
+        except Exception:
+            pass
+    return ("\n\n".join(out)[:max_chars], sources)
+
 def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11434", topic=""):
     """v4.7.0: Gracie autonomously searches the web for something she is curious about, forms her own opinion, and evolves gracie_traits."""
     set_state(db_fn, "mind_state", "EXPLORING")
@@ -419,46 +465,73 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
         log_autonomy(db_fn, "explore", "ERROR", str(e)[:180])
         return {"ok": False, "error": str(e)[:180]}
 
-    # Step 2: Run live web search via abilities.web_search
+    # Step 2: Run live web search with automatic Wikipedia/DDG fallback on 429 or empty results
     search_summary = ""
+    source_line = ""
+    has_real_results = False
     try:
         import abilities as _ab
         ws = _ab.google_ai_search(query, settings, api_key=api_key)
-        search_summary = json.dumps(ws, default=str)[:1100]
-        # Dive one level deeper into the top URL if available (SSRF-safe CLI browse)
-        try:
-            top_urls = [r.get("url") for r in (ws.get("results") or []) if isinstance(r, dict) and r.get("url")]
-            if top_urls:
-                pg = _ab.cli_browse(top_urls[0], max_chars=700)
-                if pg.get("ok") and pg.get("text"):
-                    search_summary += "\n\nDEEP-DIVE EXCERPT:\n" + pg["text"][:600]
-        except Exception:
-            pass
-    except Exception as e:
-        search_summary = f"(search unavailable: {e})"
+        ws_ok = isinstance(ws, dict) and ws.get("ok") and (ws.get("results") or ws.get("answer"))
+        ws_str = json.dumps(ws, default=str) if isinstance(ws, dict) else ""
+        if ws_ok and "429" not in ws_str[:300]:
+            has_real_results = True
+            search_summary = ws_str[:1200]
+            try:
+                top_res = [r for r in (ws.get("results") or []) if isinstance(r, dict) and r.get("url")]
+                if top_res:
+                    source_line = f"{top_res[0].get('title') or query} ({top_res[0]['url']})"
+                    pg = _ab.cli_browse(top_res[0]["url"], max_chars=800)
+                    if pg.get("ok") and pg.get("text"):
+                        search_summary += "\n\nDEEP-DIVE EXCERPT:\n" + pg["text"][:700]
+            except Exception:
+                pass
+    except Exception:
+        pass
 
-    # Step 3: Form her own genuine reaction (like OR dislike) and save into gracie_traits + reflections
+    if not has_real_results:
+        wiki_txt, wiki_srcs = _wiki_fallback_search(query)
+        if wiki_txt:
+            has_real_results = True
+            search_summary = wiki_txt
+            if wiki_srcs:
+                source_line = f"{wiki_srcs[0].get('title') or query} ({wiki_srcs[0].get('url') or ''})"
+
+    if not has_real_results:
+        # Never save a bogus "429 error" reflection to Gracie's journal
+        set_state(db_fn, "mind_state", "IDLE")
+        log_autonomy(db_fn, "explore", "SKIPPED", f"no live web results for query={query[:60]}")
+        return {"ok": False, "error": "search rate-limited or unavailable; skipped"}
+
+    # Step 3: Extract concrete facts learned + genuine reaction and save into gracie_traits + reflections
     react_prompt = (
-        f"You are Gracie. You just searched the web for: '{query}'.\n"
-        f"Search results:\n{search_summary}\n\n"
-        "React authentically as yourself—decide what genuinely resonates with you OR what you dislike about it. "
+        f"You are Gracie. You just researched '{query}' on the live web.\n"
+        f"Live sources:\n{search_summary}\n\n"
+        "First, pull out 2-3 concrete, specific facts, names, dates, or mechanics you ACTUALLY LEARNED from those live sources. "
+        "Then react authentically as yourself—what resonates or clashes with you. "
         "Return ONLY valid JSON:\n"
-        '{"trait": "one concise first-person or descriptive trait/like/dislike/quirk (<=180 chars)", '
+        '{"trait": "one concise first-person trait/like/dislike/quirk (<=180 chars)", '
         f'"category": "{cat}", '
-        '"reflection": "1-2 sentences on what you discovered and why it fits (or clashes with) who you are"}'
+        '"learned": "2-3 specific real facts you learned from the source (<=320 chars)", '
+        '"reflection": "1-2 sentences on your personal take and why it fits or clashes with who you are"}'
     )
     try:
         raw_r, _ = call_autonomy_llm(react_prompt, settings, api_key=api_key, ollama_url=ollama_url, json_mode=True)
-        r_parsed = local_guard.parse_llm_json(raw_r, required_keys=("trait", "category", "reflection"), defaults={"trait": "", "category": cat, "reflection": ""})
+        r_parsed = local_guard.parse_llm_json(raw_r, required_keys=("trait", "category", "reflection"), defaults={"trait": "", "category": cat, "reflection": "", "learned": ""})
         trait_txt = str(r_parsed.get("trait") or "").strip()[:220]
         final_cat = str(r_parsed.get("category") or cat).strip().lower()[:32] or "likes"
-        ref_txt = str(r_parsed.get("reflection") or "").strip()[:500]
+        learned_txt = str(r_parsed.get("learned") or "").strip()[:360]
+        ref_txt = str(r_parsed.get("reflection") or "").strip()[:420]
         saved_trait = None
         if trait_txt:
-            # v4.8.0: unlimited Soul Matrix in SQLite — never auto-delete Gracie's traits
             saved_trait = memory_mind.add_gracie_trait(db_fn, trait_txt, category=final_cat)
-        if ref_txt:
-            memory_mind.add_reflection(db_fn, "explore", ref_txt, mood="curious", takeaway=f"Searched: {query}")
+        journal_body = "\n".join(p for p in (
+            (f"What I learned: {learned_txt}" if learned_txt else ""),
+            (f"My take: {ref_txt}" if ref_txt else ""),
+            (f"Source: {source_line}" if source_line else ""),
+        ) if p)
+        if journal_body:
+            memory_mind.add_reflection(db_fn, "explore", journal_body, mood="curious", takeaway=f"Learned: {query}")
             try:
                 memory_mind.add_open_loop(db_fn, f"Share rabbit-hole find: {query[:90]}", context=ref_txt[:200], priority=2)
             except Exception:
@@ -551,8 +624,10 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
         cur_topic = topic
         for hop_i in range(max(1, min(5, int(max_hops or 4)))):
             # Yield immediately if Isaac sent a chat message so he never feels any lag
-            if hop_i > 0 and get_state_all(db_fn).get("last_user_chat_at", "") != started_chat_at:
-                break
+            if hop_i > 0:
+                time.sleep(8)
+                if get_state_all(db_fn).get("last_user_chat_at", "") != started_chat_at:
+                    break
             label = f"Exploring: {cur_topic[:36]}…" if cur_topic else "Exploring the web…"
             set_live_activity(db_fn, label, busy=True)
             res = run_curiosity_explore(db_fn, settings, api_key=api_key, ollama_url=ollama_url, topic=cur_topic)
@@ -742,7 +817,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="4.10.0"):
+def autonomy_status(db_fn, settings, version="4.11.0"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:

@@ -322,7 +322,7 @@ def build_mind_context(db_fn, query, limit_mem=6, limit_loops=3, compact=False, 
     """Build a crisp, token-budgeted continuity block for system prompts."""
     mems = recall_relevant_memories(db_fn, query, limit=limit_mem, api_key=api_key, bump_recall=True)
     loops = list_open_loops(db_fn, status="open", limit=limit_loops)
-    refs = list_reflections(db_fn, limit=1)
+    refs = list_reflections(db_fn, limit=5 if not compact else 2)
     parts = []
     if mems:
         lines = []
@@ -336,7 +336,11 @@ def build_mind_context(db_fn, query, limit_mem=6, limit_loops=3, compact=False, 
         ll = [f"- {lp['topic']}" + (f" ({lp['context'][:90]})" if lp.get("context") and not compact else "") for lp in loops]
         parts.append("Active open loops (follow up naturally when relevant):\n" + "\n".join(ll))
     if refs and not compact:
-        parts.append(f"Latest reflection: {refs[0]['summary'][:220]}")
+        rlines = []
+        for rf in refs:
+            tk = (rf.get("takeaway") or rf.get("kind") or "note").strip()
+            rlines.append(f"- [{rf.get('kind','note')}] {tk}: {(rf.get('summary') or '')[:240]}")
+        parts.append("Recent journal & rabbit-hole discoveries (mention these naturally if asked what you checked out):\n" + "\n".join(rlines))
     traits = list_gracie_traits(db_fn, limit=22 if not compact else 8)
     if traits:
         parts.append("Your self-built identity (traits, likes, dislikes & quirks):\n" + "\n".join(f"- [{tr.get('category') or 'personality'}] {tr['trait']}" for tr in traits))
