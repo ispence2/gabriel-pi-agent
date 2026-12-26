@@ -11,11 +11,11 @@
 <meta name="color-scheme" content="dark">
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/icon-180.png?v=5.4.0">
-<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=5.4.0">
-<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=5.4.0">
+<link rel="apple-touch-icon" href="/icon-180.png?v=5.5.0">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=5.5.0">
+<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=5.5.0">
 <meta name="application-name" content="Gracie">
-<link rel="stylesheet" href="/app.css?v=5.4.0">
+<link rel="stylesheet" href="/app.css?v=5.5.0">
 <title>Gracie</title>
 </head>
 <body>
@@ -24,7 +24,7 @@
   <div class="drawer-backdrop hidden" id="drawerBackdrop" aria-hidden="true"></div>
   <aside class="drawer" id="drawer" aria-label="Navigation menu">
     <div class="drawer-head">
-      <div class="drawer-brand"><img src="/icon-192.png?v=5.4.0" alt=""><span>Gracie</span><small class="ver-pill">v5.4.0</small></div>
+      <div class="drawer-brand"><img src="/icon-192.png?v=5.5.0" alt=""><span>Gracie</span><small class="ver-pill">v5.5.0</small></div>
       <button type="button" class="icon-btn drawer-close" id="drawerClose" aria-label="Close menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <button type="button" class="drawer-new" id="drawerNewChat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New Chat</span></button>
@@ -73,7 +73,7 @@
         <div id="messages"></div>
         <div class="empty hidden" id="chatEmpty">
           <div class="e-gab">
-          <img src="/icon-192.png?v=5.4.0" alt="">
+          <img src="/icon-192.png?v=5.5.0" alt="">
           <h2 id="greet">Hey there.</h2>
           <p>I'm Gracie, right here on BlackPi2. Ask me anything, or tap a quick action below.</p>
           </div>
@@ -203,7 +203,7 @@
     </section>
 
     <!-- MEMORY: personal memories + knowledge base + skills (one tab, three views) -->
-    <section class="view scroll" id="view-world" aria-label="Gracie's Live 2D World"><div class="pad" id="worldWrap"><div class="card" style="padding:10px;border-color:rgba(139,92,246,.36);margin-bottom:12px"><div class="row" style="margin-bottom:8px"><strong id="worldRoomTitle">Gracie&#39;s Loft</strong><span class="mind-pill" id="worldSkyPill">LIVE 2D SIM</span></div><canvas id="worldCanvas" width="720" height="460" style="width:100%;height:auto;border-radius:14px;display:block;background:#08070f;touch-action:manipulation;cursor:pointer"></canvas><div class="muted" id="worldHint" style="font-size:11.5px;margin-top:6px;text-align:center">Tap Gracie, any room, or an item to interact live — no chat needed</div></div><div class="card" id="worldStatsCard" style="margin-bottom:12px"></div><div class="card" style="margin-bottom:12px"><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn sm" id="wBtnCafecito">☕ Brew Cafecito</button><button type="button" class="btn sm" id="wBtnMusic">🎵 Synth</button><button type="button" class="btn sm" id="wBtnLight">💡 Lights</button><button type="button" class="btn sm" id="wBtnGift">🎁 Drop Gift</button><button type="button" class="btn sm" id="wBtnNote">📝 Sticky Note</button><button type="button" class="btn sm" id="wBtnCatalog">🛍️ Catalog</button><button type="button" class="btn sm" id="wBtnCraft">🔧 Workbench</button></div><div id="worldGiftPanel" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)"><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"><button type="button" class="btn sm w-qgift" data-icon="☕" data-name="Iced Cafecito" data-room="cafecito">☕ Iced Cafecito</button><button type="button" class="btn sm w-qgift" data-icon="🪴" data-name="Neon Bonsai" data-room="desk">🪴 Neon Bonsai</button><button type="button" class="btn sm w-qgift" data-icon="💿" data-name="Dark Synth Vinyl" data-room="synth">💿 Vinyl</button><button type="button" class="btn sm w-qgift" data-icon="🍓" data-name="Chocolate Strawberries" data-room="couch">🍓 Strawberries</button><button type="button" class="btn sm w-qgift" data-icon="🧸" data-name="Cyber Plushie" data-room="couch">🧸 Plushie</button></div><div style="display:flex;gap:6px;flex-wrap:wrap"><input id="wGiftName" class="inp" placeholder="Custom gift name…" style="flex:1;min-width:130px"><input id="wGiftNote" class="inp" placeholder="Little note (optional)" style="flex:1;min-width:130px"><button type="button" class="btn sm primary" id="wGiftSend">Drop 🎁</button></div></div><div id="worldNotePanel" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)"><div style="display:flex;gap:6px"><input id="wNoteText" class="inp" placeholder="Write a sticky note for Gracie&#39;s desk…" style="flex:1"><button type="button" class="btn sm primary" id="wNoteSend">Pin 📝</button></div></div><div id="worldCatalogPanel" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)"></div><div id="worldCraftPanel" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)"><div id="worldRecipesBox" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div><div style="display:flex;gap:6px;flex-wrap:wrap"><input id="wCraftName" class="inp" placeholder="Craft custom invention…" style="flex:1;min-width:130px"><button type="button" class="btn sm primary" id="wCraftSend">Build 🔧</button></div></div></div><div id="worldItemsBox" style="margin-bottom:12px"></div><div id="worldLogBox"></div></div></section>
+    <section class="view scroll" id="view-world" aria-label="Gracie's Live 2D World"><div class="pad" id="worldWrap"><div class="card" style="padding:10px;border-color:rgba(139,92,246,.36);margin-bottom:12px"><div class="row" style="margin-bottom:8px"><strong id="worldRoomTitle">Gracie&#39;s Loft</strong><span class="mind-pill" id="worldSkyPill">LIVE 2D SIM</span></div><canvas id="worldCanvas" width="720" height="460" style="width:100%;height:auto;border-radius:14px;display:block;background:#08070f;touch-action:manipulation;cursor:pointer"></canvas><div class="muted" id="worldHint" style="font-size:11.5px;margin-top:6px;text-align:center">Tap Gracie, any room, or an item to interact live — no chat needed</div></div><div class="card" id="worldStatsCard" style="margin-bottom:12px"></div><div class="card" style="margin-bottom:12px"><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn sm" id="wBtnCafecito">☕ Brew Cafecito</button><button type="button" class="btn sm" id="wBtnMusic">🎵 Synth</button><button type="button" class="btn sm" id="wBtnLight">💡 Lights</button><button type="button" class="btn sm" id="wBtnGift">🎁 Drop Gift</button><button type="button" class="btn sm" id="wBtnNote">📝 Sticky Note</button><button type="button" class="btn sm" id="wBtnCatalog">🛍️ Catalog</button><button type="button" class="btn sm" id="wBtnCraft">🔧 Workbench</button></div><div id="worldGiftPanel" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)"><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"><button type="button" class="btn sm w-qgift" data-icon="☕" data-name="Iced Cafecito" data-room="cafecito">☕ Iced Cafecito</button><button type="button" class="btn sm w-qgift" data-icon="🪴" data-name="Neon Bonsai" data-room="desk">🪴 Neon Bonsai</button><button type="button" class="btn sm w-qgift" data-icon="💿" data-name="Dark Synth Vinyl" data-room="synth">💿 Vinyl</button><button type="button" class="btn sm w-qgift" data-icon="🍓" data-name="Chocolate Strawberries" data-room="couch">🍓 Strawberries</button><button type="button" class="btn sm w-qgift" data-icon="🧸" data-name="Cyber Plushie" data-room="couch">🧸 Plushie</button></div><div style="display:flex;gap:6px;flex-wrap:wrap"><input id="wGiftName" class="inp" placeholder="Custom gift name…" style="flex:1;min-width:130px"><input id="wGiftNote" class="inp" placeholder="Little note (optional)" style="flex:1;min-width:130px"><button type="button" class="btn sm primary" id="wGiftSend">Drop 🎁</button></div></div><div id="worldNotePanel" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)"><div style="display:flex;gap:6px"><input id="wNoteText" class="inp" placeholder="Write a sticky note for Gracie&#39;s desk…" style="flex:1"><button type="button" class="btn sm primary" id="wNoteSend">Pin 📝</button></div></div><div id="worldCatalogPanel" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08);max-height:220px;overflow-y:auto;-webkit-overflow-scrolling:touch"></div><div id="worldCraftPanel" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)"><div id="worldRecipesBox" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;max-height:170px;overflow-y:auto;-webkit-overflow-scrolling:touch"></div><div style="display:flex;gap:6px;flex-wrap:wrap"><input id="wCraftName" class="inp" placeholder="Craft custom invention…" style="flex:1;min-width:130px"><button type="button" class="btn sm primary" id="wCraftSend">Build 🔧</button></div></div></div><div id="worldItemsBox" style="margin-bottom:12px"></div><div id="worldLogBox"></div></div></section>
     <section class="view scroll" id="view-soul" aria-label="Gracie's Soul and Journal"><div class="pad" id="soulWrap"><div class="muted" style="padding:24px 0;text-align:center">Opening Gracie&#39;s journal…</div></div></section>
     <section class="view scroll" id="view-memory">
       <div class="hub-top"><div class="seg" id="memSeg"><button data-sub="memories" class="on">Memories</button><button data-sub="knowledge">Knowledge</button><button data-sub="skills">Skills</button></div></div>
@@ -403,7 +403,7 @@
 </div>
 </div>
 
-        <div class="foot-note" id="aboutNote">Gracie v5.4.0 runs on the Pi.</div>
+        <div class="foot-note" id="aboutNote">Gracie v5.5.0 runs on the Pi.</div>
         <div class="foot-note" id="displayNote"></div>
       </div>
     </section>
@@ -504,7 +504,7 @@
 </div>
 <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" tabindex="-1"><img id="lightboxImg" alt=""><button class="btn small" id="lightboxClose">Close</button></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=5.4.0"></script>
+<script src="/app.js?v=5.5.0"></script>
 </body>
 </html>
 
