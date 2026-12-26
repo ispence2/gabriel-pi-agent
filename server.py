@@ -41,7 +41,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.3.9"
+VERSION = "2.4.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -112,6 +112,7 @@ DEFAULT_SETTINGS = {
     "turbo_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
     "turbo_model": GEMINI_DEFAULT_MODEL,
     "auto_context": True,
+    "temp_unit": "F",                # v2.4.0: F | C for Pi Vitals and System UI
 }
 for _p in PERMS:
     DEFAULT_SETTINGS["perm_" + _p] = True
@@ -134,7 +135,7 @@ BASE_PERSONA = (
     "What you CANNOT do: you have NO internet, web, news or weather access; you cannot run shell commands or scripts; "
     "you cannot install, add or remove apps yourself; you cannot schedule tasks or reminders; you cannot change settings. "
     "If asked for one of these, say so plainly and suggest what he can do himself. Never offer actions outside the CAN list.\n"
-    "The Gabriel app has: Chat (quick actions: Pi Vitals, Apps, USB Storage, Maid Bot), Files (browse, upload, Maid Bot), "
+    "The Gabriel app has a slide-out menu with: Chats (search & history), Files (browse, Sorter, Manual Upload, Maid Bot), "
     "System (vitals, his 5 apps, Tailnet, services), Memory, and Settings (gear icon). Never mention buttons or features "
     "that are not in this list.\n"
     "Rules:\n"
@@ -153,6 +154,7 @@ AGENT_PERSONA = (
     "several kinds of live data, call every tool needed (you may call more than one at once). Answer advice, opinion "
     "and general-knowledge questions directly WITHOUT tools. For current events, versions, prices or facts you are not sure "
     "of, use web_search (then fetch_page if needed); search each part of a two-part question separately and cite source URLs. "
+    "When __OWNER__ asks about something discussed in an earlier chat, use search_past_chats. "
     "When __OWNER__ mentions his notes, studies, lore or knowledge base, use kb_search (not web_search). Only restart a container "
     "when __OWNER__ explicitly asks. Live values in earlier messages are stale: call tools again for current status. If fetch_page "
     "is blocked, say private, local and Tailnet addresses are blocked on purpose for safety; suggest no workaround. Never invent live numbers; "
@@ -243,6 +245,14 @@ def init_db():
               INSERT INTO knowledge_chunks_fts(knowledge_chunks_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
             CREATE TRIGGER IF NOT EXISTS knowledge_ad_chunks AFTER DELETE ON knowledge BEGIN
               DELETE FROM knowledge_chunks WHERE kid = old.id; END;
+            CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, content='messages', content_rowid='id');
+            CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+              INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
+            CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+              INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
+            CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
+              INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
+              INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
             """
         )
         if not c.execute("SELECT 1 FROM settings WHERE key='_seeded'").fetchone():
@@ -405,6 +415,15 @@ def save_settings(data):
             if v and not TURBO_MODEL_RE.match(v):
                 raise ValueError("model name has unexpected characters")
             clean[k] = v
+        elif k == "temp_unit":
+            tv = str(v or "").strip().upper()
+            if tv in ("FAHRENHEIT", "°F"):
+                tv = "F"
+            elif tv in ("CELSIUS", "°C"):
+                tv = "C"
+            if tv not in ("F", "C"):
+                raise ValueError("temp_unit must be F or C")
+            clean[k] = tv
         elif k in ("ntfy_enabled", "turbo_enabled", "auto_context") or k.startswith("perm_"):
             clean[k] = bool(v)
     before = get_settings()
@@ -621,6 +640,42 @@ def ollama_status():
 
 # ----------------------------------------------------------------------------- body tools
 
+def c_to_f(c):
+    return None if c is None else round(c * 9.0 / 5.0 + 32.0, 1)
+
+
+def get_temp_unit(settings=None):
+    """Resolve F vs C: explicit temp_unit in settings table -> saved memory preference -> default F."""
+    try:
+        with db() as c:
+            row = c.execute("SELECT value FROM settings WHERE key='temp_unit'").fetchone()
+            if row:
+                v = json.loads(row[0])
+                if str(v).upper() in ("F", "C"):
+                    return str(v).upper()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        for m in reversed(list_memories_db()):
+            txt = (m.get("content") or "").lower()
+            if re.search(r"\b(use|prefer|switch to|in)\s+celsius\b|°c\b", txt) and "fahrenheit" not in txt:
+                return "C"
+            if re.search(r"\b(use|prefer|switch to|in)\s+fahrenheit\b|°f\b|fahrenheit", txt):
+                return "F"
+    except Exception:  # noqa: BLE001
+        pass
+    return "F"
+
+
+def fmt_temp(c, unit=None):
+    if c is None:
+        return "unknown"
+    u = (unit or get_temp_unit()).upper()
+    if u == "F":
+        return "%.1f°F (%.1f°C)" % (c_to_f(c), c)
+    return "%.1f°C" % c
+
+
 def get_pi_vitals():
     t = read("/sys/class/thermal/thermal_zone0/temp").strip()
     temp_c = round(int(t) / 1000.0, 1) if t.isdigit() else None
@@ -636,6 +691,8 @@ def get_pi_vitals():
     up = float((read("/proc/uptime").split() or ["0"])[0])
     return {
         "cpu_temp_c": temp_c,
+        "cpu_temp_f": c_to_f(temp_c),
+        "temp_unit": get_temp_unit(),
         "cpu_percent": cpu_percent(),
         "cpu_freq_mhz": int(freq) // 1000 if freq.isdigit() else None,
         "cores": os.cpu_count(),
@@ -1011,6 +1068,13 @@ def list_files(root, rel=""):
 
 WRITABLE_ROOTS = ("usb-files", "media")   # lore-bibles is strictly read-only
 UPLOAD_MAX = 8 * 1024 ** 3                 # 8 GiB per file
+CHUNK_UPLOAD_TMP = os.environ.get("GABRIEL_UPLOAD_TMP") or os.path.join(USB, ".upload-tmp")
+CHUNK_UPLOAD_MAX = 500 * 1024 ** 2         # 500 MiB max per chunked upload
+CHUNK_SIZE_MAX = 16 * 1024 ** 2            # 16 MiB max per single chunk request
+CHUNK_PART_TTL = 2 * 3600                  # auto-sweep stale .part/.json older than 2 hours
+CHUNK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_CHUNK_LOCK = threading.Lock()
+_CHUNK_UPLOAD_LOCKS = {}
 MULTIPART_MAX = 32 * 1024 ** 2             # multipart is parsed in RAM, so keep it small (the app uses raw streaming)
 MIN_FREE = 1024 ** 3                       # always leave 1 GiB free on the USB drive
 _BAD_NAME = re.compile(r'[\x00-\x1f\x7f:*?"<>|]')
@@ -1089,6 +1153,231 @@ def save_upload(root, rel, name, reader, length):
         raise
     relp = os.path.relpath(os.path.join(folder, final), base)
     return {"name": final, "path": relp, "size": length, "renamed": final != name}
+
+
+def _get_chunk_lock(upload_id):
+    with _CHUNK_LOCK:
+        lk = _CHUNK_UPLOAD_LOCKS.get(upload_id)
+        if lk is None:
+            lk = threading.Lock()
+            _CHUNK_UPLOAD_LOCKS[upload_id] = lk
+        return lk
+
+
+def _validate_upload_id(upload_id):
+    uid = str(upload_id or "").strip()
+    if not CHUNK_ID_RE.match(uid):
+        raise ValueError("invalid upload id")
+    return uid
+
+
+def _safe_rel_path(rel):
+    r = unquote(str(rel or "")).replace("\\", "/")
+    if "\x00" in r:
+        raise ValueError("invalid path")
+    if r.startswith("/"):
+        raise PermissionError("absolute path not allowed")
+    parts = [seg for seg in r.split("/") if seg and seg != "."]
+    if any(seg == ".." for seg in parts):
+        raise PermissionError("path traversal blocked")
+    return "/".join(parts)
+
+
+def _ensure_chunk_tmp():
+    os.makedirs(CHUNK_UPLOAD_TMP, mode=0o750, exist_ok=True)
+    return CHUNK_UPLOAD_TMP
+
+
+def _chunk_paths(upload_id):
+    uid = _validate_upload_id(upload_id)
+    base = os.path.realpath(_ensure_chunk_tmp())
+    part = os.path.join(base, uid + ".part")
+    meta = os.path.join(base, uid + ".json")
+    if os.path.dirname(os.path.realpath(part)) != base:
+        raise PermissionError("invalid upload path")
+    return part, meta
+
+
+def _cleanup_chunk_files(upload_id):
+    try:
+        part, meta = _chunk_paths(upload_id)
+    except (ValueError, PermissionError):
+        return False
+    removed = False
+    for fp in (part, meta):
+        try:
+            if os.path.exists(fp):
+                os.unlink(fp)
+                removed = True
+        except OSError:
+            pass
+    with _CHUNK_LOCK:
+        _CHUNK_UPLOAD_LOCKS.pop(upload_id, None)
+    return removed
+
+
+def sweep_stale_chunks(max_age=CHUNK_PART_TTL):
+    """Remove stale .part/.json chunk temp files older than max_age seconds."""
+    try:
+        if not os.path.isdir(CHUNK_UPLOAD_TMP):
+            return 0
+        now = time.time()
+        removed = 0
+        for fn in os.listdir(CHUNK_UPLOAD_TMP):
+            if not (fn.endswith(".part") or fn.endswith(".json")):
+                continue
+            fp = os.path.join(CHUNK_UPLOAD_TMP, fn)
+            try:
+                if os.path.isfile(fp) and (now - os.path.getmtime(fp)) > max_age:
+                    os.unlink(fp)
+                    removed += 1
+            except OSError:
+                pass
+        return removed
+    except OSError:
+        return 0
+
+
+def _commit_replace(tmp, folder, name):
+    """Atomically move tmp into folder/name via os.replace (same mount, non-overwriting)."""
+    stem, ext = os.path.splitext(name)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    cands = [name, "%s_%s%s" % (stem, stamp, ext)] + ["%s_%s-%d%s" % (stem, stamp, i, ext) for i in range(2, 100)]
+    for cand in cands:
+        dest = os.path.join(folder, cand)
+        if os.path.exists(dest):
+            continue
+        os.replace(tmp, dest)
+        try:
+            os.chmod(dest, 0o664)
+        except OSError:
+            pass
+        return cand
+    raise ValueError("too many files with that name")
+
+
+def save_upload_chunk(upload_id, chunk_index, total_chunks, filename, root, rel, reader, content_length, total_size=None):
+    """Stream a single upload chunk in 64 KB blocks to CHUNK_UPLOAD_TMP/<id>.part and atomically publish on final chunk."""
+    uid = _validate_upload_id(upload_id)
+    try:
+        cidx = int(chunk_index)
+        tc = int(total_chunks)
+    except (TypeError, ValueError):
+        raise ValueError("invalid chunk index or total")
+    if tc < 1 or tc > 10000 or cidx < 0 or cidx >= tc:
+        raise ValueError("chunk index out of range")
+    if content_length is None or content_length < 0:
+        raise ValueError("Content-Length required")
+    if content_length > CHUNK_SIZE_MAX:
+        raise ValueError("chunk exceeds max size (16 MiB)")
+    raw_fn = unquote(str(filename or ""))
+    if "\x00" in raw_fn or "/" in raw_fn or "\\" in raw_fn:
+        raise ValueError("invalid filename")
+    clean_fn = safe_name(raw_fn)
+    clean_rel = _safe_rel_path(rel)
+    base, folder = _writable_dir(root, clean_rel)
+    exp_total = None
+    if total_size not in (None, ""):
+        try:
+            exp_total = int(total_size)
+        except (TypeError, ValueError):
+            raise ValueError("invalid X-Total-Size")
+        if exp_total < 0 or exp_total > CHUNK_UPLOAD_MAX:
+            raise ValueError("file exceeds max chunked upload size (500 MiB)")
+    sweep_stale_chunks()
+    part, meta_path = _chunk_paths(uid)
+    lk = _get_chunk_lock(uid)
+    with lk:
+        meta = None
+        if os.path.isfile(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as mf:
+                    meta = json.load(mf)
+            except (OSError, ValueError):
+                meta = None
+        if meta is None:
+            if cidx != 0:
+                raise ValueError("upload session not found; restart from chunk 0")
+            need_bytes = exp_total if exp_total is not None else content_length
+            if shutil.disk_usage(folder).free - need_bytes < MIN_FREE:
+                raise ValueError("not enough free space on the USB drive")
+            meta = {
+                "upload_id": uid, "filename": clean_fn, "root": root, "rel": clean_rel,
+                "total_chunks": tc, "total_size": exp_total, "chunks": {}, "created_at": time.time(),
+            }
+        else:
+            if meta.get("filename") != clean_fn or meta.get("root") != root or meta.get("rel") != clean_rel or int(meta.get("total_chunks", -1)) != tc:
+                raise ValueError("upload metadata mismatch")
+        chunks = meta.get("chunks") or {}
+        key = str(cidx)
+        if cidx == 0:
+            offset = 0
+        elif key in chunks:
+            offset = int(chunks[key]["offset"])
+        else:
+            prev_key = str(cidx - 1)
+            if prev_key not in chunks:
+                raise ValueError("chunks must arrive sequentially (missing chunk %d)" % (cidx - 1))
+            offset = int(chunks[prev_key]["offset"]) + int(chunks[prev_key]["size"])
+        if offset + content_length > CHUNK_UPLOAD_MAX:
+            _cleanup_chunk_files(uid)
+            raise ValueError("file exceeds max chunked upload size (500 MiB)")
+        if shutil.disk_usage(folder).free - content_length < MIN_FREE:
+            raise ValueError("not enough free space on the USB drive")
+        mode = "r+b" if os.path.exists(part) else "wb"
+        written = 0
+        try:
+            with open(part, mode) as pf:
+                pf.seek(offset)
+                left = content_length
+                while left > 0:
+                    buf = reader(min(65536, left))
+                    if not buf:
+                        raise ValueError("upload chunk interrupted")
+                    pf.write(buf)
+                    w = len(buf)
+                    written += w
+                    left -= w
+                pf.flush()
+        except BaseException:
+            if cidx == 0 and key not in chunks:
+                _cleanup_chunk_files(uid)
+            raise
+        if key in chunks and int(chunks[key]["size"]) != written:
+            raise ValueError("retry chunk size mismatch")
+        chunks[key] = {"offset": offset, "size": written}
+        meta["chunks"] = chunks
+        meta["updated_at"] = time.time()
+        total_written = sum(int(v["size"]) for v in chunks.values())
+        meta_tmp = meta_path + ".tmp"
+        with open(meta_tmp, "w", encoding="utf-8") as mf:
+            json.dump(meta, mf)
+        os.replace(meta_tmp, meta_path)
+        try:
+            os.chmod(meta_path, 0o600)
+        except OSError:
+            pass
+        if len(chunks) < tc:
+            return {"ok": True, "done": False, "upload_id": uid, "chunk_index": cidx,
+                    "received_chunks": len(chunks), "total_chunks": tc, "bytes_received": total_written}
+        if exp_total is not None and total_written != exp_total:
+            _cleanup_chunk_files(uid)
+            raise ValueError("upload size mismatch (got %d, expected %d)" % (total_written, exp_total))
+        actual_size = os.path.getsize(part)
+        if actual_size != total_written:
+            with open(part, "r+b") as pf:
+                pf.truncate(total_written)
+        final_name = _commit_replace(part, folder, clean_fn)
+        try:
+            if os.path.exists(meta_path):
+                os.unlink(meta_path)
+        except OSError:
+            pass
+        with _CHUNK_LOCK:
+            _CHUNK_UPLOAD_LOCKS.pop(uid, None)
+        relp = os.path.relpath(os.path.join(folder, final_name), base)
+        return {"ok": True, "done": True, "upload_id": uid, "root": root, "dir": clean_rel,
+                "saved": [{"name": final_name, "path": relp, "size": total_written, "renamed": final_name != clean_fn}]}
 
 
 def make_folder(root, rel, name):
@@ -1231,16 +1520,17 @@ def plan_tools(text):
 
 # ----------------------------------------------------------------------------- deterministic readouts
 
-def temp_status(t):
+def temp_status(t, unit=None):
     if t is None:
         return "unknown"
+    u = (unit or get_temp_unit()).upper()
     if t < 70:
         return "normal"
     if t < 80:
-        return "warm but OK (soft throttle starts around 80°C)"
+        return "warm but OK (soft throttle starts around %s)" % ("176°F / 80°C" if u == "F" else "80°C")
     if t < 85:
         return "HOT: in the soft-throttle range"
-    return "TOO HOT: at the 85°C hard-throttle limit"
+    return "TOO HOT: at the %s hard-throttle limit" % ("185°F / 85°C" if u == "F" else "85°C")
 
 
 def ram_status(avail_gib):
@@ -1284,9 +1574,12 @@ def wants_from_text(text):
     return w or None
 
 
-def vitals_readout(d, want=None):
+def vitals_readout(d, want=None, settings=None):
     t = d["cpu_temp_c"]
-    cpu = "- **CPU temperature:** %s°C, %s (Pi 5: normal under 70°C, soft-throttles ~80°C, hard limit 85°C)" % (t, temp_status(t))
+    u = get_temp_unit(settings)
+    guide = ("Pi 5: normal under 158°F / 70°C, soft-throttles ~176°F / 80°C, hard limit 185°F / 85°C" if u == "F"
+             else "Pi 5: normal under 70°C, soft-throttles ~80°C, hard limit 85°C")
+    cpu = "- **CPU temperature:** %s, %s (%s)" % (fmt_temp(t, u), temp_status(t, u), guide)
     ram = "- **RAM:** %s GiB available of %s GiB (%s used), %s" % (
         d["ram"]["available_gib"], d["ram"]["total_gib"], bar_pct(d["ram"]["percent"]), ram_status(d["ram"]["available_gib"]))
     swap = "- **Swap:** %s of %s GiB used" % (d["swap"]["used_gib"], d["swap"]["total_gib"])
@@ -1324,14 +1617,15 @@ def vitals_readout(d, want=None):
     return "\n".join(lines)
 
 
-def compact_kv(r):
+def compact_kv(r, settings=None):
     """Short key: value live data for the model (no markdown, no URLs) to keep prompts small."""
     n, d = r["name"], r.get("data")
     if not r["ok"]:
         return "%s: FAILED (%s)" % (n, r.get("error") or "blocked")
     if n == "get_pi_vitals":
+        u = get_temp_unit(settings)
         return "\n".join([
-            "cpu_temperature: %s°C (%s)" % (d["cpu_temp_c"], temp_status(d["cpu_temp_c"])),
+            "cpu_temperature: %s (%s)" % (fmt_temp(d["cpu_temp_c"], u), temp_status(d["cpu_temp_c"], u)),
             "throttled_flag: " + throttle_text(d["throttled"]),
             "cpu_busy: %s%%, load_avg: %s on %s cores" % (d["cpu_percent"], " / ".join(str(x) for x in d["load_avg"]), d.get("cores") or 4),
             "ram_available: %s GiB of %s GiB (%s used, %s)" % (d["ram"]["available_gib"], d["ram"]["total_gib"],
@@ -1363,14 +1657,14 @@ def bar_pct(p):
     return "?" if p is None else ("%.1f%%" % p if p < 10 else "%.0f%%" % p)
 
 
-def summarize(r):
+def summarize(r, settings=None):
     n, d = r["name"], r.get("data")
     if not r["ok"]:
         if r.get("blocked"):
             return "**%s** is turned off in Settings -> Tool Permissions, so I didn't run it." % n.replace("_", " ")
         return "I tried **%s** but it failed: %s" % (n.replace("_", " "), r.get("error"))
     if n == "get_pi_vitals":
-        return vitals_readout(d)
+        return vitals_readout(d, settings=settings)
     if n == "get_apps":
         rows = []
         for a in d["apps"]:
@@ -2313,6 +2607,8 @@ AGENT_TOOLS = [
         {"title": {"type": "string"}, "content": {"type": "string"}, "tags": {"type": "string", "description": "comma separated"}}, ["title", "content"]),
     _fn("memory_save", "Save a lasting personal fact or preference about __OWNER__ (only when he shares one or asks you to remember it).",
         {"content": {"type": "string"}}, ["content"]),
+    _fn("search_past_chats", "Search __OWNER__'s earlier Gabriel chat messages (never NSFW chats) to recall something discussed previously.",
+        {"query": {"type": "string", "description": "keywords or phrase to look for in past chats"}}, ["query"]),
     _fn("routines", "__OWNER__'s scheduled routines (health check, KB re-index, study quiz, lore sync): list them with last results, or run one now when he asks.",
         {"action": {"type": "string", "enum": ["list", "run"], "description": "list (default) or run"},
          "name": {"type": "string", "description": "routine name to run, e.g. Morning Pi Health"}}, []),
@@ -2348,7 +2644,8 @@ AGENT_PERM = {"search_media": "web_access", "download_media": "web_access", "dow
               "kb_search": "knowledge", "kb_read_doc": "knowledge", "kb_save": "knowledge", "memory_save": "memory_write",
               "routines": "routines", "save_skill": "skills"}
 MAX_TOOL_ROUNDS = 3
-AGENT_HISTORY_TURNS = 2
+AGENT_HISTORY_TURNS = 4
+TURBO_HISTORY_MESSAGES = 28
 RESTART_ASK_RE = re.compile(r"\b(restart|reboot|bounce|relaunch)\b", re.I)
 
 
@@ -2360,7 +2657,7 @@ def _arg(a, *names, default=""):
     return default
 
 
-def run_agent_tool(name, args, settings, user_text):
+def run_agent_tool(name, args, settings, user_text, conversation_id=None):
     args = args if isinstance(args, dict) else {}
     if name not in AGENT_NAMES:
         return {"name": name, "args": args, "ok": False, "error": "unknown tool"}
@@ -2405,6 +2702,18 @@ def run_agent_tool(name, args, settings, user_text):
             data = kb_save(_arg(args, "title"), _arg(args, "content", "text"), _arg(args, "tags"), "learned")
         elif name == "memory_save":
             data = add_memory(str(_arg(args, "content", "fact")))
+        elif name == "search_past_chats":
+            if brain_mode(settings) == "nsfw":
+                raise PermissionError("search_past_chats is disabled in NSFW mode")
+            is_turbo = brain_mode(settings) == "turbo" and turbo_ready(settings)
+            data = search_past_chats(
+                str(_arg(args, "query", "q")),
+                mode_kind="gabriel",
+                exclude_cid=conversation_id,
+                limit=8 if is_turbo else 4,
+                snippet_chars=500 if is_turbo else 180,
+                total_cap=4500 if is_turbo else 900,
+            )
         elif name == "routines":
             data = routines_tool(str(_arg(args, "action", default="list")), str(_arg(args, "name", "routine")), user_text)
         elif name == "search_media":
@@ -2461,13 +2770,13 @@ def routines_tool(action, name, user_text):
     return {"run": submit_routine(best["id"], "chat").result(timeout=1500)}
 
 
-def tool_text_for_model(r):
+def tool_text_for_model(r, settings=None):
     """Compact, exact tool output for the model (keeps the 4K context small)."""
     n, d = r["name"], r.get("data")
     if not r["ok"]:
         return "ERROR: " + str(r.get("error") or "failed")
     if n == "get_vitals":
-        return compact_kv({"name": "get_pi_vitals", "ok": True, "data": d})
+        return compact_kv({"name": "get_pi_vitals", "ok": True, "data": d}, settings)
     if n == "get_apps":
         return compact_kv(r)
     if n == "get_maid_status":
@@ -2503,6 +2812,11 @@ def tool_text_for_model(r):
         return "saved knowledge note #%d: %s" % (d["id"], d["title"])
     if n == "memory_save":
         return "saved memory #%d" % d["id"]
+    if n == "search_past_chats":
+        hits = d.get("results") or []
+        if not hits:
+            return "no matching past chat messages found"
+        return "\n".join("[%s · %s · %s] %s" % (x.get("title") or "Chat", x.get("role"), (x.get("created_at") or "")[:10], x.get("snippet") or "") for x in hits)
     if n == "save_skill":
         return "%s skill '%s' (id %s). Triggers: %s" % ("updated" if d.get("updated") else "saved", d["name"], d["id"], d["triggers"])
     if n == "search_media":
@@ -2545,12 +2859,17 @@ def tool_summary(r):
         return "download #%s %s" % (d.get("id"), d.get("status"))
     if n == "download_status":
         return "%d download(s), %d active" % (len(d.get("jobs") or []), d.get("active") or 0)
+    if n == "search_past_chats":
+        return "%d match(es)" % len((d or {}).get("results") or [])
     return "live data"
 
 
 def build_agent_system(settings, mode=None):
     mode = mode or brain_mode(settings)
     base, extra = mode_persona(settings, mode)
+    if mode != "nsfw" and get_temp_unit(settings) == "F":
+        base = base.replace("under 70°C is normal, soft throttle ~80°C, hard limit 85°C",
+                            "under 158°F (70°C) is normal, soft throttle ~176°F (80°C), hard limit 185°F (85°C)")
     parts = [base]
     if extra:
         parts.append(OWNER + ("'s custom instructions for this mode:\n" if mode == "nsfw" else "'s custom instructions:\n") + extra)
@@ -2711,18 +3030,26 @@ def _hist_user_text(m):
     return txt
 
 
-def agent_context(exclude_id, conversation_id=None):
-    rows = [m for m in history(AGENT_HISTORY_TURNS * 2 + 6, conversation_id) if m["id"] != exclude_id]
+def agent_context(exclude_id, conversation_id=None, turbo=False):
+    max_msgs = TURBO_HISTORY_MESSAGES if turbo else AGENT_HISTORY_TURNS * 2
+    u_cap = 2000 if turbo else 600
+    a_cap = 2400 if turbo else 500
+    tool_cap = 1400 if turbo else 280
+    total_cap = 24000 if turbo else 3800
+    rows = [m for m in history(max_msgs + 8, conversation_id) if m["id"] != exclude_id]
     pairs = []
     for i, m in enumerate(rows):
         if m["role"] == "assistant" and i > 0 and rows[i - 1]["role"] == "user" and m["content"].strip():
-            pairs.append({"role": "user", "content": _hist_user_text(rows[i - 1])[:700]})
-            content = m["content"][:600]
+            pairs.append({"role": "user", "content": _hist_user_text(rows[i - 1])[:u_cap]})
+            content = m["content"][:a_cap]
             if m.get("tools_used"):
                 names = ", ".join(sorted({t.get("name", "") for t in m["tools_used"]}))
-                content = content[:300] + "\n[that reply used live tools (%s); its live values are now stale]" % names
+                content = content[:tool_cap] + "\n[that reply used live tools (%s); its live values are now stale]" % names
             pairs.append({"role": "assistant", "content": content})
-    return pairs[-AGENT_HISTORY_TURNS * 2:]
+    out = pairs[-max_msgs:]
+    while len(out) > 2 and sum(len(x["content"]) for x in out) > total_cap:
+        out = out[2:]
+    return out
 
 
 def respond(text, conversation_id=None, attachments=None):
@@ -2767,9 +3094,9 @@ def respond(text, conversation_id=None, attachments=None):
                                           "usb": ("get_pi_vitals", {}), "maid": ("get_maid_bot_status", {})}[quick]
             yield {"type": "tool_start", "name": name, "args": args}
             r = dispatch(name, args, settings)
-            r["summary"] = summarize(r)
+            r["summary"] = summarize(r, settings)
             if quick == "usb" and r["ok"]:
-                r["summary"] = vitals_readout(r["data"], {"usb"})
+                r["summary"] = vitals_readout(r["data"], {"usb"}, settings)
             results.append(r)
             yield {"type": "tool", "result": r}
             answer = r["summary"]
@@ -2781,7 +3108,7 @@ def respond(text, conversation_id=None, attachments=None):
             if engine == "turbo":
                 sysmsg += ("\n\nRight now you are thinking with a cloud model (%s) through the optional Turbo Brain; "
                            "your tools still run live on %s." % (settings["turbo_model"], DEVICE))
-            msgs = [{"role": "system", "content": sysmsg}] + agent_context(user_id, cid)
+            msgs = [{"role": "system", "content": sysmsg}] + agent_context(user_id, cid, turbo=(engine == "turbo"))
             # NSFW: tools only when the owner asks about their notes/lore (small models otherwise "search" instead of writing)
             turn_tools, extra, ctx = ((nsfw_tools() if KB_HINT_RE.search(text) else []) if mode == "nsfw" else turn_toolset(text, turbo=engine == "turbo")), [], None
             skill = match_skill(text) if mode != "nsfw" else None
@@ -2791,9 +3118,10 @@ def respond(text, conversation_id=None, attachments=None):
                        "matched": skill["matched"], "ms": skill["ms"], "text": "Using skill: " + skill["name"]}
             if engine == "turbo" and mode != "nsfw":
                 msgs[0]["content"] += TURBO_KB_PROMPT
-            if settings.get("auto_context", True) and not SKILL_TEACH_RE.search(text) and not doc_block:
+            # v2.4.0: NEVER auto-inject KB snippets in NSFW mode (only explicit kb_search when user asks about notes/lore)
+            if mode != "nsfw" and settings.get("auto_context", True) and not SKILL_TEACH_RE.search(text) and not doc_block:
                 # teaching turns and turns with attached documents need no extra notes
-                ctx = build_auto_context(text, with_memories=mode != "nsfw", wide=engine == "turbo")
+                ctx = build_auto_context(text, with_memories=True, wide=engine == "turbo")
                 if ctx and ctx["block"]:
                     extra.append(ctx["block"])
                     names = [d["title"] for d in ctx["docs"]] + (["%d memor%s" % (len(ctx["memories"]), "y" if len(ctx["memories"]) == 1 else "ies")] if ctx["memories"] else [])
@@ -2914,11 +3242,11 @@ def respond(text, conversation_id=None, attachments=None):
                     if mode == "nsfw" and name != "kb_search":
                         r = {"name": name, "args": args, "ok": False, "error": "NSFW mode can only search the knowledge base"}
                     else:
-                        r = run_agent_tool(name, args, settings, text)
+                        r = run_agent_tool(name, args, settings, text, conversation_id=cid)
                     r["short"] = tool_summary(r)
                     results.append(r)
                     yield {"type": "tool", "result": r, "round": rounds}
-                    ttxt = tool_text_for_model(r)
+                    ttxt = tool_text_for_model(r, settings)
                     if engine == "local" and isinstance(r.get("data"), dict) and r["data"].get("wide"):
                         ttxt = ttxt[:1500]
                     msgs.append({"role": "tool", "tool_name": name, "content": ttxt})
@@ -3008,7 +3336,7 @@ def health():
     return {"ok": db_ok and o["reachable"], "version": VERSION, "db": db_ok, "ollama": o,
             "model": s["model"], "engine": engine_info(s), "brain_mode": brain_mode(s), "nsfw_model": s.get("nsfw_model"),
             "mode_label": BRAIN_MODES[brain_mode(s)], "knowledge": kb,
-            "scheduler": {"last_tick": SCHED_STATE["last_tick"]}, "skills": skills_count(), "auto_context": bool(s.get("auto_context", True))}
+            "scheduler": {"last_tick": SCHED_STATE["last_tick"]}, "skills": skills_count(), "auto_context": bool(s.get("auto_context", True)), "temp_unit": get_temp_unit(s)}
 
 
 def export_all():
@@ -3464,7 +3792,8 @@ def routine_system_health(r):
     warn = []
     t = v.get("cpu_temp_c")
     if t is not None and t >= 75:
-        warn.append("CPU hot (%.0f°C)" % t)
+        u = get_temp_unit()
+        warn.append("CPU hot (%s)" % (("%.0f°F" % c_to_f(t)) if u == "F" else ("%.0f°C" % t)))
     if v.get("throttled") not in (None, "0x0"):
         warn.append("throttle flag %s" % v["throttled"])
     if (v.get("ram") or {}).get("available_gib", 99) < 0.7:
@@ -3980,51 +4309,78 @@ def _ctx_snippet(content, pats, cap):
     return out or b[:cap]
 
 
+CTX_GENERIC_KB_STOP = set(
+    "shut shutdown down last reboot restart power off on check test run start stop internet connection network speed ping "
+    "wifi ethernet status switch change turn set save saved system server drive file files app apps error issue problem "
+    "broken fix work working time date when where why what how use using show find list open close reset update install "
+    "thing stuff please can cannot cant pi blackpi2 gabriel phone iphone mode nsfw turbo default fahrenheit celsius temp "
+    "temperature vitals ram cpu swap memory storage usb sd docker container containers tailscale".split()
+)
+SYSTEM_CHAT_RE = re.compile(
+    r"\b(last\s+shut\s*down|shut\s*down|reboot(?:ed)?|restart(?:ed)?|uptime|internet\s+connection|speed\s*test|ping\b|"
+    r"wi-?fi|ethernet|docker|containers?|tailscale|immich|jellyfin|vaultwarden|home\s*assistant|adguard|maid\s*bot|"
+    r"sd\s*card|usb\s*drive|cpu\s*temp|fahrenheit|celsius|pi\s*vitals|ram\s+usage|free\s+space)\b", re.I
+)
+
+
 def build_auto_context(text, with_memories=True, wide=False):
-    """Top <=2 strong knowledge hits + <=2 memories not already in the system prompt, as one block <= AUTO_CTX_CAP chars."""
+    """v2.4.0: strict KB auto-injection (never on generic/system questions unless notes/lore/story intent is clear)."""
     t0 = time.perf_counter()
     terms = ctx_terms(text)
     if not terms:
         return None
     pats = {t: _term_re(t) for t in terms}
-    fq_terms = []
-    for t in terms:
-        for w in re.findall(r"\w+", t):
-            q = '"%s"' % w + ("*" if re.fullmatch(r"[a-z]{4,}", w) else "")
-            if q not in fq_terms:
-                fq_terms.append(q)
-    need = min(len(terms), 2 if len(terms) <= 3 else 3)
-    cands = []
-    with db() as c:
-        n_docs = c.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0] or 1
-        df = {}
-        for t in terms:   # document frequency: a term found in many docs (often long lore prose) is too generic to anchor a hit
-            q = " ".join('"%s"' % w + ("*" if re.fullmatch(r"[a-z]{4,}", w) else "") for w in re.findall(r"\w+", t))
-            try:
-                df[t] = c.execute("SELECT COUNT(*) FROM knowledge_fts WHERE knowledge_fts MATCH ?", (q,)).fetchone()[0]
-            except sqlite3.Error:
-                df[t] = n_docs
-        specific = {t for t in terms if df[t] <= max(2, n_docs // 5)}
-        rows = c.execute("SELECT k.id, k.title, k.content, bm25(knowledge_fts, 5.0, 3.0, 1.0) AS score FROM knowledge_fts "
-                         "JOIN knowledge k ON k.id = knowledge_fts.rowid WHERE knowledge_fts MATCH ? ORDER BY score LIMIT 6",
-                         (" OR ".join(fq_terms[:12]),)).fetchall()
-        crows = c.execute("SELECT k.id, k.title, ch.content, ch.part, ch.parts, bm25(knowledge_chunks_fts) AS score "
-                          "FROM knowledge_chunks_fts JOIN knowledge_chunks ch ON ch.id = knowledge_chunks_fts.rowid "
-                          "JOIN knowledge k ON k.id = ch.kid WHERE knowledge_chunks_fts MATCH ? ORDER BY score LIMIT 6",
-                          (" OR ".join(fq_terms[:12]),)).fetchall()
-        rows = _kb_merge(rows, crows)[:6]
-    for r in rows:
-        in_title = {t for t, p in pats.items() if p.search(r["title"])}
-        hits = in_title | {t for t, p in pats.items() if t not in in_title and p.search(r["content"])}
-        if not (hits & specific or in_title):
-            continue                      # only generic words matched: not a real hit
-        if len(hits) < need and not (in_title and len(hits) >= min(2, len(terms))):
-            continue
-        if len(terms) == 1 and not in_title:
-            continue                      # one-word messages only pull a note whose title matches
-        cands.append((len(hits) + 0.5 * len(in_title) + len(hits & specific), r["score"], r, hits, bool(in_title & specific)))
-    cands.sort(key=lambda x: (-x[0], x[1]))
-    docs = cands[:1] + [x for x in cands[1:2] if x[0] >= 0.75 * cands[0][0] and x[4]]   # a 2nd note needs a specific title match
+    kb_intent = bool(KB_HINT_RE.search(text or "") or KB_STORY_RE.search(text or ""))
+    is_sys_q = bool(SYSTEM_CHAT_RE.search(text or ""))
+    kb_terms = [t for t in terms if t not in CTX_GENERIC_KB_STOP] if not kb_intent else list(terms)
+    docs = []
+    if (not is_sys_q or kb_intent) and kb_terms:
+        fq_terms = []
+        for t in kb_terms:
+            for w in re.findall(r"\w+", t):
+                q = '"%s"' % w + ("*" if re.fullmatch(r"[a-z]{4,}", w) else "")
+                if q not in fq_terms:
+                    fq_terms.append(q)
+        cands = []
+        with db() as c:
+            n_docs = c.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0] or 1
+            df = {}
+            for t in kb_terms:
+                q = " ".join('"%s"' % w + ("*" if re.fullmatch(r"[a-z]{4,}", w) else "") for w in re.findall(r"\w+", t))
+                try:
+                    df[t] = c.execute("SELECT COUNT(*) FROM knowledge_fts WHERE knowledge_fts MATCH ?", (q,)).fetchone()[0]
+                except sqlite3.Error:
+                    df[t] = n_docs
+            max_df = max(2, n_docs // 5) if kb_intent else max(2, n_docs // 10)
+            specific = {t for t in kb_terms if df[t] <= max_df}
+            rows = c.execute("SELECT k.id, k.title, k.content, bm25(knowledge_fts, 5.0, 3.0, 1.0) AS score FROM knowledge_fts "
+                             "JOIN knowledge k ON k.id = knowledge_fts.rowid WHERE knowledge_fts MATCH ? ORDER BY score LIMIT 6",
+                             (" OR ".join(fq_terms[:12]),)).fetchall()
+            crows = c.execute("SELECT k.id, k.title, ch.content, ch.part, ch.parts, bm25(knowledge_chunks_fts) AS score "
+                              "FROM knowledge_chunks_fts JOIN knowledge_chunks ch ON ch.id = knowledge_chunks_fts.rowid "
+                              "JOIN knowledge k ON k.id = ch.kid WHERE knowledge_chunks_fts MATCH ? ORDER BY score LIMIT 6",
+                              (" OR ".join(fq_terms[:12]),)).fetchall()
+            rows = _kb_merge(rows, crows)[:6]
+        for r in rows:
+            in_title = {t for t in kb_terms if pats[t].search(r["title"])}
+            hits = in_title | {t for t in kb_terms if t not in in_title and pats[t].search(r["content"])}
+            spec_hits = hits & specific
+            spec_title = in_title & specific
+            if not (spec_hits or (kb_intent and in_title)):
+                continue
+            if kb_intent:
+                need = min(len(kb_terms), 2 if len(kb_terms) <= 3 else 3)
+                if len(hits) < need and not (in_title and len(hits) >= min(2, len(kb_terms))):
+                    continue
+            else:
+                title_cov = (len(spec_title) / float(len(specific))) if specific else 0.0
+                if not (len(spec_hits) >= 2 or (spec_title and title_cov >= 0.6)):
+                    continue
+                if len(kb_terms) == 1 and not spec_title:
+                    continue
+            cands.append((len(hits) + 0.5 * len(in_title) + len(spec_hits), r["score"], r, hits, bool(spec_title)))
+        cands.sort(key=lambda x: (-x[0], x[1]))
+        docs = cands[:1] + [x for x in cands[1:2] if x[0] >= 0.75 * cands[0][0] and x[4]]
     # memories: the system prompt already carries every memory that fits in 2,500 chars; only add matches it dropped
     mems, shown, used = list_memories_db(), set(), 0
     for m in reversed(mems):
@@ -4183,6 +4539,21 @@ TEXT_DOC_EXT = {".txt", ".md", ".csv", ".json", ".log", ".py", ".js", ".html", "
 DOC_EXT = TEXT_DOC_EXT | {".pdf", ".docx"}
 IMG_MIME = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
 KB_UPLOAD_EXT = {".txt", ".md", ".pdf", ".docx", ".csv", ".json"}
+
+
+def init_v24():
+    """Backfill messages_fts for existing messages and ensure chunk upload temp dir is clean."""
+    with db() as c:
+        c.execute("CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, content='messages', content_rowid='id')")
+        n_msg = c.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        n_fts = c.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
+        if n_msg > 0 and n_fts == 0:
+            c.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+    try:
+        _ensure_chunk_tmp()
+        sweep_stale_chunks()
+    except OSError:
+        pass
 
 
 def init_v23():
@@ -4381,26 +4752,100 @@ def maybe_autotitle(cid, text, attachments=None):
         return t
 
 
-def chat_search(q, limit=40):
-    q = re.sub(r"\s+", " ", str(q or "")).strip()[:200]
+def _make_msg_snippet(content, q, width=160):
+    txt = re.sub(r"\s+", " ", content or "").strip()
+    ql = (q or "").lower()
+    i = txt.lower().find(ql) if ql else -1
+    if i < 0 and ql:
+        for tok in re.findall(r"[a-z0-9]{2,}", ql):
+            pos = txt.lower().find(tok)
+            if pos >= 0:
+                i = pos
+                break
+    lead = min(50, width // 3)
+    start = max(0, i - lead) if i >= 0 else 0
+    snip = ("…" if start else "") + txt[start:start + width] + ("…" if len(txt) > start + width else "")
+    return snip, i < 0
+
+
+def chat_search(q, limit=40, mode=None):
+    """FTS5-backed chat search (with LIKE fallback), optionally filtered by conversation mode (gabriel|nsfw)."""
+    q = re.sub(r"\s+", " ", str(q or "")).strip()[:120]
     if not q:
         return []
-    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    lim = max(1, min(100, int(limit or 40)))
+    mode_filter = mode if mode in ("gabriel", "nsfw") else None
+    rows = []
+    fq = fts_query(q)
     with db() as c:
-        rows = c.execute(
-            "SELECT m.id AS message_id, m.role, m.content, m.created_at, v.id AS conversation_id, v.title "
-            "FROM messages m JOIN conversations v ON v.id=m.conversation_id "
-            "WHERE m.content LIKE ? ESCAPE '\\' OR v.title LIKE ? ESCAPE '\\' ORDER BY m.id DESC LIMIT ?",
-            (like, like, max(1, min(100, int(limit or 40))))).fetchall()
+        if fq:
+            try:
+                if mode_filter:
+                    rows = c.execute(
+                        "SELECT m.id AS message_id, m.role, m.content, m.created_at, v.id AS conversation_id, v.title, COALESCE(v.mode,'gabriel') AS mode "
+                        "FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid JOIN conversations v ON v.id=m.conversation_id "
+                        "WHERE messages_fts MATCH ? AND COALESCE(v.mode,'gabriel')=? ORDER BY bm25(messages_fts), m.id DESC LIMIT ?",
+                        (fq, mode_filter, lim)).fetchall()
+                else:
+                    rows = c.execute(
+                        "SELECT m.id AS message_id, m.role, m.content, m.created_at, v.id AS conversation_id, v.title, COALESCE(v.mode,'gabriel') AS mode "
+                        "FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid JOIN conversations v ON v.id=m.conversation_id "
+                        "WHERE messages_fts MATCH ? ORDER BY bm25(messages_fts), m.id DESC LIMIT ?",
+                        (fq, lim)).fetchall()
+            except sqlite3.Error:
+                rows = []
+        seen_ids = {r["message_id"] for r in rows}
+        if len(rows) < lim:
+            like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            if mode_filter:
+                more = c.execute(
+                    "SELECT m.id AS message_id, m.role, m.content, m.created_at, v.id AS conversation_id, v.title, COALESCE(v.mode,'gabriel') AS mode "
+                    "FROM messages m JOIN conversations v ON v.id=m.conversation_id "
+                    "WHERE COALESCE(v.mode,'gabriel')=? AND (m.content LIKE ? ESCAPE '\\' OR v.title LIKE ? ESCAPE '\\') ORDER BY m.id DESC LIMIT ?",
+                    (mode_filter, like, like, lim)).fetchall()
+            else:
+                more = c.execute(
+                    "SELECT m.id AS message_id, m.role, m.content, m.created_at, v.id AS conversation_id, v.title, COALESCE(v.mode,'gabriel') AS mode "
+                    "FROM messages m JOIN conversations v ON v.id=m.conversation_id "
+                    "WHERE m.content LIKE ? ESCAPE '\\' OR v.title LIKE ? ESCAPE '\\' ORDER BY m.id DESC LIMIT ?",
+                    (like, like, lim)).fetchall()
+            for r in more:
+                if r["message_id"] not in seen_ids:
+                    rows.append(r)
+                    seen_ids.add(r["message_id"])
+                    if len(rows) >= lim:
+                        break
     out = []
     for r in rows:
-        txt = re.sub(r"\s+", " ", r["content"] or "").strip()
-        i = txt.lower().find(q.lower())
-        start = max(0, i - 50) if i >= 0 else 0
-        snip = ("…" if start else "") + txt[start:start + 160] + ("…" if len(txt) > start + 160 else "")
-        out.append({"conversation_id": r["conversation_id"], "title": r["title"], "message_id": r["message_id"],
-                    "role": r["role"], "snippet": snip, "created_at": r["created_at"], "title_match": i < 0})
+        snip, tmatch = _make_msg_snippet(r["content"], q, 160)
+        out.append({"conversation_id": r["conversation_id"], "title": r["title"], "mode": r["mode"], "message_id": r["message_id"],
+                    "role": r["role"], "snippet": snip, "created_at": r["created_at"], "title_match": tmatch})
     return out
+
+
+def search_past_chats(query, mode_kind="gabriel", exclude_cid=None, limit=4, snippet_chars=180, total_cap=900):
+    """Mode-isolated past-chat FTS5 search for agent recall (Gabriel never sees NSFW chats)."""
+    if mode_kind not in ("gabriel", "nsfw"):
+        mode_kind = "gabriel"
+    q = re.sub(r"\s+", " ", str(query or "")).strip()[:160]
+    if not q:
+        return {"query": q, "results": [], "mode": mode_kind}
+    raw = chat_search(q, limit=max(10, limit * 3), mode=mode_kind)
+    results, used = [], 0
+    for r in raw:
+        if r.get("mode") != mode_kind:
+            continue
+        snip = r["snippet"]
+        if len(snip) > snippet_chars:
+            snip = snip[:snippet_chars - 1].rstrip() + "…"
+        if used + len(snip) > total_cap and results:
+            break
+        results.append({"conversation_id": r["conversation_id"], "title": r["title"], "role": r["role"],
+                        "created_at": r["created_at"], "snippet": snip})
+        used += len(snip)
+        if len(results) >= limit:
+            break
+    return {"query": q, "mode": mode_kind, "results": results, "chars": used}
 
 
 # ---- uploads & text extraction
@@ -4818,7 +5263,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/conversations":
                     return self._json({"conversations": conversations_list(), "current": latest_conversation_id()})
                 if p == "/api/chat/search":
-                    return self._json({"results": chat_search(q.get("q", [""])[0], q.get("limit", ["40"])[0])})
+                    return self._json({"results": chat_search(q.get("q", [""])[0], q.get("limit", ["40"])[0], q.get("mode", [None])[0])})
                 m = re.match(r"^/api/uploads/([0-9a-f]{32})$", p)
                 if m:
                     return self._serve_upload(m.group(1))
@@ -4860,6 +5305,8 @@ class Handler(BaseHTTPRequestHandler):
                 if m:
                     return self._json({"skill": skill_get(m.group(1))})
                 if p == "/api/context":
+                    if (q.get("mode", [""])[0] or "").lower() == "nsfw":
+                        return self._json({"block": "", "docs": [], "memories": 0, "ms": 0, "terms": []})
                     cx = build_auto_context(q.get("q", [""])[0]) or {"block": "", "docs": [], "memories": [], "ms": 0, "terms": []}
                     return self._json({"block": cx["block"], "docs": [d["title"] for d in cx["docs"]],
                                        "memories": len(cx["memories"]), "ms": cx["ms"], "terms": cx.get("terms", [])})
@@ -4871,6 +5318,10 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST":
                 if p == "/api/files/upload":
                     return self._upload(q)
+                if p == "/api/upload/chunk":
+                    return self._upload_chunk()
+                if p == "/api/upload/abort":
+                    return self._upload_abort()
                 if p == "/api/files/mkdir":
                     b = self._body()
                     return self._json(make_folder(b.get("root", ""), b.get("path", ""), b.get("name", "")), 201)
@@ -5033,6 +5484,41 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             return self._json({"error": str(e)[:300]}, 500)
 
+    def _upload_chunk(self):
+        try:
+            self.connection.settimeout(60)
+        except OSError:
+            pass
+        h = self.headers
+        uid = h.get("X-Upload-Id") or ""
+        cidx = h.get("X-Chunk-Index")
+        tc = h.get("X-Total-Chunks")
+        fn = h.get("X-Filename") or h.get("X-File-Name") or ""
+        root = (h.get("X-Upload-Root") or "usb-files").strip()
+        rel = h.get("X-Upload-Path") or ""
+        tsize = h.get("X-Total-Size")
+        try:
+            clen = int(h.get("Content-Length"))
+        except (TypeError, ValueError):
+            clen = None
+        res = save_upload_chunk(uid, cidx, tc, fn, root, rel, self.rfile.read, clen, total_size=tsize)
+        if res.get("done"):
+            s0 = res["saved"][0]
+            print("chunk-upload | %s/%s | %s (%d B)" % (root, res["dir"], s0["name"], s0["size"]), flush=True)
+        return self._json(res, 201 if res.get("done") else 200)
+
+    def _upload_abort(self):
+        uid = (self.headers.get("X-Upload-Id") or "").strip()
+        if not uid:
+            try:
+                b = self._body()
+                uid = str(b.get("upload_id") or "").strip()
+            except ValueError:
+                uid = ""
+        uid = _validate_upload_id(uid)
+        cleaned = _cleanup_chunk_files(uid)
+        return self._json({"ok": True, "upload_id": uid, "cleaned": cleaned})
+
     def _upload(self, q):
         root = q.get("root", ["usb-files"])[0]
         rel = q.get("path", [""])[0]
@@ -5172,6 +5658,7 @@ def main():
     init_v21()
     init_v22()
     init_v23()
+    init_v24()
     db_maintain()
     match_skill("warm up the skills router")   # compile trigger patterns before the first chat
     srv = ThreadingHTTPServer((HOST, PORT), Handler)

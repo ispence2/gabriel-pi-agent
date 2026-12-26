@@ -15,24 +15,46 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
 <meta name="application-name" content="Gabriel">
-<link rel="stylesheet" href="/app.css?v=2.3.9">
+<link rel="stylesheet" href="/app.css?v=2.4.0">
 <title>Gabriel</title>
 </head>
 <body>
 <div class="edge-strip" aria-hidden="true"></div>
 <div id="app">
+  <div class="drawer-backdrop hidden" id="drawerBackdrop" aria-hidden="true"></div>
+  <aside class="drawer" id="drawer" aria-label="Navigation menu">
+    <div class="drawer-head">
+      <div class="drawer-brand"><img src="/icon-192.png" alt=""><span>Gabriel</span><small class="ver-pill">v2.4.0</small></div>
+      <button type="button" class="icon-btn drawer-close" id="drawerClose" aria-label="Close menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <button type="button" class="drawer-new" id="drawerNewChat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New Chat</span></button>
+    <nav class="drawer-nav" aria-label="Sections">
+      <button type="button" class="drawer-item active" data-tab="chat" data-accent="chats" aria-current="page"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><span>Chats</span></button>
+      <button type="button" class="drawer-item" data-tab="files" data-accent="files"><svg viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10V19H3z"/></svg><span>Files</span></button>
+      <button type="button" class="drawer-item" data-tab="schedule" data-accent="schedule"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg><span>Schedule</span></button>
+      <button type="button" class="drawer-item" data-tab="system" data-accent="system"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>System</span></button>
+      <button type="button" class="drawer-item" data-tab="memory" data-accent="memory"><svg viewBox="0 0 24 24"><path d="M12 5a3 3 0 1 0-5.9.8A4 4 0 0 0 4 13a4 4 0 0 0 3 5.8A3 3 0 0 0 12 19Z"/><path d="M12 5a3 3 0 1 1 5.9.8A4 4 0 0 1 20 13a4 4 0 0 1-3 5.8A3 3 0 0 1 12 19Z"/><path d="M12 5v14"/></svg><span>Memory</span></button>
+      <button type="button" class="drawer-item" data-tab="settings" data-accent="settings"><svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg><span>Settings</span></button>
+    </nav>
+    <div class="drawer-divider"></div>
+    <div class="drawer-chats-head"><span>Recent Chats</span><span class="muted small" id="drawerThreadsSub"></span></div>
+    <div class="drawer-search-wrap"><div class="search drawer-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="drawerChatSearch" type="search" placeholder="Search chats…" autocomplete="off"></div></div>
+    <div class="drawer-threads" id="drawerThreads" aria-label="Chat history"></div>
+  </aside>
+
+  <div class="app-main" id="appMain">
   <header class="topbar">
     <div class="brand">
-      <img class="avatar" src="/icon-192.png" alt="">
+      <button type="button" class="icon-btn" id="drawerBtn" aria-label="Open menu" aria-expanded="false" aria-controls="drawer"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <div class="brand-text">
         <div class="title" id="viewTitle">Gabriel</div>
-        <div class="sub"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span><button class="engine-pill hidden" id="enginePill" aria-label="Brain mode" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu"></button></div>
+        <div class="sub"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span></div>
       </div>
     </div>
     <div class="top-actions">
-      <button class="icon-btn" id="newChatBtn" aria-label="Chats" title="Chats"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
-      <button class="icon-btn hidden" id="refreshBtn" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
-      <button class="icon-btn" id="settingsBtn" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg><span class="rail-label">Settings</span></button>
+      <button type="button" class="engine-pill hidden" id="enginePill" aria-label="Brain mode" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu"></button>
+      <button type="button" class="icon-btn hidden" id="refreshBtn" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+      <button type="button" class="icon-btn" id="newChatBtn" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
     </div>
   </header>
   <div class="mode-menu hidden" id="modeMenu" role="menu" aria-label="Brain mode">
@@ -71,7 +93,7 @@
         <form class="composer" id="composer" autocomplete="off">
           <button type="button" class="attach-btn" id="attachBtn" aria-label="Attach photo or file" title="Attach photo or file"><svg viewBox="0 0 24 24"><path d="m21 12.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2"/></svg></button>
           <input type="file" id="chatFileInput" multiple hidden accept="image/*,.txt,.md,.pdf,.docx,.csv,.json,.log,.py,.js,.html,.css,.sh">
-          <textarea id="input" rows="1" placeholder="Message Gabriel" enterkeyhint="send"></textarea>
+          <textarea id="input" rows="1" placeholder="Message Gabriel"></textarea>
           <button type="submit" class="send" id="sendBtn" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
         </form>
       </div>
@@ -81,7 +103,7 @@
     <section class="view scroll" id="view-files">
       <div class="hub-top"><div class="seg seg2" id="filesSeg"><button data-sub="browse" class="on">Browse</button><button data-sub="maid">Maid Bot</button></div></div>
       <div class="pad">
-          <div class="upload-progress hidden" id="uploadProg"><div class="meter-top"><b id="upName"></b><span id="upPct"></span></div><div class="track"><div class="fill" id="upFill"></div></div></div>
+          <div class="upload-progress hidden" id="uploadProg"><div class="meter-top"><b id="upName"></b><span class="up-right"><span id="upPct"></span><button type="button" class="btn small ghost up-cancel" id="upCancelBtn" aria-label="Cancel upload">Cancel</button></span></div><div class="track"><div class="fill" id="upFill"></div></div></div>
           <div class="maid-live hidden" id="maidLive" role="status" aria-live="polite"><span class="ml-dot" aria-hidden="true"></span><div class="ml-main"><div class="ml-l" id="maidLiveL"></div><div class="ml-s" id="maidLiveS"></div></div></div>
           <div class="maid-live dl-live hidden" id="dlLive" role="status" aria-live="polite"><span class="ml-dot" aria-hidden="true"></span><div class="ml-main"><div class="ml-l" id="dlLiveL"></div><div class="ml-s" id="dlLiveS"></div><div class="dl-track"><div class="dl-fill" id="dlFill"></div></div></div></div>
         <div id="files-browse">
@@ -103,6 +125,24 @@
           <div class="section-h"><span>Recently sorted</span></div>
           <div class="card list" id="maidCard"></div>
           <div class="foot-note">Sorter drops files into Downloads, the universal hopper: anything there (from Sorter, FileZilla, or ~/Downloads) gets sorted by Maid Bot automatically. Use Manual Upload in Browse to pick the folder yourself. Inbox and Taildrop are still watched in the background.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCHEDULE: placeholder shell ready for Phase 1B Work Schedule OCR -->
+    <section class="view scroll" id="view-schedule">
+      <div class="pad">
+        <div class="section-h"><span>Work Schedule</span><span class="phase-badge">Phase 1B</span></div>
+        <div class="card sched-shell">
+          <div class="sched-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/><path d="M8 14h3M8 17h6"/></svg></div>
+          <h2>Work Schedule OCR</h2>
+          <p>Snap or upload a photo of your weekly schedule here. Gemini Vision will extract your shifts into clean, editable day cards stored right in <code>gabriel.db</code>.</p>
+          <div class="sched-steps">
+            <div><span class="dot ok"></span><span>Multi-employee row filter (extracts your shifts only)</span></div>
+            <div><span class="dot ok"></span><span>Structured JSON output with confidence warnings</span></div>
+            <div><span class="dot ok"></span><span>Tap-to-edit times &amp; nightly backup coverage</span></div>
+          </div>
+          <div class="muted small">Ready for Phase 1B rollout.</div>
         </div>
       </div>
     </section>
@@ -250,7 +290,8 @@
             <div class="row-top"><span class="row-l">Max response tokens</span><span class="val" id="predVal"></span></div>
             <input type="range" id="setPredict" min="64" max="1024" step="32">
           </div>
-          <label class="row"><div class="row-main"><div class="row-l">Auto-Context Pre-Fetch</div><div class="row-sub">Adds matching notes to each chat (~10 ms)</div></div><span class="switch"><input type="checkbox" id="autoCtx"><span></span></span></label>
+          <label class="row"><div class="row-main"><div class="row-l">Auto-Context Pre-Fetch</div><div class="row-sub">Only injects strong matching notes (off in NSFW)</div></div><span class="switch"><input type="checkbox" id="autoCtx"><span></span></span></label>
+          <div class="row"><div class="row-main"><div class="row-l">Temperature unit</div><div class="row-sub">Used in Pi Vitals &amp; System tiles</div></div><div class="seg seg2 temp-seg" id="setTempUnit" role="group" aria-label="Temperature unit"><button type="button" data-v="F">°F</button><button type="button" data-v="C">°C</button></div></div>
           <div class="row"><span class="row-l">Warm model</span><button class="btn small" id="warmBtn">Warm now</button></div>
           <div class="row col"><span class="row-l">Ollama runtime</span><div class="kv-wrap" id="runtimeKv"></div></div>
         </div>
@@ -316,20 +357,14 @@
 </div>
 </div>
 
-        <div class="foot-note" id="aboutNote">Gabriel v2.3.9 runs on the Pi.</div>
+        <div class="foot-note" id="aboutNote">Gabriel v2.4.0 runs on the Pi.</div>
         <div class="foot-note" id="displayNote"></div>
       </div>
     </section>
   </main>
 
-  <nav class="tabbar" id="tabbar" aria-label="Main">
-    <div class="rail-brand" aria-hidden="true"><img src="/icon-192.png" alt=""><span>Gabriel</span></div>
-    <button class="tab active" data-tab="chat" aria-current="page"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><span>Chat</span></button>
-    <button class="tab" data-tab="files"><svg viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10V19H3z"/></svg><span>Files</span></button>
-    <button class="tab" data-tab="system"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>System</span></button>
-    <button class="tab" data-tab="memory"><svg viewBox="0 0 24 24"><path d="M12 5a3 3 0 1 0-5.9.8A4 4 0 0 0 4 13a4 4 0 0 0 3 5.8A3 3 0 0 0 12 19Z"/><path d="M12 5a3 3 0 1 1 5.9.8A4 4 0 0 1 20 13a4 4 0 0 1-3 5.8A3 3 0 0 1 12 19Z"/><path d="M12 5v14"/></svg><span>Memory</span></button>
-  </nav>
-</div>
+  </div><!-- /#appMain -->
+</div><!-- /#app -->
 
 <div class="sheet-backdrop hidden" id="sheetBackdrop" aria-hidden="true"></div>
 <div class="sheet hidden" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" tabindex="-1">
@@ -364,9 +399,16 @@
   </div>
   <input type="file" id="mupInput" multiple hidden>
 </div>
+<div class="sheet-backdrop hidden" id="fpBackdrop" aria-hidden="true"></div>
+<div class="sheet fp hidden" id="fpSheet" role="dialog" aria-modal="true" aria-labelledby="fpTitle" tabindex="-1">
+  <div class="grabber"></div>
+  <div class="sheet-h"><div class="fp-head"><div class="sheet-title" id="fpTitle"></div><div class="muted small" id="fpSub"></div></div>
+    <div class="gap-row"><button type="button" class="btn small ghost" id="fpCopyPath">Copy path</button><button type="button" class="btn small" id="fpClose">Done</button></div></div>
+  <div class="fp-body" id="fpBody"></div>
+</div>
 <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" tabindex="-1"><img id="lightboxImg" alt=""><button class="btn small" id="lightboxClose">Close</button></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=2.3.9"></script>
+<script src="/app.js?v=2.4.0"></script>
 </body>
 </html>
 

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.3.9";
+  var APP_VERSION = "2.4.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -63,27 +63,52 @@
     var dn = document.getElementById("displayNote");
     if (dn) dn.textContent = "Display: screen " + sw + "×" + sh + " · view " + iw + "×" + ih + " · safe area " + Math.round(st) + "/" + Math.round(sb) + (isStandalone ? " · Home Screen app" : " · browser") + (lift ? " · iOS bottom-gap fix on" : "");
   }
+  var maxVH = Math.round(window.innerHeight || 0);
+  var lastOrient = (window.innerWidth > window.innerHeight) ? "L" : "P";
+  function resetMaxVH() {
+    var curOrient = (window.innerWidth > window.innerHeight) ? "L" : "P";
+    if (curOrient !== lastOrient) { lastOrient = curOrient; maxVH = Math.round(window.innerHeight || 0); }
+    else if (window.innerHeight > maxVH) { maxVH = Math.round(window.innerHeight); }
+  }
+  function healViewportShrink() {
+    var typing = !!(document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName));
+    if (typing) return;
+    if (maxVH > 0 && window.innerHeight < maxVH - 80) {
+      var app = $("#app"), cs = $("#chatScroll"), prevTop = cs ? cs.scrollTop : 0;
+      if (!app) return;
+      app.style.display = "none";
+      void app.offsetHeight;
+      app.style.display = "";
+      if (cs) cs.scrollTop = prevTop;
+      try { window.scrollTo(0, 0); } catch (e) {}
+    }
+  }
   function fit() {
-    var kb = vv ? (window.innerHeight - vv.height > 120) : false;
+    resetMaxVH();
+    var kb = vv ? ((maxVH || window.innerHeight) - vv.height > 120) : false;
     var typing = !!(document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName));
     var kbOpen = kb && typing;
-    var h = kbOpen ? vv.height : window.innerHeight;
-    rootEl.style.setProperty("--app-h", Math.round(h) + "px");
-    var app = $("#app");
-    var off = kbOpen && vv && vv.offsetTop > 0 ? Math.round(vv.offsetTop) : 0;
-    app.style.transform = off ? "translateY(" + off + "px)" : "";
+    var h = vv ? Math.round(vv.height) : Math.round(window.innerHeight);
+    if (!kbOpen && window.innerHeight > h) h = Math.round(window.innerHeight);
+    rootEl.style.setProperty("--app-height", h + "px");
+    rootEl.style.setProperty("--app-h", h + "px");
     document.body.classList.toggle("kb", kbOpen);
     fixStandaloneGap();
-    // v2.3.4: keep the newest message in view while the on-screen keyboard opens
-    if (kb && state.tab === "chat" && document.activeElement && document.activeElement.id === "input" && stick) { var cs = $("#chatScroll"); if (cs) cs.scrollTop = cs.scrollHeight; }
+    if (kbOpen && state.tab === "chat" && document.activeElement && document.activeElement.id === "input" && stick) {
+      var cs = $("#chatScroll"); if (cs) cs.scrollTop = cs.scrollHeight;
+    }
   }
   var fitRaf = 0;
   function fitSoon() { if (!fitRaf) fitRaf = requestAnimationFrame(function () { fitRaf = 0; fit(); }); }
-  if (vv) { vv.addEventListener("resize", fitSoon); vv.addEventListener("scroll", fitSoon); }
+  if (vv) {
+    vv.addEventListener("resize", fitSoon);
+    vv.addEventListener("scroll", function () { try { window.scrollTo(0, 0); } catch (e) {} fitSoon(); });
+  }
   window.addEventListener("resize", fitSoon);
-  window.addEventListener("orientationchange", function () { setTimeout(fit, 250); });
-  document.addEventListener("focusin", function () { setTimeout(fit, 50); });
-  document.addEventListener("focusout", function () { setTimeout(fit, 80); });
+  window.addEventListener("orientationchange", function () { lastOrient = ""; setTimeout(function () { resetMaxVH(); fit(); }, 250); });
+  document.addEventListener("focusin", function () { try { window.scrollTo(0, 0); } catch (e) {} setTimeout(fit, 50); });
+  document.addEventListener("focusout", function () { setTimeout(function () { fit(); healViewportShrink(); }, 150); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) setTimeout(function () { fit(); healViewportShrink(); }, 120); });
   fit();
 
   // ---------- markdown
@@ -215,25 +240,29 @@
   function focusDialog(el) { if (!el) return; requestAnimationFrame(function () { try { el.focus({ preventScroll: true }); } catch (e) {} }); }
 
   // ---------- navigation: 4 tabs + Settings gear (v1.2.0: one place per job)
-  var TITLES = { chat: "Gabriel", files: "Files", system: "System", memory: "Memory", settings: "Settings" };
+  var TITLES = { chat: "Gabriel", files: "Files", schedule: "Schedule", system: "System", memory: "Memory", settings: "Settings" };
   function setTab(t) {
-    if (t === "settings" && state.tab === "settings") t = state.prevTab || "chat";
+    if (!TITLES[t]) t = "chat";
     if (t !== "settings") state.prevTab = t;
     var prevT = state.tab;
     state.tab = t;
-    $$(".tab").forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("active", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+    document.body.dataset.tab = t;
+    $$(".drawer-item").forEach(function (b) {
+      var on = b.dataset.tab === t;
+      b.classList.toggle("active", on);
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
     $$(".view").forEach(function (v) { v.classList.toggle("active", v.id === "view-" + t); });
     var av = $("#view-" + t);
     if (av && prevT !== t) { av.classList.remove("enter"); void av.offsetWidth; av.classList.add("enter"); }
     $("#viewTitle").textContent = TITLES[t];
     $("#newChatBtn").classList.toggle("hidden", t !== "chat");
     $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files");
-    $("#settingsBtn").classList.toggle("on", t === "settings");
     document.body.classList.toggle("on-chat", t === "chat");
     if (t === "chat") setTimeout(updateJump, 0); else $("#jumpBtn").classList.add("hidden");
-    $("#settingsBtn").setAttribute("aria-label", t === "settings" ? "Close settings" : "Settings");
     $("#enginePill").classList.toggle("hidden", t !== "chat" || !state.engine);
     closeModeMenu();
+    if (!dockMq.matches) closeDrawer();
     clearInterval(state.bodyTimer);
     if (t === "system") { loadSysTab(); state.bodyTimer = setInterval(function () { if (!document.hidden) loadSysTab(true); }, 15000); }
     if (t === "files") loadFilesTab();
@@ -241,8 +270,7 @@
     if (t === "settings") loadSettings();
     if (t === "chat") scrollChat(true);
   }
-  $$(".tab").forEach(function (b) { b.addEventListener("click", function () { setTab(b.dataset.tab); }); });
-  $("#settingsBtn").addEventListener("click", function () { setTab("settings"); });
+  $$(".drawer-item").forEach(function (b) { b.addEventListener("click", function () { setTab(b.dataset.tab); }); });
   $("#refreshBtn").addEventListener("click", function () { if (state.tab === "system") loadSysTab(); else loadFilesTab(); });
 
 
@@ -263,7 +291,7 @@
   var stick = true;
   function distFromBottom() { var s = $("#chatScroll"); return s.scrollHeight - s.scrollTop - s.clientHeight; }
   function updateJump() {
-    var away = distFromBottom() > 160 && $("#messages").children.length > 0;
+    var away = distFromBottom() > 80 && $("#messages").children.length > 0;
     $("#jumpBtn").classList.toggle("hidden", !away || state.tab !== "chat");
     $("#jumpBtn").classList.toggle("fresh", !!state.newWhileAway && away);
   }
@@ -278,8 +306,9 @@
     var s = $("#chatScroll"), lastTop = s.scrollTop;
     s.addEventListener("scroll", function () {
       var top = s.scrollTop, d = distFromBottom();
-      if (d < 40) { stick = true; state.newWhileAway = false; }
-      else if (top < lastTop - 2) stick = false;   // reader scrolled up
+      if (top < lastTop - 2) { stick = false; }         // user scrolled up -> pause immediately
+      else if (d <= 80) { stick = true; state.newWhileAway = false; }
+      else if (d > 80 && state.busy) { stick = false; }
       lastTop = top;
       updateJump();
     }, { passive: true });
@@ -442,8 +471,14 @@
   }
   input.addEventListener("input", autosize);
   input.addEventListener("paste", function () { setTimeout(autosize, 0); setTimeout(autosize, 60); });
+  function isTouchMobile() {
+    return window.matchMedia("(pointer: coarse)").matches || (navigator.maxTouchPoints > 0 && !window.matchMedia("(hover: hover)").matches);
+  }
   input.addEventListener("keydown", function (e) {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (state.busy) return; send(); }
+    if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
+      if (isTouchMobile()) return; // on iOS/mobile Return ALWAYS inserts a newline; Send button submits
+      if (!e.shiftKey) { e.preventDefault(); if (state.busy) return; send(); }
+    }
   });
   $("#composer").addEventListener("submit", function (e) { e.preventDefault(); if (state.busy) stop(); else send(); });
   sendBtn.addEventListener("pointerdown", function (e) { if (document.activeElement === input) e.preventDefault(); });  // keep the iOS keyboard open
@@ -557,7 +592,7 @@
       '<div class="ctx-full">' + esc(text) + "</div>";
     return d;
   }
-  $("#newChatBtn").addEventListener("click", function () { openThreads(); });
+  $("#newChatBtn").addEventListener("click", function () { startNewChat(); });
 
   // ---------- shared icons & helpers
   var APP_ICONS = {
@@ -657,8 +692,12 @@
       var v = r[0].vitals, sv = r[0].services, ol = r[1];
       $("#vitalsTime").textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
       var t = v.cpu_temp_c;
+      var unit = (v.temp_unit || (state.settings && state.settings.temp_unit) || "F").toUpperCase();
+      var dispT = unit === "F" && t != null ? (v.cpu_temp_f != null ? v.cpu_temp_f : Math.round((t * 9 / 5 + 32) * 10) / 10) : t;
+      var tSub = unit === "F" && t != null ? (t + "°C · " + (t >= 75 ? "Hot — check cooling" : t >= 65 ? "Warm" : "Cool & healthy"))
+        : (t >= 75 ? "Hot — check cooling" : t >= 65 ? "Warm" : "Cool and healthy");
       $("#tiles").innerHTML =
-        tile("CPU temp", t + "<small>°C</small>", t >= 75 ? "Hot — check cooling" : t >= 65 ? "Warm" : "Cool and healthy", t >= 75 ? "bad" : "") +
+        tile("CPU temp", (dispT == null ? "–" : dispT) + "<small>°" + unit + "</small>", tSub, t >= 75 ? "bad" : "") +
         tile("CPU", v.cpu_percent + "<small>%</small>", (v.cpu_freq_mhz || "?") + " MHz · " + v.cores + " cores") +
         tile("Load", v.load_avg[0].toFixed(2), v.load_avg[1].toFixed(2) + " · " + v.load_avg[2].toFixed(2) + " (5m · 15m)") +
         tile("Uptime", esc(v.uptime), "Throttled flag " + esc(v.throttled || "n/a"));
@@ -1011,11 +1050,11 @@
         : "Sorter drops files into Downloads for Maid Bot to sort automatically. Manual Upload lets you choose the exact folder. Existing files are never overwritten.";
       var rows = "";
       if (j.parent !== null) rows += '<button class="row file link up" data-path="' + esc(j.parent) + '"><span class="f-ic">' + svg('<path d="m15 18-6-6 6-6"/>') + '</span><div class="row-main"><div class="row-l">Back</div></div></button>';
-      rows += j.entries.map(function (e) {
+      fx.entries = j.entries || [];
+      rows += fx.entries.map(function (e, i) {
         var rel = (j.path ? j.path + "/" : "") + e.name;
         if (e.is_dir) return '<button class="row file link" data-path="' + esc(rel) + '"><span class="f-ic dir">' + svg(FILE_ICON.dir) + '</span><div class="row-main"><div class="row-l" title="' + esc(e.name) + '">' + esc(e.name) + '</div><div class="row-sub">' + (e.items == null ? "" : e.items + " item" + (e.items === 1 ? "" : "s") + " · ") + esc(e.mtime) + "</div></div>" + CHEV_R + "</button>";
-        var href = "/api/files/download?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(rel);
-        return '<div class="file-line"><a class="row file link" href="' + href + '" target="_blank" rel="noopener"><span class="f-ic">' + svg(FILE_ICON[kindOf(e.ext)]) + '</span><div class="row-main"><div class="row-l" title="' + esc(e.name) + '">' + esc(e.name) + '</div><div class="row-sub">' + hsize(e.size) + " · " + esc(e.mtime) + '</div></div></a><button type="button" class="file-copy" data-copy-path="' + esc(ROOT_LABEL[root] + "/" + rel) + '" aria-label="Copy path of ' + esc(e.name) + '">' + ICON_COPY + "</button></div>";
+        return '<div class="file-line"><button type="button" class="row file link" data-fidx="' + i + '"><span class="f-ic">' + svg(FILE_ICON[kindOf(e.ext)]) + '</span><div class="row-main"><div class="row-l" title="' + esc(e.name) + '">' + esc(e.name) + '</div><div class="row-sub">' + hsize(e.size) + " · " + esc(e.mtime) + '</div></div></button><button type="button" class="file-copy" data-copy-path="' + esc(ROOT_LABEL[root] + "/" + rel) + '" aria-label="Copy path of ' + esc(e.name) + '">' + ICON_COPY + "</button></div>";
       }).join("");
       if (!j.entries.length) rows += '<div class="row"><span class="muted">This folder is empty.</span></div>';
       if (j.truncated) rows += '<div class="row"><span class="muted">Showing the first 500 items.</span></div>';
@@ -1024,31 +1063,140 @@
   }
   $("#fileRoots").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) loadFiles(b.dataset.root, ""); });
   $("#crumbs").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) loadFiles(fx.root, b.dataset.path); });
+  var IMG_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
+  var TXT_EXT_RE = /\.(txt|md|markdown|json|csv|log|py|js|mjs|ts|html?|css|sh|ya?ml|xml|ini|conf|sql|diff)$/i;
+  var fpCtrl = null;
+  function closeFilePreview() {
+    if (fpCtrl) { try { fpCtrl.abort(); } catch (e) {} fpCtrl = null; }
+    $("#fpSheet").classList.add("hidden");
+    $("#fpBackdrop").classList.add("hidden");
+    $("#fpBody").innerHTML = "";
+    restoreFocus();
+  }
+  function openFilePreview(entry) {
+    var rel = (fx.path ? fx.path + "/" : "") + entry.name;
+    var href = "/api/files/download?root=" + encodeURIComponent(fx.root) + "&path=" + encodeURIComponent(rel);
+    var fullLabel = ROOT_LABEL[fx.root] + "/" + rel;
+    var size = entry.size || 0;
+    rememberFocus();
+    $("#fpTitle").textContent = entry.name;
+    $("#fpSub").textContent = hsize(size) + " · " + (entry.mtime || "");
+    $("#fpCopyPath").onclick = function () { copyText(fullLabel).then(function (ok) { toast(ok ? "Path copied" : "Couldn't copy"); }); };
+    var metaHtml = '<dl class="fp-meta"><dt>Name</dt><dd>' + esc(entry.name) + '</dd><dt>Size</dt><dd>' + esc(hsize(size)) + ' (' + size.toLocaleString() + ' B)</dd><dt>Modified</dt><dd>' + esc(entry.mtime || "–") + '</dd><dt>Path</dt><dd>' + esc(fullLabel) + '</dd></dl>';
+    var btnsHtml = '<div class="fp-actions"><a class="btn gold" href="' + href + '" download="' + esc(entry.name) + '">Download</a><a class="btn" href="' + href + '" target="_blank" rel="noopener">Open in browser</a></div>';
+    var isImg = IMG_EXT_RE.test(entry.name) && size <= 10 * 1024 * 1024;
+    var isTxt = TXT_EXT_RE.test(entry.name) && size <= 512 * 1024;
+    if (isImg) {
+      $("#fpBody").innerHTML = '<img class="fp-img" src="' + href + '" alt="' + esc(entry.name) + '">' + metaHtml + btnsHtml;
+    } else if (isTxt) {
+      $("#fpBody").innerHTML = '<pre class="fp-pre">Loading preview…</pre>' + metaHtml + btnsHtml;
+      if (fpCtrl) fpCtrl.abort();
+      fpCtrl = window.AbortController ? new AbortController() : null;
+      fetch(href, fpCtrl ? { signal: fpCtrl.signal } : undefined).then(function (r) { return r.text(); }).then(function (txt) {
+        var pre = $(".fp-pre", $("#fpBody")); if (pre) pre.textContent = txt.slice(0, 120000);
+      }).catch(function () { var pre = $(".fp-pre", $("#fpBody")); if (pre) pre.textContent = "Preview unavailable — use Download below."; });
+    } else {
+      var why = size > 10 * 1024 * 1024 ? "Large file (over 10 MB) — skipped inline preview to protect mobile memory." : "Binary or unsupported file type — download to open it.";
+      $("#fpBody").innerHTML = '<p class="muted small" style="margin:0 0 12px">' + esc(why) + '</p>' + metaHtml + btnsHtml;
+    }
+    $("#fpSheet").classList.remove("hidden");
+    $("#fpBackdrop").classList.remove("hidden");
+    focusDialog($("#fpSheet"));
+  }
+  $("#fpClose").addEventListener("click", closeFilePreview);
+  $("#fpBackdrop").addEventListener("click", closeFilePreview);
   $("#fileList").addEventListener("click", function (e) {
     var cp = e.target.closest("[data-copy-path]");
     if (cp) { e.preventDefault(); var pth = cp.dataset.copyPath; copyText(pth).then(function (ok) { if (ok) flashCopied(cp, false); toast(ok ? "Path copied: " + pth : "Couldn't copy"); }); return; }
+    var fi = e.target.closest("button[data-fidx]");
+    if (fi && fx.entries && fx.entries[+fi.dataset.fidx]) { openFilePreview(fx.entries[+fi.dataset.fidx]); return; }
     var b = e.target.closest("button[data-path]"); if (b) { loadFiles(fx.root, b.dataset.path); $("#view-files").scrollTop = 0; } });
 
-  function uploadOne(file, target, idx, total) {
+  var CHUNK_BYTES = 3 * 1024 * 1024;   // 3 MB zero-copy sequential chunks (iOS jetsam safe)
+  var upState = { cancelled: false, xhr: null, uploadId: "" };
+  function makeUploadId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID().replace(/-/g, "");
+    var s = "u"; while (s.length < 24) s += Math.floor(Math.random() * 16).toString(16);
+    return s;
+  }
+  function abortChunkUpload(uid) {
+    if (!uid) return Promise.resolve();
+    return fetch("/api/upload/abort", { method: "POST", headers: { "X-Upload-Id": uid, "Content-Type": "application/json" }, body: JSON.stringify({ upload_id: uid }) }).catch(function () {});
+  }
+  function sendOneChunk(blob, headers, onProg) {
     return new Promise(function (resolve, reject) {
-      var url = "/api/files/upload?root=" + encodeURIComponent(target.root) + "&path=" + encodeURIComponent(target.path) + "&name=" + encodeURIComponent(file.name);
       var xhr = new XMLHttpRequest();
-      xhr.open("POST", url);
+      upState.xhr = xhr;
+      xhr.open("POST", "/api/upload/chunk");
+      xhr.timeout = 90000;
       xhr.setRequestHeader("Content-Type", "application/octet-stream");
-      $("#upName").textContent = (total > 1 ? "(" + (idx + 1) + "/" + total + ") " : "") + file.name;
-      xhr.upload.onprogress = function (ev) {
-        if (!ev.lengthComputable) return;
-        var p = Math.round(ev.loaded / ev.total * 100);
-        $("#upPct").textContent = p + "% · " + hsize(ev.loaded) + " / " + hsize(ev.total); $("#upFill").style.width = Math.max(1, p) + "%";
-      };
+      Object.keys(headers).forEach(function (k) { xhr.setRequestHeader(k, String(headers[k])); });
+      xhr.upload.onprogress = function (ev) { if (ev.lengthComputable && onProg) onProg(ev.loaded); };
       xhr.onload = function () {
-        var j = {}; try { j = JSON.parse(xhr.responseText); } catch (e) {}
-        if (xhr.status >= 200 && xhr.status < 300) resolve(j); else reject(new Error(j.error || ("HTTP " + xhr.status)));
+        upState.xhr = null;
+        var j = {}; try { j = JSON.parse(xhr.responseText || "{}"); } catch (e) {}
+        if (xhr.status >= 200 && xhr.status < 300) resolve(j);
+        else reject(new Error(j.error || ("HTTP " + xhr.status)));
       };
-      xhr.onerror = function () { reject(new Error("network error")); };
-      xhr.send(file);
+      xhr.onerror = function () { upState.xhr = null; reject(new Error("connection dropped")); };
+      xhr.ontimeout = function () { upState.xhr = null; reject(new Error("chunk timed out")); };
+      xhr.onabort = function () { upState.xhr = null; reject(new Error("cancelled")); };
+      xhr.send(blob);
     });
   }
+  function uploadOne(file, target, idx, total) {
+    var uid = makeUploadId();
+    upState.uploadId = uid;
+    var fsize = file.size || 0;
+    var totalChunks = Math.max(1, Math.ceil(fsize / CHUNK_BYTES));
+    $("#upName").textContent = (total > 1 ? "(" + (idx + 1) + "/" + total + ") " : "") + file.name;
+    var c = 0, lastRes = null;
+    function sendChunkWithRetry(attempt) {
+      if (upState.cancelled) return Promise.reject(new Error("cancelled"));
+      var start = c * CHUNK_BYTES;
+      var end = Math.min(fsize, start + CHUNK_BYTES);
+      var slice = fsize === 0 ? new Blob([]) : file.slice(start, end);
+      var headers = {
+        "X-Upload-Id": uid,
+        "X-Chunk-Index": c,
+        "X-Total-Chunks": totalChunks,
+        "X-Filename": encodeURIComponent(file.name),
+        "X-Upload-Root": target.root,
+        "X-Upload-Path": encodeURIComponent(target.path || ""),
+        "X-Total-Size": fsize,
+      };
+      return sendOneChunk(slice, headers, function (loaded) {
+        var pct = fsize > 0 ? Math.min(100, Math.round((start + loaded) / fsize * 100)) : 100;
+        $("#upFill").style.width = pct + "%";
+        $("#upPct").textContent = pct + "% (" + (c + 1) + "/" + totalChunks + ")";
+      }).catch(function (err) {
+        if (upState.cancelled || err.message === "cancelled" || attempt >= 3) throw err;
+        var wait = [500, 1500, 3000][attempt] || 2000;
+        $("#upPct").textContent = "Retry " + (attempt + 1) + "/3…";
+        return new Promise(function (res) { setTimeout(res, wait); }).then(function () { return sendChunkWithRetry(attempt + 1); });
+      });
+    }
+    function nextChunk() {
+      if (upState.cancelled) return abortChunkUpload(uid).then(function () { throw new Error("cancelled"); });
+      if (c >= totalChunks) return Promise.resolve(lastRes);
+      return sendChunkWithRetry(0).then(function (j) {
+        lastRes = j; c++;
+        var pct = fsize > 0 ? Math.min(100, Math.round((Math.min(fsize, c * CHUNK_BYTES)) / fsize * 100)) : 100;
+        $("#upFill").style.width = pct + "%";
+        $("#upPct").textContent = pct + "% (" + Math.min(c, totalChunks) + "/" + totalChunks + ")";
+        return nextChunk();
+      });
+    }
+    return nextChunk().catch(function (err) {
+      return abortChunkUpload(uid).then(function () { throw err; });
+    });
+  }
+  $("#upCancelBtn").addEventListener("click", function () {
+    upState.cancelled = true;
+    if (upState.xhr) try { upState.xhr.abort(); } catch (e) {}
+    if (upState.uploadId) abortChunkUpload(upState.uploadId);
+    toast("Upload cancelled");
+  });
   function startUpload(target) {
     if (fx.busy) return toast("An upload is already running");
     fx.target = target; $("#fileInput").value = ""; $("#fileInput").click();
@@ -1061,7 +1209,7 @@
     runUploads(files, target);
   });
   function runUploads(files, target) {
-    fx.busy = true; $("#uploadProg").classList.remove("hidden"); $("#upFill").style.width = "1%"; $("#upPct").textContent = "0%";
+    upState.cancelled = false; upState.uploadId = ""; fx.busy = true; $("#uploadProg").classList.remove("hidden"); $("#upFill").style.width = "1%"; $("#upPct").textContent = "0%";
     var done = [], renamed = 0, i = 0;
     function next() {
       if (i >= files.length) return Promise.resolve();
@@ -1070,7 +1218,7 @@
     }
     next().then(function () {
       toast("Uploaded " + done.length + " file" + (done.length === 1 ? "" : "s") + " to " + target.label + (renamed ? " (" + renamed + " renamed to avoid overwriting)" : "") + (target.inbox ? " · Maid Bot will sort it" : ""));
-    }).catch(function (err) { toast("Upload failed: " + err.message); })
+    }).catch(function (err) { if (err.message !== "cancelled") toast("Upload failed: " + err.message); })
       .then(function () {
         fx.busy = false; $("#uploadProg").classList.add("hidden");
         if (target.inbox) maidKick();   // Sorter: watch Maid Bot pick it up
@@ -1514,6 +1662,8 @@
     var s = state.settings, meta = state.meta; if (!s || !meta) return;
     $("#ntfyEnabled").checked = !!s.ntfy_enabled;
     $("#autoCtx").checked = s.auto_context !== false;
+    var tu = (s.temp_unit || "F").toUpperCase();
+    $$("#setTempUnit button").forEach(function (b) { var on = b.dataset.v === tu; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
     $("#ntfyTopic").textContent = s.ntfy_topic || "(not set)";
     if (document.activeElement !== $("#ntfyServer")) $("#ntfyServer").value = s.ntfy_server || "";
     var pr = meta.turbo_presets || {};
@@ -1552,7 +1702,12 @@
     if (p.free_note) { $("#turboKeyLink").innerHTML = 'Free key: <a href="' + esc(p.keys) + '" target="_blank" rel="noopener">' + esc(p.keys.replace("https://", "")) + "</a> (" + esc(p.free_note) + ")"; return; }
     $("#turboKeyLink").innerHTML = p.keys ? 'Get a key: <a href="' + esc(p.keys) + '" target="_blank" rel="noopener">' + esc(p.keys.replace("https://", "")) + "</a>" : "Any OpenAI-compatible /chat/completions API with tool calling.";
   }
-  $("#autoCtx").addEventListener("change", function (e) { saveSettings({ auto_context: e.target.checked }, "Auto-Context " + (e.target.checked ? "on" : "off")); });
+  $("#autoCtx").addEventListener("change", function (e) { saveSettings({ auto_context: e.target.checked }, e.target.checked ? "Auto-context on" : "Auto-context off"); });
+  $("#setTempUnit").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-v]"); if (!b) return;
+    var v = b.dataset.v;
+    saveSettings({ temp_unit: v }, "Temperature unit set to °" + v).then(function () { if (state.tab === "system") loadSystem(true); });
+  });
   $("#ntfyEnabled").addEventListener("change", function (e) { saveSettings({ ntfy_enabled: e.target.checked }, "Push alerts " + (e.target.checked ? "on" : "off")); });
   $("#ntfyCopy").addEventListener("click", function () {
     var t = (state.settings || {}).ntfy_topic || ""; if (!t) return;
@@ -1595,6 +1750,8 @@
       if (closeModeMenu()) { $("#enginePill").focus(); return; }
       if (!$("#lightbox").classList.contains("hidden")) { closeLightbox(); return; }
       if (state.threadsOpen && thr.editing !== null && document.activeElement && document.activeElement.closest(".thr-edit")) { thr.editing = null; renderThreads(); return; }
+      if (!$("#fpSheet").classList.contains("hidden")) { closeFilePreview(); return; }
+      if (state.drawerOpen) { closeDrawer(); return; }
       if (state.threadsOpen) { closeThreads(); return; }
       if (!$("#mupSheet").classList.contains("hidden")) { closeMup(); return; }
       if (!$("#sheet").classList.contains("hidden")) { closeSheet(); return; }
@@ -1605,7 +1762,7 @@
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K")) {
       e.preventDefault();
       if (state.tab !== "chat") setTab("chat");
-      if (!state.threadsOpen) openThreads();
+      openDrawer(); setTimeout(function () { var ds = $("#drawerChatSearch"); if (ds) ds.focus(); }, 60);
       setTimeout(function () { var cs = $("#chatSearch"); if (cs) cs.focus({ preventScroll: true }); }, 60);
       return;
     }
@@ -1627,26 +1784,179 @@
   // keep the jump button + toasts anchored just above the composer as it grows
   (function () {
     var cw = $(".composer-wrap");
-    function setCw() { $("#view-chat").style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--tb", (document.body.classList.contains("rail") ? 0 : $("#tabbar").offsetHeight) + "px"); }
+    function setCw() { $("#view-chat").style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--cw", cw.offsetHeight + "px"); document.documentElement.style.setProperty("--tb", "0px"); }
     if (window.ResizeObserver) new ResizeObserver(setCw).observe(cw);
     window.addEventListener("resize", setCw);
     setCw();
   })();
   document.body.classList.toggle("on-chat", state.tab === "chat");
+  document.body.dataset.tab = state.tab;
 
   // ======================= v2.3.4: one adaptive layout for every screen =======================
   // Phones: bottom tab bar + gear in the top bar. >=768px: the same 4 tabs become a side rail and the
   // single Settings button moves to the bottom of it (the DOM node is moved, never duplicated).
   var railMq = window.matchMedia("(min-width: 768px)");
-  function placeChrome() {
-    var on = railMq.matches, sb = $("#settingsBtn"), rail = $("#tabbar"), top = $(".top-actions");
-    document.body.classList.toggle("rail", on);
-    if (on && sb.parentNode !== rail) { rail.appendChild(sb); sb.classList.add("in-rail"); }
-    else if (!on && sb.parentNode !== top) { top.appendChild(sb); sb.classList.remove("in-rail"); }
-    window.dispatchEvent(new Event("resize"));
+  var dockMq = window.matchMedia("(min-width: 1024px)");
+  function openDrawer() {
+    if (dockMq.matches) {
+      document.body.classList.remove("drawer-collapsed");
+      $("#drawerBtn").setAttribute("aria-expanded", "true");
+      loadDrawerThreads();
+      return;
+    }
+    state.drawerOpen = true;
+    document.body.classList.add("drawer-open");
+    $("#drawerBackdrop").classList.remove("hidden");
+    $("#drawerBtn").setAttribute("aria-expanded", "true");
+    var mainEl = $("#appMain");
+    if (mainEl) mainEl.inert = true;
+    loadDrawerThreads();
+    focusDialog($("#drawerClose"));
   }
-  if (railMq.addEventListener) railMq.addEventListener("change", placeChrome); else railMq.addListener(placeChrome);
-  placeChrome();
+  function closeDrawer() {
+    if (dockMq.matches) {
+      var mainEl0 = $("#appMain"); if (mainEl0) mainEl0.inert = false;
+      $("#drawerBackdrop").classList.add("hidden");
+      document.body.classList.remove("drawer-open");
+      state.drawerOpen = false;
+      return;
+    }
+    if (!state.drawerOpen && !document.body.classList.contains("drawer-open")) return;
+    state.drawerOpen = false;
+    document.body.classList.remove("drawer-open");
+    $("#drawerBackdrop").classList.add("hidden");
+    $("#drawerBtn").setAttribute("aria-expanded", "false");
+    var mainEl = $("#appMain");
+    if (mainEl) mainEl.inert = false;
+  }
+  function toggleDrawer() {
+    if (dockMq.matches) {
+      var collapsed = document.body.classList.toggle("drawer-collapsed");
+      $("#drawerBtn").setAttribute("aria-expanded", collapsed ? "false" : "true");
+      return;
+    }
+    if (state.drawerOpen) closeDrawer(); else openDrawer();
+  }
+  $("#drawerBtn").addEventListener("click", toggleDrawer);
+  $("#drawerClose").addEventListener("click", closeDrawer);
+  $("#drawerBackdrop").addEventListener("click", closeDrawer);
+  function syncDock() {
+    var mainEl = $("#appMain");
+    if (dockMq.matches) {
+      document.body.classList.remove("drawer-open");
+      $("#drawerBackdrop").classList.add("hidden");
+      if (mainEl) mainEl.inert = false;
+      $("#drawerBtn").setAttribute("aria-expanded", document.body.classList.contains("drawer-collapsed") ? "false" : "true");
+      loadDrawerThreads();
+    } else if (!state.drawerOpen) {
+      $("#drawerBtn").setAttribute("aria-expanded", "false");
+      if (mainEl) mainEl.inert = false;
+    }
+  }
+  if (dockMq.addEventListener) dockMq.addEventListener("change", syncDock); else dockMq.addListener(syncDock);
+  // Safe left-edge swipe to open & swipe-left to close mobile drawer (never fights vertical scroll)
+  (function () {
+    var x0 = null, y0 = null, edgeOpen = false;
+    document.addEventListener("touchstart", function (e) {
+      if (dockMq.matches || !e.touches || e.touches.length !== 1) return;
+      var t = e.touches[0];
+      if (!state.drawerOpen && t.clientX < 24) { x0 = t.clientX; y0 = t.clientY; edgeOpen = true; }
+      else if (state.drawerOpen && e.target.closest("#drawer")) { x0 = t.clientX; y0 = t.clientY; edgeOpen = false; }
+      else { x0 = null; }
+    }, { passive: true });
+    document.addEventListener("touchend", function (e) {
+      if (x0 === null || !e.changedTouches || !e.changedTouches.length) return;
+      var dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) > Math.abs(dy) * 1.4 && Math.abs(dx) > 55) {
+        if (edgeOpen && dx > 0) openDrawer();
+        else if (!edgeOpen && dx < 0) closeDrawer();
+      }
+    }, { passive: true });
+  })();
+  // Drawer searchable chat list
+  var dthr = { list: [], editing: null, confirmDel: null, timer: null, query: "" };
+  function loadDrawerThreads() {
+    return api("/api/conversations").then(function (j) {
+      dthr.list = j.conversations || [];
+      var sub = $("#drawerThreadsSub");
+      if (sub) sub.textContent = String(dthr.list.length);
+      if (!dthr.query) renderDrawerThreads();
+    }).catch(function () {});
+  }
+  function renderDrawerThreads() {
+    var body = $("#drawerThreads");
+    if (!body) return;
+    if (!dthr.list.length) { body.innerHTML = '<div class="thr-empty" style="padding:10px;font-size:13px;color:var(--muted)">No chats yet.</div>'; return; }
+    body.innerHTML = dthr.list.map(function (c) {
+      var meta = fmtTime(c.updated_at);
+      if (dthr.editing === c.id) {
+        return '<div class="thr" data-id="' + c.id + '"><div class="thr-edit"><input type="text" maxlength="80" value="' + esc(c.title) + '" aria-label="Chat title"><button type="button" class="btn small gold" data-dtact="save">OK</button><button type="button" class="btn small ghost" data-dtact="cancel">×</button></div></div>';
+      }
+      var right = dthr.confirmDel === c.id
+        ? '<div class="thr-confirm"><button type="button" class="btn small danger" data-dtact="del-yes">Del</button><button type="button" class="btn small ghost" data-dtact="cancel">No</button></div>'
+        : '<button type="button" class="thr-btn" data-dtact="rename" aria-label="Rename ' + esc(c.title) + '">' + ICON_PENCIL + '</button><button type="button" class="thr-btn" data-dtact="del" aria-label="Delete ' + esc(c.title) + '">' + ICON_TRASH + '</button>';
+      return '<div class="thr' + (c.id === state.conv ? " on" : "") + '" data-id="' + c.id + '"><button type="button" class="thr-main" data-dtact="open"><div class="thr-title">' +
+        (c.mode === "nsfw" ? '<span class="thr-tag">NSFW</span>' : "") + esc(c.title) +
+        '</div><div class="thr-prev">' + esc(plainPreview(c.preview) || meta) + '</div></button>' + right + '</div>';
+    }).join("");
+    var inp = $(".thr-edit input", body);
+    if (inp) { inp.focus(); inp.select(); inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); renameDrawerThread(Number(inp.closest(".thr").dataset.id), inp.value); } }); }
+  }
+  function renameDrawerThread(id, title) {
+    api("/api/conversations/" + id, { method: "PATCH", body: { title: title } }).then(function (j) {
+      dthr.editing = null;
+      if (id === state.conv) { state.convTitle = j.conversation.title; updateThreadLabel(); }
+      toast("Chat renamed"); loadDrawerThreads();
+    }).catch(function (e) { toast(e.message); });
+  }
+  function startNewChat() {
+    if (state.busy) return toast("Wait for the current reply to finish");
+    return api("/api/conversations", { method: "POST", body: {} }).then(function (j) {
+      var ds = $("#drawerChatSearch"); if (ds) ds.value = "";
+      dthr.query = "";
+      if (!dockMq.matches) closeDrawer();
+      setTab("chat");
+      return loadHistory(j.conversation.id).then(function () { loadDrawerThreads(); toast("New chat started"); });
+    }).catch(function (e) { toast(e.message); });
+  }
+  $("#drawerNewChat").addEventListener("click", startNewChat);
+  $("#drawerThreads").addEventListener("click", function (e) {
+    var sr = e.target.closest(".sr-item");
+    if (sr) { if (!dockMq.matches) closeDrawer(); if (state.tab !== "chat") setTab("chat"); return loadHistory(Number(sr.dataset.conv), Number(sr.dataset.msg)); }
+    var b = e.target.closest("[data-dtact]"); if (!b) return;
+    var row = b.closest(".thr"), id = Number(row.dataset.id), act = b.dataset.dtact;
+    if (act === "open") { if (!dockMq.matches) closeDrawer(); if (state.tab !== "chat") setTab("chat"); loadHistory(id).then(renderDrawerThreads); }
+    else if (act === "rename") { dthr.editing = id; dthr.confirmDel = null; renderDrawerThreads(); }
+    else if (act === "del") { dthr.confirmDel = id; dthr.editing = null; renderDrawerThreads(); }
+    else if (act === "cancel") { dthr.editing = null; dthr.confirmDel = null; renderDrawerThreads(); }
+    else if (act === "save") renameDrawerThread(id, $(".thr-edit input", row).value);
+    else if (act === "del-yes") {
+      api("/api/conversations/" + id, { method: "DELETE" }).then(function (j) {
+        dthr.confirmDel = null; toast("Chat deleted");
+        if (id === state.conv) { state.conv = null; loadHistory(j.current && j.current.id); }
+        loadDrawerThreads();
+      }).catch(function (e2) { toast(e2.message); });
+    }
+  });
+  $("#drawerChatSearch").addEventListener("input", function (e) {
+    var q = e.target.value.trim();
+    dthr.query = q;
+    clearTimeout(dthr.timer);
+    if (!q) return renderDrawerThreads();
+    dthr.timer = setTimeout(function () {
+      api("/api/chat/search?q=" + encodeURIComponent(q)).then(function (j) {
+        if (dthr.query !== q) return;
+        var res = j.results || [];
+        $("#drawerThreads").innerHTML = res.length ? res.map(function (r) {
+          return '<button type="button" class="sr-item" data-conv="' + r.conversation_id + '" data-msg="' + r.message_id + '"><div class="sr-top"><b>' + highlight(r.title, q) + "</b><span>" +
+            (r.mode === "nsfw" ? "NSFW · " : "") + esc(fmtTime(r.created_at)) + '</span></div><div class="sr-snip">' + highlight(r.snippet, q) + "</div></button>";
+        }).join("") : '<div class="thr-empty" style="padding:10px;font-size:13px;color:var(--muted)">No matching chats.</div>';
+      }).catch(function () {});
+    }, 180);
+  });
+  syncDock();
+  loadDrawerThreads();
   $("#main").addEventListener("animationend", function (e) { if (e.target.classList && e.target.classList.contains("view")) e.target.classList.remove("enter"); });
 
 
@@ -1674,7 +1984,7 @@
     var t = $("#viewTitle");
     if (state.tab === "chat" && state.convTitle && state.convTitle !== "Main Chat") t.textContent = state.convTitle;
     else if (state.tab === "chat") t.textContent = "Gabriel";
-    $("#newChatBtn").setAttribute("title", "Chats" + (state.convTitle ? " · " + state.convTitle : ""));
+    $("#newChatBtn").setAttribute("title", "New chat");
   }
   var _setTabOrig = setTab;
   setTab = function (t) { _setTabOrig(t); if (state.tab === "chat") updateThreadLabel(); };
@@ -1931,7 +2241,7 @@
       }
       sheet.addEventListener("touchend", end); sheet.addEventListener("touchcancel", end);
     }
-    wire($("#sheet"), closeSheet); wire($("#threadsSheet"), closeThreads); wire($("#mupSheet"), closeMup);
+    wire($("#sheet"), closeSheet); wire($("#threadsSheet"), closeThreads); wire($("#mupSheet"), closeMup); wire($("#fpSheet"), closeFilePreview);
   })();
 
   // ---------- boot
