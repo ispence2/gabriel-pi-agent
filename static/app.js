@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.6.2";
+  var APP_VERSION = "4.7.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -627,11 +627,26 @@
     input.blur();
     fit(); setTimeout(function () { fit(); if (stick) scrollChat(true); }, 120); setTimeout(function () { fit(); if (stick) scrollChat(true); }, 400);
   }
+  var lastSentText = "", lastSentAt = 0;
   function send(text, retryAtts) {
     var atts = retryAtts ? retryAtts.map(function (id) { return { id: id }; }) : state.attachments.filter(function (a) { return a.id && !a.error; });
     if (state.attachments.some(function (a) { return a.uploading; }) && !retryAtts) return toast("Still uploading — one moment");
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
+    if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
+    // v4.7.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    if (!retryAtts && text) {
+      var uRows = $$(".msg.user", msgs);
+      var lastU = uRows.length ? uRows[uRows.length - 1] : null;
+      if (lastU && rawOf(lastU).trim() === text && (Date.now() - lastSentAt) < 60000) {
+        input.value = ""; autosize();
+        return api("/api/history/drop-last-turn", { method: "POST", body: { conversation_id: state.conv } })
+          .then(function () { return loadHistory(); })
+          .then(function () { lastSentText = ""; send(text, []); })
+          .catch(function (e) { toast("Retry failed: " + e.message); });
+      }
+    }
+    lastSentText = text; lastSentAt = Date.now();
     input.value = ""; autosize();
     dropKeyboard();
     var shownAtts = retryAtts ? [] : state.attachments.filter(function (a) { return a.id && !a.error; });
