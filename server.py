@@ -6223,11 +6223,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not p.startswith("/api/"):
                     return self._static(p)
                 if p == "/api/abilities":
-                    return self.json(abilities.abilities_status(db, get_settings()))
+                    return self._json(abilities.abilities_status(db, get_settings()))
                 if p == "/api/reminders":
-                    return self.json(abilities.manage_reminders(db, "list"))
+                    return self._json(abilities.manage_reminders(db, "list"))
                 if p == "/api/lists":
-                    return self.json(abilities.manage_lists(db, "list", list_name=(qs.get("name") or [""])[0]))
+                    return self._json(abilities.manage_lists(db, "list", list_name=(q.get("name") or [""])[0]))
                 if p == "/api/health":
                     return self._json(health())
                 if p == "/api/vitals":
@@ -6441,19 +6441,19 @@ class Handler(BaseHTTPRequestHandler):
                     b = self._body()
                     return self._stream(b.get("message", ""), b.get("conversation_id"), b.get("attachments"))
                 if p == "/api/shortcut":
-                    b = self.body()
+                    b = self._body()
                     s_cur = get_settings()
                     req_tok = (s_cur.get("shortcut_token") or os.environ.get("GRACIE_SHORTCUT_TOKEN", "")).strip()
                     if req_tok:
                         auth_h = (self.headers.get("Authorization") or "").strip()
                         if auth_h != "Bearer " + req_tok:
-                            return self.json({"error": "unauthorized"}, 401)
+                            return self._json({"error": "unauthorized"}, 401)
                     ab_name = (b.get("ability") or "").strip()
                     if ab_name == "web_search":
-                        return self.json(abilities.google_ai_search((b.get("args") or {}).get("query", ""), s_cur, ddg_fallback_fn=web_search))
+                        return self._json(abilities.google_ai_search((b.get("args") or {}).get("query", ""), s_cur, ddg_fallback_fn=web_search))
                     if ab_name in abilities.ABILITY_TIERS:
-                        return self.json(abilities.dispatch_ability(ab_name, b.get("args") or {}, s_cur, db))
-                    return self.json({"error": "specify ability in abilities registry"}, 400)
+                        return self._json(abilities.dispatch_ability(ab_name, b.get("args") or {}, s_cur, db))
+                    return self._json({"error": "specify ability in abilities registry"}, 400)
                 if p == "/api/tts":
                     b = self._body()
                     try:
