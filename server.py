@@ -41,7 +41,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.4.1"
+VERSION = "2.4.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -155,7 +155,7 @@ AGENT_PERSONA = (
     "and general-knowledge questions directly WITHOUT tools. For current events, versions, prices or facts you are not sure "
     "of, use web_search (then fetch_page if needed); search each part of a two-part question separately and cite source URLs. "
     "When __OWNER__ asks about something discussed in an earlier chat, use search_past_chats. "
-    "When __OWNER__ asks about his work schedule, shifts, days off, or weekly hours, use get_work_schedule. "
+    "When __OWNER__ asks about his work schedule, shifts, days off, weekly hours, or who he is working with, use get_work_schedule. "
     "When __OWNER__ mentions his notes, studies, lore or knowledge base, use kb_search (not web_search). Only restart a container "
     "when __OWNER__ explicitly asks. Live values in earlier messages are stale: call tools again for current status. If fetch_page "
     "is blocked, say private, local and Tailnet addresses are blocked on purpose for safety; suggest no workaround. Never invent live numbers; "
@@ -2610,8 +2610,8 @@ AGENT_TOOLS = [
         {"content": {"type": "string"}}, ["content"]),
     _fn("search_past_chats", "Search __OWNER__'s earlier Gabriel chat messages (never NSFW chats) to recall something discussed previously.",
         {"query": {"type": "string", "description": "keywords or phrase to look for in past chats"}}, ["query"]),
-    _fn("get_work_schedule", "Read __OWNER__'s saved work schedule (shifts, days off, store number, weekly hours). "
-        "Use whenever he asks when he works, if he is off on a day, or how many hours he has this week.",
+    _fn("get_work_schedule", "Read __OWNER__'s saved work schedule (shifts, days off, coworkers on shift, store number, weekly hours). "
+        "Use whenever he asks when he works, who he works with, if he is off on a day, or how many hours he has this week.",
         {"week": {"type": "string", "description": "'current' (default), 'next', 'all', or a YYYY-MM-DD date"},
          "day": {"type": "string", "description": "optional day filter: 'today', 'tomorrow', 'Mon'-'Sun', or YYYY-MM-DD"}}, []),
     _fn("routines", "__OWNER__'s scheduled routines (health check, KB re-index, study quiz, lore sync): list them with last results, or run one now when he asks.",
@@ -2877,7 +2877,9 @@ def tool_summary(r):
         if not scheds:
             return "no saved schedule"
         sc = scheds[0]
-        return "%s (%s shifts)" % (sc.get("week_start") or "schedule", sum(1 for x in (sc.get("shifts") or []) if x.get("status") == "scheduled"))
+        n_shifts = sum(1 for x in (sc.get("shifts") or []) if x.get("status") == "scheduled")
+        n_roster = len(sc.get("roster") or [])
+        return "%s (%d shifts%s)" % (sc.get("week_start") or "schedule", n_shifts, (", %d staff" % n_roster) if n_roster else "")
     return "live data"
 
 
@@ -4574,7 +4576,7 @@ def init_v24():
         pass
 
 
-# ----------------------------------------------------------------------------- v2.4.1: Work Schedule OCR (Phase 1B)
+# ----------------------------------------------------------------------------- v2.4.2: Full-Roster Work Schedule OCR
 
 SCHEDULES_DIR = os.environ.get("GABRIEL_SCHEDULES_DIR") or os.path.join(USB, "files", "Work", "schedules")
 SCHEDULE_UPLOAD_MAX = 15 * 1024 ** 2
@@ -4590,44 +4592,60 @@ SCHEDULE_DAY_MAP = {
     "sun": "Sun", "sunday": "Sun",
 }
 SCHEDULE_STATUSES = {"scheduled", "off", "unknown"}
+SCHEDULE_OCR_MODELS = ("gemini-3-flash-preview", "gemini-2.5-flash")
+SCHEDULE_OCR_MAX_TOKENS = 8192
+SCHEDULE_MAX_EMPLOYEES = 60
+SCHEDULE_UNMATCHED_WARNING = (
+    "Could not auto-match your row — showing full store roster; tap 'This is me' on your name."
+)
 ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
-SCHEDULE_RESPONSE_SCHEMA = {
+SCHEDULE_SHIFT_ITEM_SCHEMA = {
     "type": "OBJECT",
     "properties": {
-        "employee_name": {"type": "STRING", "nullable": True},
+        "date": {"type": "STRING", "nullable": True},
+        "day_of_week": {
+            "type": "STRING",
+            "enum": list(SCHEDULE_DAYS),
+            "nullable": True,
+        },
+        "status": {
+            "type": "STRING",
+            "enum": ["scheduled", "off", "unknown"],
+        },
+        "start_time": {"type": "STRING", "nullable": True},
+        "end_time": {"type": "STRING", "nullable": True},
+        "role": {"type": "STRING", "nullable": True},
+        "notes": {"type": "STRING", "nullable": True},
+    },
+    "required": ["date", "day_of_week", "status", "start_time", "end_time", "role", "notes"],
+}
+
+SCHEDULE_OCR_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
         "store_number": {"type": "STRING", "nullable": True},
         "week_start": {"type": "STRING", "nullable": True},
         "week_end": {"type": "STRING", "nullable": True},
-        "total_hours": {"type": "NUMBER", "nullable": True},
-        "shifts": {
+        "employees": {
             "type": "ARRAY",
             "items": {
                 "type": "OBJECT",
                 "properties": {
-                    "date": {"type": "STRING", "nullable": True},
-                    "day_of_week": {
-                        "type": "STRING",
-                        "enum": list(SCHEDULE_DAYS),
-                        "nullable": True,
-                    },
-                    "status": {
-                        "type": "STRING",
-                        "enum": ["scheduled", "off", "unknown"],
-                    },
-                    "start_time": {"type": "STRING", "nullable": True},
-                    "end_time": {"type": "STRING", "nullable": True},
+                    "employee_name": {"type": "STRING", "nullable": True},
                     "role": {"type": "STRING", "nullable": True},
-                    "notes": {"type": "STRING", "nullable": True},
+                    "total_hours": {"type": "NUMBER", "nullable": True},
+                    "shifts": {"type": "ARRAY", "items": SCHEDULE_SHIFT_ITEM_SCHEMA},
                 },
-                "required": ["date", "day_of_week", "status", "start_time", "end_time", "role", "notes"],
+                "required": ["employee_name", "role", "total_hours", "shifts"],
             },
         },
         "warnings": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
-    "required": ["employee_name", "store_number", "week_start", "week_end", "total_hours", "shifts", "warnings"],
+    "required": ["store_number", "week_start", "week_end", "employees", "warnings"],
 }
+SCHEDULE_RESPONSE_SCHEMA = SCHEDULE_OCR_SCHEMA
 
 
 def init_v241():
@@ -4643,6 +4661,7 @@ def init_v241():
               store_number TEXT NOT NULL DEFAULT '',
               total_hours REAL,
               shifts_json TEXT NOT NULL DEFAULT '[]',
+              roster_json TEXT NOT NULL DEFAULT '[]',
               warnings_json TEXT NOT NULL DEFAULT '[]',
               image_path TEXT,
               source_model TEXT NOT NULL DEFAULT '',
@@ -4652,6 +4671,14 @@ def init_v241():
             CREATE INDEX IF NOT EXISTS work_schedules_week ON work_schedules(week_start DESC, id DESC);
             """
         )
+
+
+def init_v242():
+    """Idempotently add roster_json column to existing v2.4.1 work_schedules tables."""
+    with db() as c:
+        cols = {row[1] for row in c.execute("PRAGMA table_info(work_schedules)").fetchall()}
+        if "roster_json" not in cols:
+            c.execute("ALTER TABLE work_schedules ADD COLUMN roster_json TEXT NOT NULL DEFAULT '[]'")
 
 
 def _valid_iso_date(val):
@@ -4701,6 +4728,23 @@ def _shift_duration_hours(start_hhmm, end_hhmm):
     return round((e_min - s_min) / 60.0, 2)
 
 
+def _times_overlap(s1, e1, s2, e2):
+    """Return True if two HH:MM shifts overlap (supporting overnight shifts)."""
+    if not (s1 and e1 and s2 and e2):
+        return False
+    a1, a2 = map(int, s1.split(":"))
+    b1, b2 = map(int, e1.split(":"))
+    c1, c2 = map(int, s2.split(":"))
+    d1, d2 = map(int, e2.split(":"))
+    sa, ea = a1 * 60 + a2, b1 * 60 + b2
+    sb, eb = c1 * 60 + c2, d1 * 60 + d2
+    if ea <= sa:
+        ea += 1440
+    if eb <= sb:
+        eb += 1440
+    return sa < eb and sb < ea
+
+
 def _fmt_12h(hhmm):
     if not hhmm:
         return ""
@@ -4713,6 +4757,18 @@ def _fmt_12h(hhmm):
     return "%d:%02d %s" % (h12, mn, ampm)
 
 
+def _fmt_12h_compact(hhmm):
+    if not hhmm:
+        return ""
+    m = HHMM_RE.match(str(hhmm))
+    if not m:
+        return str(hhmm)
+    h, mn = int(m.group(1)), int(m.group(2))
+    am = "a" if h < 12 else "p"
+    h12 = h % 12 or 12
+    return ("%d%s" % (h12, am)) if mn == 0 else ("%d:%02d%s" % (h12, mn, am))
+
+
 def _clean_short(val, max_len=120):
     if val is None:
         return None
@@ -4720,54 +4776,136 @@ def _clean_short(val, max_len=120):
     return s or None
 
 
-def validate_and_normalize_schedule(raw, is_ocr=False):
-    """Validate dates, 24h times, statuses, and weekly hours; returns normalized dict with warnings."""
-    if not isinstance(raw, dict):
-        raise ValueError("schedule payload must be an object")
-    warnings = []
-    seen_warn = set()
+def _clean_name_parts(name):
+    raw = str(name or "").strip().lower()
+    return [t for t in re.split(r"[^a-z0-9]+", raw) if t]
 
-    def add_warn(msg):
-        msg = re.sub(r"\s+", " ", str(msg or "")).strip()[:280]
-        if msg and msg.lower() not in seen_warn:
-            seen_warn.add(msg.lower())
-            warnings.append(msg)
 
-    for w in (raw.get("warnings") or []):
-        if str(w or "").startswith("Printed total (") and "differs from calculated shift hours" in str(w or ""):
-            continue
-        add_warn(w)
+def _match_owner_index(roster, preferred_name=None):
+    """Find the owner's row index inside roster. Returns (index_or_None, matched_bool)."""
+    if not roster:
+        return None, False
 
-    emp = _clean_short(raw.get("employee_name"), 100) or ""
-    store = _clean_short(raw.get("store_number"), 40) or ""
+    if preferred_name and str(preferred_name).strip():
+        pref_raw = re.sub(r"\s+", " ", str(preferred_name).strip().lower())
+        pref_tokens = [t for t in _clean_name_parts(pref_raw) if len(t) >= 2]
+        for i, emp in enumerate(roster):
+            en = re.sub(r"\s+", " ", str(emp.get("employee_name") or "").strip().lower())
+            if en and en == pref_raw:
+                return i, True
+        if pref_tokens:
+            pref_set = set(pref_tokens)
+            for i, emp in enumerate(roster):
+                et = set(_clean_name_parts(emp.get("employee_name") or ""))
+                if pref_set.issubset(et):
+                    return i, True
+        return None, False
 
-    ws_raw = raw.get("week_start")
-    we_raw = raw.get("week_end")
-    week_start = _valid_iso_date(ws_raw)
-    if ws_raw and not week_start:
-        add_warn("Invalid week start date '%s' ignored." % str(ws_raw)[:32])
-    week_end = _valid_iso_date(we_raw)
-    if we_raw and not week_end:
-        add_warn("Invalid week end date '%s' ignored." % str(we_raw)[:32])
+    owner_raw = str(OWNER or "").strip()
+    if not owner_raw or owner_raw.lower() == "owner":
+        return None, False
 
-    total_hours = None
-    th_raw = raw.get("total_hours")
-    if th_raw is not None and str(th_raw).strip() != "":
-        try:
-            th_val = float(th_raw)
-            if 0 <= th_val <= 168:
-                total_hours = round(th_val, 2)
+    owner_parts = [t for t in _clean_name_parts(owner_raw) if t != "owner"]
+    owner_long = [t for t in owner_parts if len(t) >= 2]
+    if not owner_long:
+        return None, False
+
+    owner_set = set(owner_long)
+    owner_first = owner_long[0]
+    owner_last = owner_long[-1] if len(owner_long) > 1 else None
+
+    # Pass 1: exact normalized string or full token set match (handles "DOE, JANE" vs "Jane Doe")
+    owner_norm = re.sub(r"\s+", " ", owner_raw.lower())
+    for i, emp in enumerate(roster):
+        en = re.sub(r"\s+", " ", str(emp.get("employee_name") or "").strip().lower())
+        if en and en == owner_norm:
+            return i, True
+    for i, emp in enumerate(roster):
+        et = set(_clean_name_parts(emp.get("employee_name") or ""))
+        if owner_set.issubset(et):
+            return i, True
+
+    # Pass 2: last name + first initial (e.g. "DOE, J" or "Doe, J.")
+    if owner_last:
+        for i, emp in enumerate(roster):
+            et = _clean_name_parts(emp.get("employee_name") or "")
+            if owner_last in et and any(t == owner_first[0] or (len(t) > 1 and t.startswith(owner_first[:2])) for t in et if t != owner_last):
+                return i, True
+        # Pass 3: first name + last initial (e.g. "Jane D" or "Jane D.")
+        for i, emp in enumerate(roster):
+            et = _clean_name_parts(emp.get("employee_name") or "")
+            if owner_first in et and any(t == owner_last[0] or (len(t) > 1 and t.startswith(owner_last[:2])) for t in et if t != owner_first):
+                return i, True
+
+    # Pass 4: unique single token match (prefer last name, then first name)
+    for tok in ([owner_last, owner_first] if owner_last else [owner_first]):
+        hits = [i for i, emp in enumerate(roster) if tok in _clean_name_parts(emp.get("employee_name") or "")]
+        if len(hits) == 1:
+            return hits[0], True
+    # Pass 5: substring match if unique
+    for tok in ([owner_last, owner_first] if owner_last else [owner_first]):
+        if len(tok) >= 4:
+            hits = [i for i, emp in enumerate(roster) if tok in str(emp.get("employee_name") or "").lower()]
+            if len(hits) == 1:
+                return hits[0], True
+
+    return None, False
+
+
+def _shifts_same_day(sh_a, sh_b):
+    da, db_ = sh_a.get("date"), sh_b.get("date")
+    if da and db_:
+        return da == db_
+    wa, wb = sh_a.get("day_of_week"), sh_b.get("day_of_week")
+    return bool(wa and wb and wa == wb)
+
+
+def _compute_coworkers_for_shifts(owner_shifts, roster, owner_idx=None, owner_emp_name=""):
+    """Return a copy of owner_shifts where every shift includes coworkers working that same day."""
+    if not roster:
+        return [dict(sh, coworkers=list(sh.get("coworkers") or []) if isinstance(sh.get("coworkers"), list) else []) for sh in owner_shifts]
+
+    owner_norm = re.sub(r"\s+", " ", str(owner_emp_name or "").strip().lower())
+    out = []
+    for sh in owner_shifts:
+        sh_copy = dict(sh)
+        st_owner = sh_copy.get("status")
+        os_t, oe_t = sh_copy.get("start_time"), sh_copy.get("end_time")
+        cws = []
+        for idx, emp in enumerate(roster):
+            if owner_idx is not None:
+                if idx == owner_idx:
+                    continue
             else:
-                add_warn("Printed total hours (%s) out of range; ignored." % str(th_raw)[:16])
-        except (ValueError, TypeError):
-            add_warn("Invalid total hours value '%s' ignored." % str(th_raw)[:24])
+                en = re.sub(r"\s+", " ", str(emp.get("employee_name") or "").strip().lower())
+                if owner_norm and en == owner_norm:
+                    continue
+            other_shifts = emp.get("shifts") or []
+            matched_sh = None
+            for osh in other_shifts:
+                if _shifts_same_day(sh_copy, osh):
+                    matched_sh = osh
+                    break
+            if not matched_sh or matched_sh.get("status") != "scheduled":
+                continue
+            cs_t, ce_t = matched_sh.get("start_time"), matched_sh.get("end_time")
+            overlaps = False
+            if st_owner == "scheduled" and os_t and oe_t and cs_t and ce_t:
+                overlaps = _times_overlap(os_t, oe_t, cs_t, ce_t)
+            cws.append({
+                "name": emp.get("employee_name") or "Staff",
+                "role": matched_sh.get("role") or emp.get("role") or None,
+                "start_time": cs_t,
+                "end_time": ce_t,
+                "overlaps": overlaps,
+            })
+        cws.sort(key=lambda x: (x.get("start_time") or "99:99", (x.get("name") or "").lower()))
+        sh_copy["coworkers"] = cws
+        out.append(sh_copy)
+    return out
 
-    raw_shifts = raw.get("shifts")
-    if raw_shifts is None:
-        raw_shifts = []
-    if not isinstance(raw_shifts, list):
-        raise ValueError("shifts must be a list")
 
+def _normalize_shift_list(raw_shifts, add_warn, is_ocr=False, prefix=""):
     shifts = []
     calc_total = 0.0
     for idx, sh in enumerate(raw_shifts[:14]):
@@ -4776,7 +4914,7 @@ def validate_and_normalize_schedule(raw, is_ocr=False):
         d_raw = sh.get("date")
         dt = _valid_iso_date(d_raw)
         if d_raw and not dt:
-            add_warn("Shift %d had invalid date '%s'." % (idx + 1, str(d_raw)[:24]))
+            add_warn("%sShift %d had invalid date '%s'." % (prefix, idx + 1, str(d_raw)[:24]))
         dow = _norm_day(sh.get("day_of_week"), dt)
         st = str(sh.get("status") or "unknown").strip().lower()
         if st not in SCHEDULE_STATUSES:
@@ -4786,15 +4924,15 @@ def validate_and_normalize_schedule(raw, is_ocr=False):
         start_t = _valid_hhmm(s_raw)
         end_t = _valid_hhmm(e_raw)
         if s_raw and not start_t:
-            add_warn("%s start time '%s' is not valid HH:MM." % (dow or dt or ("Shift %d" % (idx + 1)), str(s_raw)[:20]))
+            add_warn("%s%s start time '%s' is not valid HH:MM." % (prefix, dow or dt or ("Shift %d" % (idx + 1)), str(s_raw)[:20]))
         if e_raw and not end_t:
-            add_warn("%s end time '%s' is not valid HH:MM." % (dow or dt or ("Shift %d" % (idx + 1)), str(e_raw)[:20]))
+            add_warn("%s%s end time '%s' is not valid HH:MM." % (prefix, dow or dt or ("Shift %d" % (idx + 1)), str(e_raw)[:20]))
         if st == "off":
             start_t = None
             end_t = None
         dur = _shift_duration_hours(start_t, end_t) if st == "scheduled" else None
         if st == "scheduled" and (not start_t or not end_t) and is_ocr:
-            add_warn("%s shift is missing a clear start or end time — please check photo." % (dow or dt or ("Shift %d" % (idx + 1))))
+            add_warn("%s%s shift is missing a clear start or end time — please check photo." % (prefix, dow or dt or ("Shift %d" % (idx + 1))))
         if dur is not None:
             calc_total += dur
         shifts.append({
@@ -4809,14 +4947,177 @@ def validate_and_normalize_schedule(raw, is_ocr=False):
 
     if any(x.get("date") for x in shifts):
         shifts.sort(key=lambda x: (x.get("date") or "9999-99-99", SCHEDULE_DAYS.index(x["day_of_week"]) if x.get("day_of_week") in SCHEDULE_DAYS else 99))
+    elif shifts:
+        shifts.sort(key=lambda x: SCHEDULE_DAYS.index(x["day_of_week"]) if x.get("day_of_week") in SCHEDULE_DAYS else 99)
 
-    valid_dates = [x["date"] for x in shifts if x.get("date")]
-    if not week_start and valid_dates:
-        week_start = min(valid_dates)
-    if not week_end and valid_dates:
-        week_end = max(valid_dates)
+    return shifts, round(calc_total, 2)
 
-    calc_hours = round(calc_total, 2)
+
+def _skeleton_days_from_roster(roster, week_start="", week_end=""):
+    seen = {}
+    for emp in roster:
+        for sh in emp.get("shifts") or []:
+            dt = sh.get("date")
+            dow = sh.get("day_of_week")
+            key = dt or dow
+            if key and key not in seen:
+                seen[key] = {"date": dt, "day_of_week": dow, "status": "unknown", "start_time": None, "end_time": None, "role": None, "notes": None}
+    days = list(seen.values())
+    if not days and week_start and _valid_iso_date(week_start):
+        base = datetime.strptime(week_start, "%Y-%m-%d")
+        for i in range(7):
+            d = base + timedelta(days=i)
+            days.append({"date": d.strftime("%Y-%m-%d"), "day_of_week": SCHEDULE_DAYS[d.weekday()], "status": "unknown", "start_time": None, "end_time": None, "role": None, "notes": None})
+    if any(x.get("date") for x in days):
+        days.sort(key=lambda x: (x.get("date") or "9999-99-99", SCHEDULE_DAYS.index(x["day_of_week"]) if x.get("day_of_week") in SCHEDULE_DAYS else 99))
+    else:
+        days.sort(key=lambda x: SCHEDULE_DAYS.index(x["day_of_week"]) if x.get("day_of_week") in SCHEDULE_DAYS else 99)
+    return days[:14]
+
+
+def _normalize_roster(raw_roster, add_warn, is_ocr=False):
+    if raw_roster is None:
+        return []
+    if not isinstance(raw_roster, list):
+        raise ValueError("roster/employees must be a list")
+    roster = []
+    for r_idx, emp in enumerate(raw_roster[:SCHEDULE_MAX_EMPLOYEES]):
+        if not isinstance(emp, dict):
+            continue
+        name = _clean_short(emp.get("employee_name") or emp.get("name"), 100) or ("Employee %d" % (r_idx + 1))
+        role = _clean_short(emp.get("role"), 60)
+        total_hours = None
+        th_raw = emp.get("total_hours")
+        if th_raw is not None and str(th_raw).strip() != "":
+            try:
+                th_val = float(th_raw)
+                if 0 <= th_val <= 168:
+                    total_hours = round(th_val, 2)
+                else:
+                    add_warn("%s printed total hours (%s) out of range; ignored." % (name, str(th_raw)[:16]))
+            except (ValueError, TypeError):
+                add_warn("%s invalid total hours '%s' ignored." % (name, str(th_raw)[:24]))
+        raw_shifts = emp.get("shifts")
+        if raw_shifts is None:
+            raw_shifts = []
+        if not isinstance(raw_shifts, list):
+            continue
+        shifts, calc_hours = _normalize_shift_list(raw_shifts, add_warn, is_ocr=is_ocr, prefix=(name + ": ") if is_ocr else "")
+        roster.append({
+            "employee_name": name,
+            "role": role,
+            "total_hours": total_hours,
+            "calculated_hours": calc_hours,
+            "shifts": shifts,
+        })
+    return roster
+
+
+def validate_and_normalize_schedule(raw, is_ocr=False, preferred_owner=None):
+    """Validate single-employee or full-store-roster schedule; compute coworkers and overlaps."""
+    if not isinstance(raw, dict):
+        raise ValueError("schedule payload must be an object")
+    warnings = []
+    seen_warn = set()
+
+    def add_warn(msg):
+        msg = re.sub(r"\s+", " ", str(msg or "")).strip()[:280]
+        if msg and msg.lower() not in seen_warn:
+            seen_warn.add(msg.lower())
+            warnings.append(msg)
+
+    for w in (raw.get("warnings") or []):
+        ws_txt = str(w or "")
+        if ws_txt.startswith("Printed total (") and "differs from calculated shift hours" in ws_txt:
+            continue
+        if ws_txt.strip() == SCHEDULE_UNMATCHED_WARNING:
+            continue
+        add_warn(ws_txt)
+
+    store = _clean_short(raw.get("store_number"), 40) or ""
+    ws_raw = raw.get("week_start")
+    we_raw = raw.get("week_end")
+    week_start = _valid_iso_date(ws_raw)
+    if ws_raw and not week_start:
+        add_warn("Invalid week start date '%s' ignored." % str(ws_raw)[:32])
+    week_end = _valid_iso_date(we_raw)
+    if we_raw and not week_end:
+        add_warn("Invalid week end date '%s' ignored." % str(we_raw)[:32])
+
+    raw_roster = raw.get("roster") if "roster" in raw else raw.get("employees")
+    roster = _normalize_roster(raw_roster, add_warn, is_ocr=is_ocr)
+    roster_has_shifts = any(bool(e.get("shifts")) for e in roster)
+
+    emp = _clean_short(raw.get("employee_name"), 100) or ""
+    total_hours = None
+    th_raw = raw.get("total_hours")
+    if th_raw is not None and str(th_raw).strip() != "":
+        try:
+            th_val = float(th_raw)
+            if 0 <= th_val <= 168:
+                total_hours = round(th_val, 2)
+            else:
+                add_warn("Printed total hours (%s) out of range; ignored." % str(th_raw)[:16])
+        except (ValueError, TypeError):
+            add_warn("Invalid total hours value '%s' ignored." % str(th_raw)[:24])
+
+    owner_idx = None
+    matched_owner = False
+    if roster and roster_has_shifts:
+        target_pref = preferred_owner if preferred_owner is not None else (emp or None)
+        if preferred_owner is not None or is_ocr or not raw.get("shifts"):
+            owner_idx, matched_owner = _match_owner_index(roster, preferred_name=target_pref)
+            if not matched_owner and preferred_owner is None and emp:
+                owner_idx, matched_owner = _match_owner_index(roster, preferred_name=None)
+        else:
+            owner_idx, matched_owner = _match_owner_index(roster, preferred_name=emp or None)
+
+        if matched_owner and owner_idx is not None:
+            o_row = roster[owner_idx]
+            emp = o_row["employee_name"]
+            if preferred_owner is not None or is_ocr or not raw.get("shifts"):
+                shifts = [dict(x) for x in o_row["shifts"]]
+                calc_hours = o_row["calculated_hours"]
+                if total_hours is None or preferred_owner is not None or is_ocr:
+                    total_hours = o_row["total_hours"]
+            else:
+                raw_shifts = raw.get("shifts")
+                if not isinstance(raw_shifts, list):
+                    raise ValueError("shifts must be a list")
+                shifts, calc_hours = _normalize_shift_list(raw_shifts, add_warn, is_ocr=False)
+                roster[owner_idx] = dict(o_row, shifts=[dict(x) for x in shifts], calculated_hours=calc_hours)
+        else:
+            if raw.get("shifts") and not is_ocr and preferred_owner is None:
+                raw_shifts = raw.get("shifts")
+                if not isinstance(raw_shifts, list):
+                    raise ValueError("shifts must be a list")
+                shifts, calc_hours = _normalize_shift_list(raw_shifts, add_warn, is_ocr=False)
+                if not emp:
+                    add_warn(SCHEDULE_UNMATCHED_WARNING)
+            else:
+                emp = ""
+                total_hours = None
+                shifts = _skeleton_days_from_roster(roster, week_start or "", week_end or "")
+                calc_hours = 0.0
+                add_warn(SCHEDULE_UNMATCHED_WARNING)
+    else:
+        raw_shifts = raw.get("shifts")
+        if raw_shifts is None:
+            raw_shifts = []
+        if not isinstance(raw_shifts, list):
+            raise ValueError("shifts must be a list")
+        shifts, calc_hours = _normalize_shift_list(raw_shifts, add_warn, is_ocr=is_ocr)
+
+    all_dates = [x["date"] for x in shifts if x.get("date")]
+    for e_row in roster:
+        all_dates.extend(x["date"] for x in (e_row.get("shifts") or []) if x.get("date"))
+    if not week_start and all_dates:
+        week_start = min(all_dates)
+    if not week_end and all_dates:
+        week_end = max(all_dates)
+
+    shifts = _compute_coworkers_for_shifts(shifts, roster, owner_idx=owner_idx, owner_emp_name=emp)
+
     if total_hours is not None and any(x.get("status") == "scheduled" and x.get("start_time") and x.get("end_time") for x in shifts):
         if abs(calc_hours - total_hours) > 0.5:
             add_warn("Printed total (%.2fh) differs from calculated shift hours (%.2fh) — double-check times." % (total_hours, calc_hours))
@@ -4828,7 +5129,9 @@ def validate_and_normalize_schedule(raw, is_ocr=False):
         "week_end": week_end or "",
         "total_hours": total_hours,
         "calculated_hours": calc_hours,
+        "matched_owner": matched_owner,
         "shifts": shifts,
+        "roster": roster,
         "warnings": warnings,
     }
 
@@ -4841,27 +5144,43 @@ def _schedule_row_to_dict(r):
     except (ValueError, TypeError):
         shifts = []
     try:
+        raw_roster = r["roster_json"] if "roster_json" in r.keys() else "[]"
+        roster = json.loads(raw_roster or "[]")
+        if not isinstance(roster, list):
+            roster = []
+    except (ValueError, TypeError):
+        roster = []
+    try:
         warnings = json.loads(r["warnings_json"] or "[]")
         if not isinstance(warnings, list):
             warnings = []
     except (ValueError, TypeError):
         warnings = []
+
+    emp_name = r["employee_name"] or ""
+    owner_idx = None
+    if roster and emp_name:
+        owner_idx, _ = _match_owner_index(roster, preferred_name=emp_name)
+    shifts = _compute_coworkers_for_shifts(shifts, roster, owner_idx=owner_idx, owner_emp_name=emp_name)
+
     calc = 0.0
     for sh in shifts:
-        if isinstance(sh, dict) and sh.get("status") == "scheduled":
+        if sh.get("status") == "scheduled":
             d = _shift_duration_hours(sh.get("start_time"), sh.get("end_time"))
             if d is not None:
                 calc += d
-    has_img = bool(r["image_path"] and os.path.isfile(r["image_path"]))
+    img = r["image_path"]
+    has_img = bool(img and os.path.isfile(img))
     return {
         "id": r["id"],
         "week_start": r["week_start"] or "",
         "week_end": r["week_end"] or "",
-        "employee_name": r["employee_name"] or "",
+        "employee_name": emp_name,
         "store_number": r["store_number"] or "",
         "total_hours": r["total_hours"],
         "calculated_hours": round(calc, 2),
         "shifts": shifts,
+        "roster": roster,
         "warnings": warnings,
         "has_image": has_img,
         "image_url": ("/api/schedules/%d/image" % r["id"]) if has_img else None,
@@ -4917,10 +5236,10 @@ def create_work_schedule(raw, image_path=None, source_model="manual", is_ocr=Fal
     with db() as c:
         cur = c.execute(
             "INSERT INTO work_schedules(week_start, week_end, employee_name, store_number, total_hours, "
-            "shifts_json, warnings_json, image_path, source_model) VALUES(?,?,?,?,?,?,?,?,?)",
+            "shifts_json, roster_json, warnings_json, image_path, source_model) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (norm["week_start"], norm["week_end"], norm["employee_name"], norm["store_number"],
-             norm["total_hours"], json.dumps(norm["shifts"]), json.dumps(norm["warnings"]),
-             image_path, str(source_model or "manual")[:80]),
+             norm["total_hours"], json.dumps(norm["shifts"]), json.dumps(norm["roster"]),
+             json.dumps(norm["warnings"]), image_path, str(source_model or "manual")[:80]),
         )
         sid = cur.lastrowid
     return get_work_schedule(sid)
@@ -4929,22 +5248,30 @@ def create_work_schedule(raw, image_path=None, source_model="manual", is_ocr=Fal
 def update_work_schedule(sid, patch):
     sid = int(sid)
     existing = get_work_schedule(sid)
+    preferred_owner = None
+    if "owner_employee_name" in patch and str(patch.get("owner_employee_name") or "").strip():
+        preferred_owner = str(patch.get("owner_employee_name")).strip()
+    roster_in = patch["roster"] if "roster" in patch else (patch["employees"] if "employees" in patch else existing["roster"])
     merged = {
-        "employee_name": patch["employee_name"] if "employee_name" in patch else existing["employee_name"],
+        "employee_name": preferred_owner if preferred_owner else (patch["employee_name"] if "employee_name" in patch else existing["employee_name"]),
         "store_number": patch["store_number"] if "store_number" in patch else existing["store_number"],
         "week_start": patch["week_start"] if "week_start" in patch else existing["week_start"],
         "week_end": patch["week_end"] if "week_end" in patch else existing["week_end"],
         "total_hours": patch["total_hours"] if "total_hours" in patch else existing["total_hours"],
-        "shifts": patch["shifts"] if "shifts" in patch else existing["shifts"],
+        "shifts": patch["shifts"] if ("shifts" in patch and not preferred_owner) else existing["shifts"],
+        "roster": roster_in,
         "warnings": patch["warnings"] if "warnings" in patch else existing["warnings"],
     }
-    norm = validate_and_normalize_schedule(merged, is_ocr=False)
+    norm = validate_and_normalize_schedule(merged, is_ocr=False, preferred_owner=preferred_owner)
+    if preferred_owner and not norm.get("matched_owner"):
+        raise ValueError("employee '%s' not found in roster" % preferred_owner[:60])
     with db() as c:
         c.execute(
             "UPDATE work_schedules SET week_start=?, week_end=?, employee_name=?, store_number=?, "
-            "total_hours=?, shifts_json=?, warnings_json=?, updated_at=datetime('now','localtime') WHERE id=?",
+            "total_hours=?, shifts_json=?, roster_json=?, warnings_json=?, updated_at=datetime('now','localtime') WHERE id=?",
             (norm["week_start"], norm["week_end"], norm["employee_name"], norm["store_number"],
-             norm["total_hours"], json.dumps(norm["shifts"]), json.dumps(norm["warnings"]), sid),
+             norm["total_hours"], json.dumps(norm["shifts"]), json.dumps(norm["roster"]),
+             json.dumps(norm["warnings"]), sid),
         )
     return get_work_schedule(sid)
 
@@ -4961,27 +5288,25 @@ def delete_work_schedule(sid):
 
 
 def _schedule_ocr_prompt():
-    owner_name = OWNER.strip() or "Owner"
-    tokens = [t for t in re.split(r"\s+", owner_name) if len(t) >= 2 and t.lower() != "owner"]
-    roster_hint = (
-        "If this is a multi-employee roster, extract ONLY %s's row (matching %s)."
-        % (owner_name, " / ".join(tokens))
-        if tokens
-        else "If this is a multi-employee roster, extract ONLY the owner's row."
-    )
     return (
-        "You are reading a photo or screenshot of a retail/store work schedule. "
-        + roster_hint + " "
+        "You are reading a photo or screenshot of a printed or digital retail/store weekly work schedule. "
+        "Extract the ENTIRE weekly store schedule for ALL employees shown on the sheet — every single employee row "
+        "and every day column (Mon-Sun or Sun-Sat) so we know both every shift AND who works together each day.\n"
         "Return strict JSON matching the provided schema:\n"
-        "- Use ISO dates YYYY-MM-DD whenever visible; otherwise null.\n"
-        "- Normalize day_of_week to one of: Mon, Tue, Wed, Thu, Fri, Sat, Sun (or null).\n"
-        "- Use 24-hour HH:MM format for start_time and end_time (e.g. '08:00', '16:30').\n"
-        "- For days marked OFF / unavailable / blank day off, set status='off', start_time=null, end_time=null.\n"
+        "- Include store_number, week_start, and week_end if visible (ISO dates YYYY-MM-DD).\n"
+        "- For each employee row in employees[], preserve the exact printed employee_name, their role/position if shown, "
+        "and their printed total_hours if visible.\n"
+        "- Inside each employee's shifts[], include one entry per day shown on the sheet:\n"
+        "  * date: ISO YYYY-MM-DD whenever visible or derivable from the week header; otherwise null.\n"
+        "  * day_of_week: one of Mon, Tue, Wed, Thu, Fri, Sat, Sun (or null).\n"
+        "  * status: 'scheduled' for a shift, 'off' for OFF / blank day off / unavailable / requested off, "
+        "'unknown' only if the cell is unreadable.\n"
+        "  * start_time and end_time: convert ALL times to 24-hour HH:MM (e.g. '8:00 AM' -> '08:00', '1:30 PM' -> '13:30', '9:30p' -> '21:30').\n"
+        "  * role: shift-specific role/job code if different from or shown in the cell (otherwise null).\n"
+        "  * notes: brief cell note (e.g. 'REQ OFF', 'TRUCK', 'MOD') if shown; otherwise null.\n"
         "- If a cell is blurry, glare-covered, cropped, or uncertain, do NOT guess: set the uncertain field to null "
         "(use status='unknown' if unsure whether scheduled or off) and add a short explanation in warnings.\n"
-        "- Extract store_number and printed total_hours if visible.\n"
-        "- If the image is NOT a work schedule at all, return shifts: [] and add a clear warning explaining "
-        "that it does not look like a work schedule."
+        "- ONLY return employees: [] if the image is genuinely NOT a work schedule at all, and explain why in warnings."
     )
 
 
@@ -4994,21 +5319,27 @@ def _strip_json_fences(text):
     return t.strip()
 
 
-def _schedule_gemini_endpoint(settings):
+def _schedule_vision_candidates(settings):
+    """Return ordered list of (url, model, is_native_gemini) to try for Vision OCR."""
     base = str((settings or {}).get("turbo_base_url") or "").strip().rstrip("/")
-    model = str((settings or {}).get("turbo_model") or "").strip()
-    if not (model.startswith("gemini-") and TURBO_MODEL_RE.match(model)):
-        model = GEMINI_DEFAULT_MODEL
-    if "generativelanguage.googleapis.com" in base:
-        native_base = re.sub(r"/openai/?$", "", base)
-        return "%s/models/%s:generateContent" % (native_base, urllib.parse.quote(model, safe="-._")), model, True
-    if base and model:
-        return "%s/chat/completions" % base, model, False
-    return "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % urllib.parse.quote(GEMINI_DEFAULT_MODEL, safe="-._"), GEMINI_DEFAULT_MODEL, True
+    cfg_model = str((settings or {}).get("turbo_model") or "").strip()
+    if base and "generativelanguage.googleapis.com" not in base:
+        if cfg_model:
+            return [("%s/chat/completions" % base, cfg_model, False)]
+    native_base = re.sub(r"/openai/?$", "", base) if "generativelanguage.googleapis.com" in base else "https://generativelanguage.googleapis.com/v1beta"
+    models = []
+    for m in list(SCHEDULE_OCR_MODELS) + ([cfg_model] if cfg_model.startswith("gemini-") and TURBO_MODEL_RE.match(cfg_model) else []) + [GEMINI_DEFAULT_MODEL]:
+        if m and m not in models:
+            models.append(m)
+    return [("%s/models/%s:generateContent" % (native_base, urllib.parse.quote(m, safe="-._")), m, True) for m in models]
+
+
+def _schedule_gemini_endpoint(settings):
+    return _schedule_vision_candidates(settings)[0]
 
 
 def parse_schedule_image(image_bytes, mime_type, settings=None):
-    """Parse a work schedule image via Gemini Vision Structured Outputs (zero external deps)."""
+    """Parse a full weekly store schedule image via Gemini Vision Structured Outputs with model fallback."""
     import base64
     if not image_bytes:
         raise ValueError("empty image upload")
@@ -5022,95 +5353,130 @@ def parse_schedule_image(image_bytes, mime_type, settings=None):
         raise ValueError("Gemini API key is not configured. Add your API key in Settings -> Turbo Brain to use Work Schedule OCR.")
 
     b64 = base64.b64encode(image_bytes).decode("ascii")
-    url, model, is_native_gemini = _schedule_gemini_endpoint(settings)
+    candidates = _schedule_vision_candidates(settings)
     prompt = _schedule_ocr_prompt()
 
-    if is_native_gemini:
-        payload = {
-            "contents": [{
-                "role": "user",
-                "parts": [
-                    {"text": prompt},
-                    {"inlineData": {"mimeType": mime_type, "data": b64}},
-                ],
-            }],
-            "generationConfig": {
-                "temperature": 0.1,
-                "responseMimeType": "application/json",
-                "responseSchema": SCHEDULE_RESPONSE_SCHEMA,
-            },
-        }
-        headers = {
-            "Content-Type": "application/json",
-            "x-goog-api-key": key,
-            "User-Agent": "Gabriel/" + VERSION,
-        }
-    else:
-        payload = {
-            "model": model,
-            "temperature": 0.1,
-            "response_format": {"type": "json_object"},
-            "messages": [{
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": prompt},
-                    {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (mime_type, b64)}},
-                ],
-            }],
-        }
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + key,
-            "User-Agent": "Gabriel/" + VERSION,
-        }
-
-    body = json.dumps(payload).encode("utf-8")
     raw_resp = None
-    for attempt in (1, 2):
-        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                raw_resp = resp.read().decode("utf-8", "replace")
-            break
-        except urllib.error.HTTPError as e:
-            if e.code == 503 and attempt == 1:
-                time.sleep(1.5)
-                continue
-            err_txt = ""
+    used_model = None
+    used_native = True
+    last_err = None
+
+    for c_idx, (url, model, is_native_gemini) in enumerate(candidates):
+        if is_native_gemini:
+            payload = {
+                "contents": [{
+                    "role": "user",
+                    "parts": [
+                        {"text": prompt},
+                        {"inlineData": {"mimeType": mime_type, "data": b64}},
+                    ],
+                }],
+                "generationConfig": {
+                    "temperature": 0.1,
+                    "maxOutputTokens": SCHEDULE_OCR_MAX_TOKENS,
+                    "responseMimeType": "application/json",
+                    "responseSchema": SCHEDULE_OCR_SCHEMA,
+                },
+            }
+            headers = {
+                "Content-Type": "application/json",
+                "x-goog-api-key": key,
+                "User-Agent": "Gabriel/" + VERSION,
+            }
+        else:
+            payload = {
+                "model": model,
+                "temperature": 0.1,
+                "max_tokens": SCHEDULE_OCR_MAX_TOKENS,
+                "response_format": {"type": "json_object"},
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (mime_type, b64)}},
+                    ],
+                }],
+            }
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + key,
+                "User-Agent": "Gabriel/" + VERSION,
+            }
+
+        body = json.dumps(payload).encode("utf-8")
+        try_next = False
+        for attempt in (1, 2):
+            req = urllib.request.Request(url, data=body, headers=headers, method="POST")
             try:
-                err_body = json.loads(e.read().decode("utf-8", "replace"))
-                err_txt = ((err_body.get("error") or {}).get("message") if isinstance(err_body.get("error"), dict) else str(err_body.get("error") or ""))[:200]
-            except Exception:  # noqa: BLE001
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    raw_resp = resp.read().decode("utf-8", "replace")
+                used_model = model
+                used_native = is_native_gemini
+                break
+            except urllib.error.HTTPError as e:
+                if e.code == 503 and attempt == 1:
+                    time.sleep(1.5)
+                    continue
                 err_txt = ""
-            raise ValueError("Vision OCR failed (HTTP %d)%s" % (e.code, (": " + err_txt) if err_txt else "")) from None
-        except Exception as e:  # noqa: BLE001
-            raise ValueError("Could not reach Gemini Vision API: %s" % str(e)[:160]) from None
+                try:
+                    err_body = json.loads(e.read().decode("utf-8", "replace"))
+                    err_txt = ((err_body.get("error") or {}).get("message") if isinstance(err_body.get("error"), dict) else str(err_body.get("error") or ""))[:200]
+                except Exception:  # noqa: BLE001
+                    err_txt = ""
+                last_err = "Vision OCR failed (HTTP %d)%s" % (e.code, (": " + err_txt) if err_txt else "")
+                low_err = err_txt.lower()
+                is_model_unavail = e.code == 404 or (
+                    e.code == 400 and any(k in low_err for k in ("not found", "not supported", "invalid model", "unknown model", "deprecated"))
+                )
+                if is_model_unavail and c_idx + 1 < len(candidates):
+                    try_next = True
+                    break
+                raise ValueError(last_err) from None
+            except Exception as e:  # noqa: BLE001
+                raise ValueError("Could not reach Gemini Vision API: %s" % str(e)[:160]) from None
+        if raw_resp is not None:
+            break
+        if not try_next:
+            break
+
+    if raw_resp is None:
+        raise ValueError(last_err or "Vision OCR failed across all configured models.")
 
     try:
         envelope = json.loads(raw_resp or "{}")
     except ValueError:
         raise ValueError("Vision OCR returned malformed response JSON.")
 
-    if is_native_gemini:
+    truncated = False
+    if used_native:
         cands = envelope.get("candidates") or []
         if not cands:
             raise ValueError("Vision OCR returned no candidates.")
+        if str(cands[0].get("finishReason") or "").upper() == "MAX_TOKENS":
+            truncated = True
         parts = ((cands[0].get("content") or {}).get("parts")) or []
         text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
     else:
         choices = envelope.get("choices") or []
         if not choices:
             raise ValueError("Vision OCR returned no choices.")
+        if str(choices[0].get("finish_reason") or "").lower() == "length":
+            truncated = True
         text = str(((choices[0].get("message") or {}).get("content")) or "")
 
     text = _strip_json_fences(text)
     try:
         parsed_raw = json.loads(text)
     except ValueError:
+        if truncated:
+            raise ValueError("The schedule photo was too dense and the AI response got cut off. Try uploading a closer or straighter photo.")
         raise ValueError("Vision OCR did not return valid JSON.")
 
+    if truncated and isinstance(parsed_raw, dict):
+        parsed_raw.setdefault("warnings", []).append("Response hit the output limit — verify the bottom rows against the photo.")
+
     norm = validate_and_normalize_schedule(parsed_raw, is_ocr=True)
-    norm["source_model"] = model
+    norm["source_model"] = used_model or ""
     return norm
 
 
@@ -5143,9 +5509,8 @@ def work_schedule_tool(week="current", day=""):
         return {"schedules": [], "note": "No work schedules saved yet."}
     wk = str(week or "current").strip().lower()
     dy = str(day or "").strip().lower()
-    today = datetime.now().date()
-    today_iso = today.isoformat()
-    tomorrow_iso = (today + timedelta(days=1)).isoformat()
+    today_iso = time.strftime("%Y-%m-%d")
+    tomorrow_iso = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
 
     target_date = None
     target_dow = None
@@ -5197,6 +5562,8 @@ def format_schedule_for_llm(data):
         hdr = "Week %s to %s" % (sc.get("week_start") or "?", sc.get("week_end") or "?")
         if sc.get("store_number"):
             hdr += " (Store #%s)" % sc["store_number"]
+        if sc.get("employee_name"):
+            hdr += " — %s" % sc["employee_name"]
         hrs = sc.get("total_hours") if sc.get("total_hours") is not None else sc.get("calculated_hours")
         if hrs is not None:
             hdr += " — %.2f hrs" % float(hrs)
@@ -5221,10 +5588,21 @@ def format_schedule_for_llm(data):
             if sh.get("notes"):
                 desc += " — %s" % sh["notes"]
             lines.append("  - %s: %s" % (lbl, desc))
+            cws = sh.get("coworkers") or []
+            if cws:
+                cw_parts = []
+                for cw in cws[:10]:
+                    if cw.get("start_time") and cw.get("end_time"):
+                        rng = "%s–%s" % (cw["start_time"], cw["end_time"])
+                    else:
+                        rng = "time TBD"
+                    tag = ", overlaps" if cw.get("overlaps") else ""
+                    cw_parts.append("%s (%s%s)" % (cw.get("name") or "Staff", rng, tag))
+                cw_lbl = "Working with" if st == "scheduled" else "Crew working"
+                lines.append("    %s: %s" % (cw_lbl, ", ".join(cw_parts)))
         for w in (sc.get("warnings") or [])[:3]:
             lines.append("  ! Warning: %s" % w)
-    return "\n".join(lines)[:2400]
-
+    return "\n".join(lines)[:3600]
 
 
 def init_v23():
@@ -6050,8 +6428,9 @@ class Handler(BaseHTTPRequestHandler):
                     if mime not in SCHEDULE_ALLOWED_MIME:
                         return self._json({"ok": False, "error": "unsupported image format — upload a JPEG, PNG, WEBP, or HEIC photo"}, 400)
                     parsed = parse_schedule_image(blob, mime, get_settings())
-                    if not parsed.get("shifts"):
-                        msg = "; ".join(parsed.get("warnings") or []) or "This image does not look like a work schedule."
+                    has_roster_shifts = any(bool(e.get("shifts")) for e in (parsed.get("roster") or []))
+                    if not parsed.get("shifts") and not has_roster_shifts:
+                        msg = "; ".join(parsed.get("warnings") or []) or "Could not find any employee shifts in this image. Please upload a clearer photo of the weekly schedule."
                         return self._json({"ok": False, "error": msg, "warnings": parsed.get("warnings") or []}, 422)
                     img_path = None
                     try:
@@ -6395,6 +6774,7 @@ def main():
     init_v23()
     init_v24()
     init_v241()
+    init_v242()
     db_maintain()
     match_skill("warm up the skills router")   # compile trigger patterns before the first chat
     srv = ThreadingHTTPServer((HOST, PORT), Handler)

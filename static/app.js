@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.4.1";
+  var APP_VERSION = "2.4.2";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -2246,10 +2246,23 @@
   })();
 
 
-  // ---------- v2.4.1: Work Schedule OCR (Phase 1B)
-  var sched = { list: [], activeId: null, parsing: false, confirmDel: null, editMode: null, editIdx: -1, editStatus: "scheduled" };
+  // ---------- v2.4.2: Full-Roster Work Schedule OCR + Coworkers
+  var sched = {
+    list: [],
+    activeId: null,
+    view: "mine",       // "mine" | "roster"
+    parsing: false,
+    confirmDel: null,
+    editMode: null,
+    editIdx: -1,
+    editStatus: "scheduled",
+  };
   var SCHED_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+  function localTodayIso() {
+    var d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
   function fmtDateShort(iso) {
     if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
     var p = iso.split("-"), d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
@@ -2269,6 +2282,33 @@
     var am = h < 12 ? "AM" : "PM", h12 = h % 12 || 12;
     return h12 + ":" + m + " " + am;
   }
+  function fmt12hCompact(hhmm) {
+    if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return hhmm || "";
+    var p = hhmm.split(":"), h = Number(p[0]), m = Number(p[1]);
+    var am = h < 12 ? "a" : "p", h12 = h % 12 || 12;
+    return m === 0 ? (h12 + am) : (h12 + ":" + String(m).padStart(2, "0") + am);
+  }
+  function fmtCompactName(full) {
+    var s = String(full || "").trim();
+    if (!s) return "Staff";
+    if (s.indexOf(",") !== -1) {
+      var parts = s.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+      if (parts.length >= 2) {
+        var first = parts[1].split(/\s+/)[0] || parts[1];
+        var last = parts[0].split(/\s+/)[0] || parts[0];
+        first = first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+        return first + " " + last.charAt(0).toUpperCase() + ".";
+      }
+    }
+    var words = s.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      var w0 = words[0];
+      if (w0 === w0.toUpperCase() && w0.length > 2) w0 = w0.charAt(0).toUpperCase() + w0.slice(1).toLowerCase();
+      return w0 + " " + words[words.length - 1].charAt(0).toUpperCase() + ".";
+    }
+    if (s === s.toUpperCase() && s.length > 2) return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+    return s;
+  }
   function shiftHours(sh) {
     if (!sh || sh.status !== "scheduled" || !sh.start_time || !sh.end_time) return null;
     if (!/^\d{2}:\d{2}$/.test(sh.start_time) || !/^\d{2}:\d{2}$/.test(sh.end_time)) return null;
@@ -2283,12 +2323,23 @@
     var n = Math.round(Number(v) * 100) / 100;
     return (n % 1 === 0 ? String(n) : n.toFixed(2).replace(/0$/, "")) + "h";
   }
-  function setSchedStatus(kind, htmlMsg) {
+  function setSchedStatus(kind, htmlMsg, dismissible) {
     var el = $("#schedStatus");
     if (!el) return;
-    if (!kind) { el.className = "sched-status hidden"; el.innerHTML = ""; return; }
+    if (!kind) {
+      el.className = "sched-status hidden";
+      el.setAttribute("role", "status");
+      el.innerHTML = "";
+      return;
+    }
     el.className = "sched-status " + kind;
-    el.innerHTML = htmlMsg;
+    el.setAttribute("role", kind === "error" ? "alert" : "status");
+    var dismissBtn = dismissible
+      ? '<button type="button" class="sched-status-x" id="schedStatusDismiss" aria-label="Dismiss message">×</button>'
+      : "";
+    el.innerHTML = '<div class="sched-status-body">' + htmlMsg + "</div>" + dismissBtn;
+    var xBtn = $("#schedStatusDismiss");
+    if (xBtn) xBtn.addEventListener("click", function () { setSchedStatus("", ""); });
   }
   function activeSchedule() {
     for (var i = 0; i < sched.list.length; i++) if (sched.list[i].id === sched.activeId) return sched.list[i];
@@ -2301,8 +2352,185 @@
       else if (!sched.list.some(function (x) { return x.id === sched.activeId; })) sched.activeId = sched.list[0].id;
       renderSchedules();
     }).catch(function (e) {
-      setSchedStatus("error", "<span>Couldn't load schedules: " + esc(e.message) + "</span>");
+      setSchedStatus("error", "<div><b>Couldn't load schedules</b><div>" + esc(e.message) + "</div></div>", true);
     });
+  }
+  function isOwnerName(sc, name) {
+    if (!sc || !sc.employee_name || !name) return false;
+    return String(sc.employee_name).trim().toLowerCase() === String(name).trim().toLowerCase();
+  }
+  function buildRosterDays(sc) {
+    var roster = sc.roster || [];
+    var dayMap = {};
+    var order = [];
+    function ensureDay(dt, dow) {
+      var k = dt || dow || "";
+      if (!k) return null;
+      if (!dayMap[k]) {
+        dayMap[k] = { key: k, date: dt || null, day_of_week: dow || null, entries: [] };
+        order.push(k);
+      }
+      return dayMap[k];
+    }
+    (sc.shifts || []).forEach(function (sh) { ensureDay(sh.date, sh.day_of_week); });
+    roster.forEach(function (emp) {
+      (emp.shifts || []).forEach(function (sh) {
+        var bucket = ensureDay(sh.date, sh.day_of_week);
+        if (!bucket) return;
+        bucket.entries.push({
+          employee_name: emp.employee_name || "Staff",
+          role: sh.role || emp.role || null,
+          total_hours: emp.total_hours,
+          status: sh.status || "unknown",
+          start_time: sh.start_time || null,
+          end_time: sh.end_time || null,
+          notes: sh.notes || null,
+          is_owner: isOwnerName(sc, emp.employee_name),
+        });
+      });
+    });
+    var days = order.map(function (k) { return dayMap[k]; });
+    days.sort(function (a, b) {
+      if (a.date && b.date && a.date !== b.date) return a.date < b.date ? -1 : 1;
+      if (a.date && !b.date) return -1;
+      if (!a.date && b.date) return 1;
+      var ia = SCHED_DAYS.indexOf(a.day_of_week), ib = SCHED_DAYS.indexOf(b.day_of_week);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    days.forEach(function (d) {
+      d.entries.sort(function (a, b) {
+        var rank = function (x) {
+          if (x.status === "scheduled") return 0;
+          if (x.status === "unknown") return 1;
+          return 2;
+        };
+        var ra = rank(a), rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        if (a.start_time && b.start_time && a.start_time !== b.start_time) return a.start_time < b.start_time ? -1 : 1;
+        if (a.start_time && !b.start_time) return -1;
+        if (!a.start_time && b.start_time) return 1;
+        return String(a.employee_name).toLowerCase().localeCompare(String(b.employee_name).toLowerCase());
+      });
+    });
+    return days;
+  }
+  function renderMyShifts(sc, todayIso) {
+    var shifts = sc.shifts || [];
+    if (!shifts.length) {
+      return '<div class="card sched-empty-sub">No shifts found for your row yet. Switch to <b>Full Roster</b> and tap <b>This is me</b> on your name.</div>';
+    }
+    return '<div class="sched-days">' + shifts.map(function (sh, idx) {
+      var st = sh.status === "scheduled" || sh.status === "off" ? sh.status : "unknown";
+      var isToday = Boolean(sh.date && sh.date === todayIso);
+      var dayLabel = sh.day_of_week || ("Day " + (idx + 1));
+      var dtLabel = fmtDateShort(sh.date);
+      var timeTxt = "Check photo";
+      var badgeTxt = "Check photo";
+      var durTxt = "";
+      if (st === "off") { timeTxt = "Day Off"; badgeTxt = "Off"; }
+      else if (st === "scheduled") {
+        if (sh.start_time && sh.end_time) {
+          timeTxt = fmt12h(sh.start_time) + " – " + fmt12h(sh.end_time);
+          var dh = shiftHours(sh);
+          if (dh != null) durTxt = fmtHrs(dh);
+        } else { timeTxt = "Time missing — tap to set"; }
+        badgeTxt = sh.role || "Scheduled";
+      } else if (sh.start_time || sh.end_time) {
+        timeTxt = (sh.start_time ? fmt12h(sh.start_time) : "?") + " – " + (sh.end_time ? fmt12h(sh.end_time) : "?");
+      }
+
+      var cws = sh.coworkers || [];
+      var cwHtml = "";
+      if (cws.length) {
+        var cwLabel = st === "scheduled" ? "Working with you" : "Crew on shift";
+        var pills = cws.map(function (cw) {
+          var rng = (cw.start_time && cw.end_time)
+            ? (fmt12hCompact(cw.start_time) + "–" + fmt12hCompact(cw.end_time))
+            : "TBD";
+          var shortNm = fmtCompactName(cw.name);
+          var fullTitle = (cw.name || "Staff") + (cw.role ? " (" + cw.role + ")" : "") +
+            (cw.start_time && cw.end_time ? " · " + fmt12h(cw.start_time) + "–" + fmt12h(cw.end_time) : "") +
+            (cw.overlaps ? " · Overlaps your shift" : "");
+          return '<span class="sched-cw-pill' + (cw.overlaps ? " overlap" : "") + '" title="' + esc(fullTitle) + '">' +
+            (cw.overlaps ? '<span class="sched-cw-dot" aria-hidden="true"></span>' : "") +
+            '<span class="sched-cw-nm">' + esc(shortNm) + "</span>" +
+            '<span class="sched-cw-sep" aria-hidden="true">·</span>' +
+            '<span class="sched-cw-tm">' + esc(rng) + "</span>" +
+          "</span>";
+        }).join("");
+        cwHtml = '<div class="sched-cw-wrap">' +
+          '<div class="sched-cw-lbl">' + esc(cwLabel) + ' <span class="sched-cw-cnt">' + cws.length + "</span></div>" +
+          '<div class="sched-cw-pills">' + pills + "</div>" +
+        "</div>";
+      } else if ((sc.roster || []).length > 1) {
+        cwHtml = '<div class="sched-cw-wrap"><div class="sched-cw-empty">No other staff scheduled</div></div>';
+      }
+
+      return '<div class="sched-day-card ' + st + (isToday ? " is-today" : "") + '" data-day-date="' + esc(sh.date || "") + '">' +
+        '<button type="button" class="sched-day-btn" data-sidx="' + idx + '">' +
+          '<div class="sched-day-l">' +
+            '<div class="sched-day-head">' +
+              '<span class="sched-day-name">' + esc(dayLabel) + "</span>" +
+              (dtLabel ? '<span class="sched-day-date">' + esc(dtLabel) + "</span>" : "") +
+              (isToday ? '<span class="sched-today-pill">Today</span>' : "") +
+            "</div>" +
+            '<div class="sched-day-time">' + esc(timeTxt) + "</div>" +
+            (sh.notes ? '<div class="sched-day-note">' + esc(sh.notes) + "</div>" : "") +
+          "</div>" +
+          '<div class="sched-day-r">' +
+            '<span class="sched-badge ' + st + '">' + esc(badgeTxt) + "</span>" +
+            (durTxt ? '<span class="sched-dur">' + esc(durTxt) + "</span>" : "") +
+          "</div>" +
+        "</button>" +
+        cwHtml +
+      "</div>";
+    }).join("") + "</div>";
+  }
+  function renderFullRoster(sc, todayIso) {
+    var roster = sc.roster || [];
+    if (!roster.length) {
+      return '<div class="card sched-empty-sub">This week was added without a full store roster. Upload a schedule photo to see everyone working each day.</div>';
+    }
+    var days = buildRosterDays(sc);
+    return '<div class="sched-roster-days">' + days.map(function (d) {
+      var isToday = Boolean(d.date && d.date === todayIso);
+      var workingCount = d.entries.filter(function (x) { return x.status === "scheduled"; }).length;
+      var dayTitle = d.day_of_week || "Day";
+      var dtLabel = fmtDateShort(d.date);
+      var rowsHtml = d.entries.map(function (en) {
+        var st = en.status === "scheduled" || en.status === "off" ? en.status : "unknown";
+        var tmTxt = st === "off"
+          ? "Off"
+          : (st === "scheduled" && en.start_time && en.end_time
+              ? (fmt12h(en.start_time) + " – " + fmt12h(en.end_time))
+              : (st === "scheduled" ? "Time TBD" : "Check photo"));
+        var actionHtml = en.is_owner
+          ? '<span class="sched-you-pill">You</span>'
+          : '<button type="button" class="btn small sched-me-btn" data-set-me="' + esc(en.employee_name) + '">This is me</button>';
+        return '<div class="sched-rrow ' + st + (en.is_owner ? " is-owner" : "") + '">' +
+          '<div class="sched-rrow-l">' +
+            '<div class="sched-rrow-name">' + esc(en.employee_name) +
+              (en.role ? ' <span class="sched-rrow-role">' + esc(en.role) + "</span>" : "") +
+            "</div>" +
+            '<div class="sched-rrow-time">' + esc(tmTxt) +
+              (en.notes ? ' <span class="sched-rrow-note">· ' + esc(en.notes) + "</span>" : "") +
+            "</div>" +
+          "</div>" +
+          '<div class="sched-rrow-r">' + actionHtml + "</div>" +
+        "</div>";
+      }).join("");
+      return '<div class="card sched-rday' + (isToday ? " is-today" : "") + '">' +
+        '<div class="sched-rday-h">' +
+          '<div class="sched-day-head">' +
+            '<span class="sched-day-name">' + esc(dayTitle) + "</span>" +
+            (dtLabel ? '<span class="sched-day-date">' + esc(dtLabel) + "</span>" : "") +
+            (isToday ? '<span class="sched-today-pill">Today</span>' : "") +
+          "</div>" +
+          '<span class="sched-rday-cnt">' + workingCount + " working</span>" +
+        "</div>" +
+        '<div class="sched-rrows">' + rowsHtml + "</div>" +
+      "</div>";
+    }).join("") + "</div>";
   }
   function renderSchedules() {
     var weeksEl = $("#schedWeeks"), contentEl = $("#schedContent");
@@ -2313,7 +2541,7 @@
       contentEl.innerHTML = '<div class="card sched-shell">' +
         '<div class="sched-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/><path d="M8 14h3M8 17h6"/></svg></div>' +
         "<h2>No schedules saved yet</h2>" +
-        "<p>Upload a photo of your weekly work schedule to extract your shifts automatically with Gemini Vision, or tap <b>+ Add Week</b> to enter one by hand.</p>" +
+        "<p>Upload a photo of your weekly store schedule to extract your shifts and everyone working with you using Gemini Vision, or tap <b>+ Add Week</b> to enter one by hand.</p>" +
         '<div class="muted small">All schedules live in gabriel.db and are included in nightly backups.</div>' +
         "</div>";
       return;
@@ -2331,7 +2559,9 @@
     }
 
     var sc = activeSchedule();
+    var todayIso = localTodayIso();
     var shifts = sc.shifts || [];
+    var roster = sc.roster || [];
     var workDays = shifts.filter(function (x) { return x.status === "scheduled"; }).length;
     var dispHrs = sc.total_hours != null ? sc.total_hours : sc.calculated_hours;
     var hrsText = fmtHrs(dispHrs) + " total";
@@ -2342,6 +2572,7 @@
       '<span class="sched-chip">' + esc(hrsText) + "</span>";
     if (sc.store_number) chips += '<span class="sched-chip">Store #' + esc(sc.store_number) + "</span>";
     if (sc.employee_name) chips += '<span class="sched-chip">' + esc(sc.employee_name) + "</span>";
+    if (roster.length) chips += '<span class="sched-chip">' + esc(roster.length + " staff") + "</span>";
 
     var delBtn = sched.confirmDel === sc.id
       ? '<button type="button" class="btn small danger" id="schedDelConfirm">Confirm Delete</button><button type="button" class="btn small ghost" id="schedDelCancel">Keep</button>'
@@ -2356,6 +2587,19 @@
         delBtn +
       "</div></div>";
 
+    var viewToggle = '<div class="seg seg2 sched-view-seg" id="schedViewSeg" role="tablist" aria-label="Schedule view">' +
+      '<button type="button" role="tab" aria-selected="' + (sched.view === "mine" ? "true" : "false") + '" class="' + (sched.view === "mine" ? "on" : "") + '" data-sview="mine">My Shifts</button>' +
+      '<button type="button" role="tab" aria-selected="' + (sched.view === "roster" ? "true" : "false") + '" class="' + (sched.view === "roster" ? "on" : "") + '" data-sview="roster">Full Roster' + (roster.length ? " (" + roster.length + ")" : "") + "</button>" +
+    "</div>";
+
+    var matchPrompt = "";
+    if (roster.length && !sc.employee_name) {
+      matchPrompt = '<div class="sched-match-banner">' +
+        '<div><b>Pick your row to highlight your shifts</b><div>We saved the full store roster — tap <b>This is me</b> next to your name in Full Roster.</div></div>' +
+        '<button type="button" class="btn small sched-jump-roster" id="schedJumpRoster">Open Roster</button>' +
+      "</div>";
+    }
+
     var warnHtml = "";
     if (sc.warnings && sc.warnings.length) {
       warnHtml = '<div class="sched-warns"><b>Heads up — double-check these notes:</b><ul>' +
@@ -2363,37 +2607,8 @@
         "</ul></div>";
     }
 
-    var daysHtml = '<div class="sched-days">' + shifts.map(function (sh, idx) {
-      var st = sh.status === "scheduled" || sh.status === "off" ? sh.status : "unknown";
-      var dayLabel = sh.day_of_week || ("Day " + (idx + 1));
-      var dtLabel = fmtDateShort(sh.date);
-      var timeTxt = "Check photo";
-      var badgeTxt = "Check photo";
-      var durTxt = "";
-      if (st === "off") { timeTxt = "Day Off"; badgeTxt = "Off"; }
-      else if (st === "scheduled") {
-        if (sh.start_time && sh.end_time) {
-          timeTxt = fmt12h(sh.start_time) + " – " + fmt12h(sh.end_time);
-          var dh = shiftHours(sh);
-          if (dh != null) durTxt = fmtHrs(dh);
-        } else { timeTxt = "Time missing — tap to set"; }
-        badgeTxt = sh.role || "Scheduled";
-      } else if (sh.start_time || sh.end_time) {
-        timeTxt = (sh.start_time ? fmt12h(sh.start_time) : "?") + " – " + (sh.end_time ? fmt12h(sh.end_time) : "?");
-      }
-      return '<button type="button" class="sched-day ' + st + '" data-sidx="' + idx + '">' +
-        '<div class="sched-day-l">' +
-          '<div class="sched-day-head"><span class="sched-day-name">' + esc(dayLabel) + "</span>" +
-          (dtLabel ? '<span class="sched-day-date">' + esc(dtLabel) + "</span>" : "") + "</div>" +
-          '<div class="sched-day-time">' + esc(timeTxt) + "</div>" +
-          (sh.notes ? '<div class="sched-day-note">' + esc(sh.notes) + "</div>" : "") +
-        "</div>" +
-        '<div class="sched-day-r"><span class="sched-badge ' + st + '">' + esc(badgeTxt) + "</span>" +
-        (durTxt ? '<span class="sched-dur">' + esc(durTxt) + "</span>" : "") +
-        "</div></button>";
-    }).join("") + "</div>";
-
-    contentEl.innerHTML = sumHtml + warnHtml + daysHtml;
+    var bodyHtml = sched.view === "roster" ? renderFullRoster(sc, todayIso) : renderMyShifts(sc, todayIso);
+    contentEl.innerHTML = sumHtml + viewToggle + matchPrompt + warnHtml + bodyHtml;
   }
 
   function setEditStatus(st) {
@@ -2488,34 +2703,36 @@
     e.target.value = "";
     if (!f) return;
     if (f.size > 15 * 1024 * 1024) {
-      setSchedStatus("error", "<span>Image is larger than 15 MB. Please upload a smaller photo.</span>");
+      setSchedStatus("error", "<div><b>Photo too large</b><div>Image is larger than 15 MB. Please upload a smaller photo.</div></div>", true);
       return;
     }
     sched.parsing = true;
     $("#schedUploadBtn").disabled = true;
     $("#schedUploadLabel").textContent = "Reading…";
-    setSchedStatus("parsing", '<span class="sched-spinner" aria-hidden="true"></span><span>Reading schedule with Gemini Vision…</span>');
+    setSchedStatus("parsing", '<span class="sched-spinner" aria-hidden="true"></span><div><b>Reading full weekly schedule with Gemini Vision…</b><div class="muted small">Extracting all employees & shifts so you can see who works with you.</div></div>', false);
     var fd = new FormData();
     fd.append("file", f, f.name || "schedule.jpg");
     fetch("/api/schedules/ocr", { method: "POST", body: fd }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, data: j }; });
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, data: j }; });
     }).then(function (res) {
       if (!res.ok || !res.data.ok) {
-        setSchedStatus("error", "<span>" + esc(res.data.error || "Could not read that schedule image.") + "</span>");
+        var errMsg = res.data.error || ("Could not read that schedule image (HTTP " + res.status + ").");
+        setSchedStatus("error", "<div><b>Couldn't read schedule</b><div>" + esc(errMsg) + "</div></div>", true);
         return;
       }
       var rec = res.data.schedule;
       sched.activeId = rec.id;
       sched.confirmDel = null;
+      sched.view = (rec.roster && rec.roster.length && !rec.employee_name) ? "roster" : "mine";
       if (rec.warnings && rec.warnings.length) {
-        setSchedStatus("warn", "<span>Schedule imported with " + rec.warnings.length + " note(s) to check below.</span>");
+        setSchedStatus("warn", "<div><b>Schedule imported with " + rec.warnings.length + " note(s) to check below.</b></div>", true);
       } else {
         setSchedStatus("", "");
       }
       toast("Schedule imported");
       return loadSchedules();
     }).catch(function (err) {
-      setSchedStatus("error", "<span>Upload failed: " + esc(err.message) + "</span>");
+      setSchedStatus("error", "<div><b>Upload failed</b><div>" + esc(err.message) + "</div></div>", true);
     }).then(function () {
       sched.parsing = false;
       $("#schedUploadBtn").disabled = false;
@@ -2531,6 +2748,28 @@
     renderSchedules();
   });
   $("#schedContent").addEventListener("click", function (e) {
+    var vBtn = e.target.closest("button[data-sview]");
+    if (vBtn) { sched.view = vBtn.dataset.sview === "roster" ? "roster" : "mine"; renderSchedules(); return; }
+    if (e.target.closest("#schedJumpRoster")) { sched.view = "roster"; renderSchedules(); return; }
+    var meBtn = e.target.closest("button[data-set-me]");
+    if (meBtn) {
+      var targetSc = activeSchedule();
+      if (!targetSc) return;
+      var chosenName = meBtn.dataset.setMe;
+      meBtn.disabled = true;
+      api("/api/schedules/" + targetSc.id, {
+        method: "PUT",
+        body: { owner_employee_name: chosenName },
+      }).then(function () {
+        sched.view = "mine";
+        toast("Highlighting " + chosenName);
+        return loadSchedules();
+      }).catch(function (err) {
+        meBtn.disabled = false;
+        setSchedStatus("error", "<div><b>Couldn't update your row</b><div>" + esc(err.message) + "</div></div>", true);
+      });
+      return;
+    }
     var dayBtn = e.target.closest("button[data-sidx]");
     if (dayBtn) { openSchedShiftEdit(Number(dayBtn.dataset.sidx)); return; }
     if (e.target.closest("#schedEditWeekBtn")) { openSchedWeekEdit(false); return; }
@@ -2591,7 +2830,17 @@
       }).then(function () { toast("Week updated"); });
     } else {
       var sc2 = activeSchedule();
-      var copy = (sc2.shifts || []).map(function (x) { return Object.assign({}, x); });
+      var copy = (sc2.shifts || []).map(function (x) {
+        return {
+          date: x.date || null,
+          day_of_week: x.day_of_week || null,
+          status: x.status || "unknown",
+          start_time: x.start_time || null,
+          end_time: x.end_time || null,
+          role: x.role || null,
+          notes: x.notes || null,
+        };
+      });
       var st = sched.editStatus;
       copy[sched.editIdx] = {
         date: $("#seDate").value || null,

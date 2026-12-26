@@ -18,6 +18,13 @@
 - **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file access is path-jailed (uploads only into the USB roots, the notes root is read-only); every tool is behind a permission toggle.
 - **One place per job:** a chat-first PWA with a color-coded slide-out drawer (**Chats**, **Files**, **Schedule**, **System**, **Memory**, **Settings**) and collapsible desktop sidebar, designed for the iPhone first with Home Screen install, safe-area insets, and dark mode.
 
+## What's new in v2.4.2 (Full-Roster Work Schedule OCR + Coworkers)
+
+- **Full store roster Vision OCR (`SCHEDULE_OCR_SCHEMA`):** Upgrades `POST /api/schedules/ocr` to extract the **entire weekly store schedule** for every employee shown on the sheet, using `gemini-3-flash-preview` with automatic fallback (`gemini-2.5-flash` -> configured Turbo model -> `gemini-flash-lite-latest`), `maxOutputTokens: 8192`, and `temperature: 0.1` so dense printed multi-column schedules parse accurately without truncating.
+- **Coworkers & overlap computation:** Idempotent `init_v242()` migration adds `roster_json` to `work_schedules`. Smart owner matching handles formats like `LAST, FIRST`, `Last, F`, and `First L`, populates each day card with overlapping/same-day coworkers (`coworkers[]` with `overlaps`), and **never fails with 422 when shifts were parsed** (unmatched rosters still save `201` with a **This is me** prompt). `PUT /api/schedules/<id>` supports switching `owner_employee_name` or updating `roster`/`shifts`.
+- **Upgraded Schedule UI:** `My Shifts | Full Roster` toggle, automatic **Today** card highlight, compact coworker pills (`Name · 8a–4p`) under each shift, day-grouped **Full Roster** (Mon–Sun cards with your row highlighted in emerald and **This is me** buttons), immediate Gemini Vision parsing spinner, and prominent dismissible error banners on any failure/`422`.
+- **`get_work_schedule` chat tool:** Now reports who you are working with each day (and overlap status) so you can ask *"Who am I working with Friday?"*.
+
 ## What's new in v2.4.1 (Phase 1B: Work Schedule OCR + v2.4.0 QA fixes)
 
 - **Work Schedule OCR (Gemini Vision Structured Outputs):** Upload a photo or screenshot of a weekly schedule right in the **Schedule** view (`POST /api/schedules/ocr`). Uses Gemini's native `generateContent` JSON `responseSchema` (via the configured Turbo API key, header auth `x-goog-api-key`, zero extra dependencies) to extract only your shifts from multi-employee rosters, normalize ISO dates and 24-hour times, validate weekly hours against printed totals, and flag uncertain/blurry cells instead of guessing.
