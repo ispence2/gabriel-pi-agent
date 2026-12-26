@@ -890,7 +890,7 @@ def autonomy_status(db_fn, settings, version="5.6.0"):
         "last_free_time_at": st.get("last_free_time_at"),
         "last_free_time_activity": st.get("last_free_time_activity"),
         "current_activity": st.get("current_activity") or "Chilling",
-        "activity_busy": st.get("activity_busy") == "1",
+        "activity_busy": st.get("activity_busy") in ("1", 1, True),
         "active_goal": st.get("active_goal") or "",
         "diaries": diaries,
         "recent_log": logs,

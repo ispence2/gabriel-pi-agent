@@ -3241,7 +3241,7 @@ def health():
     s = get_settings()
     return {"ok": db_ok and o["reachable"], "version": VERSION,
                         "current_activity": (autonomy.get_state_all(db).get("current_activity") or "Chilling"),
-                        "activity_busy": (autonomy.get_state_all(db).get("activity_busy") == "1"), "db": db_ok, "ollama": o,
+                        "activity_busy": (autonomy.get_state_all(db).get("activity_busy") in ("1", 1, True)), "db": db_ok, "ollama": o,
             "model": s["model"], "engine": engine_info(s), "brain_mode": brain_mode(s), "nsfw_model": s.get("nsfw_model"),
             "mode_label": BRAIN_MODES[brain_mode(s)], "knowledge": kb,
             "scheduler": {"last_tick": SCHED_STATE["last_tick"]}, "skills": skills_count(), "auto_context": bool(s.get("auto_context", True)), "temp_unit": get_temp_unit(s)}

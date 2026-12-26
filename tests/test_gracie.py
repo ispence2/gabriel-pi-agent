@@ -544,7 +544,7 @@ class TestGracieV280(unittest.TestCase):
             memory_mind.add_reflection(_db, "dream", "Good progress today", mood="proud", takeaway="Shipped v4.2.0")
             ctx = memory_mind.build_mind_context(_db, "Family Dollar shift", compact=False)
             self.assertIn("Relevant memories:", ctx)
-            self.assertIn("Latest reflection:", ctx)
+            self.assertIn("Recent journal & rabbit-hole discoveries", ctx)
 
     def test_v420_local_guard_scaffolding_and_pruning(self):
         import local_guard
@@ -890,6 +890,8 @@ class TestGracieV280(unittest.TestCase):
                     c.commit()
                 finally:
                     c.close()
+            with _db() as c:
+                c.execute("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))")
             autonomy.init_autonomy_db(_db)
             autonomy.set_live_activity(_db, "Exploring: retro synth…", busy=True)
             st = autonomy.autonomy_status(_db, {})
@@ -1062,14 +1064,14 @@ class TestGracieV280(unittest.TestCase):
             abilities.init_abilities_db(_db)
             world_sim.init_world_db(_db)
             # Before owning PDT -> asks her to buy or craft diagnostic_pdt
-            r0 = abilities.exec_ability("self_diagnose", {}, _db, {})
+            r0 = abilities.dispatch_ability("self_diagnose", {}, {}, _db)
             self.assertFalse(r0["ok"])
             self.assertTrue(r0.get("needs_pdt"))
             # Craft diagnostic_pdt at Workbench
             res_c, code_c = world_sim.interact(_db, "craft_item", {"recipe_key": "diagnostic_pdt"}, actor="gracie")
             self.assertEqual(code_c, 200)
             # Now self_diagnose works read-only!
-            r1 = abilities.exec_ability("self_diagnose", {"auto_queue": False}, _db, {})
+            r1 = abilities.dispatch_ability("self_diagnose", {"auto_queue": False}, {}, _db)
             self.assertTrue(r1["ok"])
             self.assertTrue(r1["read_only"])
 
