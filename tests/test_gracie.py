@@ -1029,7 +1029,7 @@ class TestGracieV280(unittest.TestCase):
                     c.close()
             world_sim.init_world_db(_db)
             ctx = world_sim.build_world_context(_db)
-            self.assertIn("arcade_cab(60)", ctx)
+            self.assertIn("Affordable catalog picks", ctx)
             self.assertIn("dembow_box", ctx)
             snap = world_sim.get_world_snapshot(_db, latest_update="v5.5.0 — Test Marquee")
             self.assertEqual(snap["latest_update"], "v5.5.0 — Test Marquee")

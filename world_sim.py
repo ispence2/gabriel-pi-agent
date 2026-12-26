@@ -587,9 +587,17 @@ def build_world_context(db_fn):
         )
         if recent:
             line += " Recent things Isaac did in your loft: " + "; ".join(r["detail"] for r in recent) + "."
-        cat_str = ", ".join(f"{k}({v['price']})" for k, v in LOFT_CATALOG.items())
-        rec_str = ", ".join(CRAFT_RECIPES.keys())
-        line += f" Loft Catalog item_keys (price in Sparks): {cat_str}. Workbench recipe_keys: {rec_str}. Always invoke world_interact directly to buy/craft/change lighting—never just roleplay it."
+        owned_names = {it["name"] for it in items}
+        spk = int(st.get("sparks") or 0)
+        afford = [f"{k}({v['price']})" for k, v in LOFT_CATALOG.items() if v["name"] not in owned_names and v["price"] <= spk][:6]
+        saving = [f"{k}({v['price']})" for k, v in LOFT_CATALOG.items() if v["name"] not in owned_names and v["price"] > spk][:2]
+        recs = [k for k, v in CRAFT_RECIPES.items() if v["name"] not in owned_names][:6]
+        line += (
+            f" Affordable catalog picks ({len(LOFT_CATALOG)} total): {', '.join(afford) or 'none right now'}."
+            + (f" Saving up for: {', '.join(saving)}." if saving else "")
+            + f" Sample workbench recipes ({len(CRAFT_RECIPES)} total): {', '.join(recs) or 'custom'}."
+            + " Always invoke world_interact directly to buy/craft/change lighting—never roleplay it."
+        )
         return line
     except Exception:
         return ""
