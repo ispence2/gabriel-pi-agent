@@ -123,15 +123,17 @@ def can_send_proactive(db_fn, settings, now=None):
         return False, f"quiet_hours({cfg['quiet_start']}-{cfg['quiet_end']})"
 
     st = get_state_all(db_fn)
-    last_ts = st.get("last_proactive_at")
-    if last_ts:
-        try:
-            last_dt = datetime.strptime(last_ts, "%Y-%m-%d %H:%M:%S")
-            if (dt - last_dt) < timedelta(minutes=cfg["proactive_interval_min"]):
-                rem = int(cfg["proactive_interval_min"] - (dt - last_dt).total_seconds() // 60)
-                return False, f"cooldown({rem}m_left)"
-        except ValueError:
-            pass
+    # Check cooldown against BOTH last proactive ping AND last user chat (never nudge right after talking)
+    for key in ("last_proactive_at", "last_user_chat_at"):
+        ts = st.get(key)
+        if ts:
+            try:
+                last_dt = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")
+                if (dt - last_dt) < timedelta(minutes=cfg["proactive_interval_min"]):
+                    rem = int(cfg["proactive_interval_min"] - (dt - last_dt).total_seconds() // 60)
+                    return False, f"cooldown({rem}m_left)"
+            except ValueError:
+                pass
 
     # Anti-nag guard: do not send a 3rd unprompted message if the user hasn't replied to the last 2
     unanswered = int(st.get("unanswered_proactives", 0) or 0)

@@ -336,6 +336,7 @@ class TestGracieV280(unittest.TestCase):
             self.assertFalse(ok3)
             self.assertIn("anti_nag", why3)
             autonomy.mark_user_engaged(server.db)
+            autonomy.set_state(server.db, "last_user_chat_at", "2026-12-26 10:00:00")
             ok4, _ = autonomy.can_send_proactive(server.db, {}, now=midday)
             self.assertTrue(ok4)
         finally:
