@@ -1,4 +1,4 @@
-"""Automated regression test suite for Gracie v2.8.2 (<3s, zero external deps)."""
+"""Automated regression test suite for Gracie v2.8.3 (<3s, zero external deps)."""
 import json
 import os
 import sqlite3
@@ -48,7 +48,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "2.8.2")
+        self.assertEqual(server.VERSION, "2.8.3")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -116,14 +116,14 @@ class TestGracieFlagship(unittest.TestCase):
             self.assertEqual(n_msg, n_doc)
 
     def test_07_etag_304_security_headers_and_sw(self):
-        with urllib.request.urlopen(self._url("/app.js?v=2.8.2"), timeout=5) as r:
+        with urllib.request.urlopen(self._url("/app.js?v=2.8.3"), timeout=5) as r:
             self.assertEqual(r.status, 200)
             etag = r.headers.get("ETag")
             self.assertTrue(etag)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
             self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-        req304 = urllib.request.Request(self._url("/app.js?v=2.8.2"), headers={"If-None-Match": etag})
+        req304 = urllib.request.Request(self._url("/app.js?v=2.8.3"), headers={"If-None-Match": etag})
         try:
             urllib.request.urlopen(req304, timeout=5)
             self.fail("Expected HTTP 304")

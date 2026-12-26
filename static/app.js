@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.8.2";
+  var APP_VERSION = "2.8.3";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -622,7 +622,7 @@
                 if (ev.mode) state.convMode = ev.mode === "nsfw" ? "nsfw" : "gabriel";
                 if (ev.conversation_id) state.conv = ev.conversation_id;
                 if (ev.title) { state.convTitle = ev.title; updateThreadLabel(); }
-              } else if (ev.type === "done") {
+              } else if (ev.type === "done") { if (ev.mood && themeMode() === "auto") applyMood(ev.mood, false, ev.level || 2);
                 if (ev.id) row.dataset.id = ev.id;
               }
               if (ev.type === "thinking") {
@@ -2988,7 +2988,7 @@
 
   // ---------- boot
   loadHealth(); setInterval(function () { if (!document.hidden) loadHealth(); }, 30000);
-  api("/api/settings").then(function (j) { state.meta = j; state.settings = j.settings; applyMood(j.settings && j.settings.theme_mood, true); renderAppearanceSettings(); }).catch(function () {});
+  api("/api/settings").then(function (j) { state.meta = j; state.settings = j.settings; if (themeMode() === "pinned") applyMood(j.settings && j.settings.theme_mood, true); renderAppearanceSettings(); }).catch(function () {});
   var savedConv = null;
   try { savedConv = localStorage.getItem("gabriel.conv"); } catch (e) {}
   loadHistory(savedConv ? Number(savedConv) : null);
