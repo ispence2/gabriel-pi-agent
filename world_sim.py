@@ -345,7 +345,7 @@ def interact(db_fn, action, payload=None, actor="isaac"):
     act = str(action or "").strip().lower()
     valid = (
         "tap_gracie", "brew_cafecito", "toggle_music", "cycle_lighting", "move_to",
-        "drop_gift", "leave_note", "remove_item", "buy_item", "craft_item", "move_item", "use_appliance"
+        "drop_gift", "leave_note", "remove_item", "buy_item", "craft_item", "move_item", "use_appliance", "browse_catalog", "browse_workshop"
     )
     if act not in valid:
         return {"ok": False, "error": f"invalid action; must be one of {', '.join(valid)}"}, 400
@@ -556,6 +556,34 @@ def interact(db_fn, action, payload=None, actor="isaac"):
             thought = f"Toggled {row['name']} {nxt_state} {row['icon']}"
             vibe = _clamp(vibe + 5)
             _log(c, actor, "use_appliance", f"Set {row['icon']} {row['name']} -> {nxt_state}")
+
+        elif act == "browse_catalog":
+            q = str(p.get("query") or "").strip().lower()
+            owned = {r[0] for r in c.execute("SELECT name FROM world_items").fetchall()}
+            matches = []
+            for k, v in LOFT_CATALOG.items():
+                if not q or q in k.lower() or q in v["name"].lower() or q in v["note"].lower() or q in v["room"].lower():
+                    matches.append({"item_key": k, "name": v["name"], "icon": v["icon"], "price": v["price"], "room": v["room"], "owned": v["name"] in owned, "can_afford": sparks >= v["price"]})
+            room, tx, ty = "desk", ROOMS["desk"]["x"], ROOMS["desk"]["y"]
+            activity = f"Searching Loft Catalog on her computer ({q or 'all'}) 💻"
+            thought = f"Checking the catalog for {q}… 💻" if q else "Browsing the Loft Catalog… 💻"
+            _log(c, actor, "browse_catalog", f"Searched Loft Catalog ({q or 'all'}): {len(matches)} matches")
+            c.execute("UPDATE world_state SET room=?, target_x=?, target_y=?, activity=?, thought=?, updated_at=datetime('now','localtime') WHERE id=1", (room, tx, ty, activity, thought))
+            return {"ok": True, "sparks": sparks, "query": q, "count": len(matches), "catalog_matches": matches[:20]}, 200
+
+        elif act == "browse_workshop":
+            q = str(p.get("query") or "").strip().lower()
+            owned = {r[0] for r in c.execute("SELECT name FROM world_items").fetchall()}
+            matches = []
+            for k, v in CRAFT_RECIPES.items():
+                if not q or q in k.lower() or q in v["name"].lower() or q in v["note"].lower() or q in v["room"].lower():
+                    matches.append({"recipe_key": k, "name": v["name"], "icon": v["icon"], "room": v["room"], "note": v["note"], "already_crafted": v["name"] in owned, "sparks_reward": 15})
+            room, tx, ty = "desk", ROOMS["desk"]["x"], ROOMS["desk"]["y"]
+            activity = f"Checking Workshop recipes on her computer ({q or 'all'}) 🔧"
+            thought = f"Looking up {q} blueprint on my computer… 🔧" if q else "Checking Workshop blueprints… 🔧"
+            _log(c, actor, "browse_workshop", f"Searched Workshop ({q or 'all'}): {len(matches)} matches")
+            c.execute("UPDATE world_state SET room=?, target_x=?, target_y=?, activity=?, thought=?, updated_at=datetime('now','localtime') WHERE id=1", (room, tx, ty, activity, thought))
+            return {"ok": True, "sparks": sparks, "query": q, "count": len(matches), "workshop_matches": matches[:25]}, 200
 
         elif act == "remove_item":
             try:

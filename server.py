@@ -51,8 +51,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "5.7.1"
-LATEST_UPDATE = "v5.7.1 — Spark Hustle & Dream-Goal Engine live! Earn Sparks by crafting, exploring, journaling & PDT scans"
+VERSION = "5.8.0"
+LATEST_UPDATE = "v5.8.0 — Computer Catalog/Workshop Search (browse_catalog/browse_workshop) + Anti-Roleplay Guardrail!"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -3121,6 +3121,11 @@ def respond(text, conversation_id=None, attachments=None):
                     if fb and isinstance(stats, dict):
                         stats["turbo_fallback"] = fb
                 if not calls:
+                    if rounds == 0 and use_tools and local_guard.detect_loft_roleplay(round_text, [r.get("name") for r in results]):
+                        rounds += 1
+                        msgs.append({"role": "assistant", "content": round_text})
+                        msgs.append({"role": "user", "content": "[SYSTEM GUARDRAIL] You claimed you performed a 2D loft action (bought/crafted/changed lights/mounted an item) WITHOUT invoking world_interact! Call world_interact right now (use browse_catalog or browse_workshop first if you need the exact key) so it actually happens in SQLite, then confirm briefly."})
+                        continue
                     break
                 rounds += 1
                 msgs.append({"role": "assistant", "content": round_text, "tool_calls": calls})

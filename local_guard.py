@@ -213,7 +213,7 @@ _TOOL_HINTS = {
     "propose_to_builder": ("builder", "grok bot", "request", "queue", "suggestion", "upgrade idea", "feature idea"),
     "write_journal_entry": ("journal", "diary", "write down", "how you feel", "what you think of me", "personal space"),
     "self_diagnose": ("debug", "diagnose", "pdt", "logs", "bug", "bugs", "errors", "broken", "self check", "check logs"),
-    "world_interact": ("loft", "world", "room", "cafecito", "balcony", "synth", "gift", "sticky note", "lighting", "decorate", "buy", "shop", "catalog", "catalogue", "sparks", "spend", "craft", "build", "rearrange", "crazy", "features"),
+    "world_interact": ("loft", "world", "room", "cafecito", "balcony", "synth", "gift", "sticky note", "lighting", "decorate", "buy", "shop", "catalog", "catalogue", "sparks", "spend", "craft", "build", "rearrange", "crazy", "features", "clock", "wall", "get", "make", "put", "place", "hang", "search", "browse", "workshop", "workbench", "item", "furniture"),
     "evolve_my_traits": ("trait", "personality", "evolve", "style", "who you are"),
     "inspect_my_github": ("github", "repo", "commit", "commits", "source code", "changelog"),
     "inspect_my_ui": ("ui", "interface", "colors", "theme", "oled", "violet", "amber", "how do you look"),
@@ -236,3 +236,19 @@ def prune_tools_for_local(user_text, tools, max_tools=4):
         if len(picked) >= max_tools:
             break
     return picked
+
+
+_LOFT_ROLEPLAY_RE = re.compile(
+    r"(?i)\b(?:just (?:bought|crafted|built|made|placed|mounted|brewed|switched|cycled)|"
+    r"fired up the soldering|put together a|mounted (?:it|the .*) on the wall|"
+    r"cycled the loft lighting|switched the (?:loft )?lights|spent \d+ sparks|dropped \d+ sparks)\b"
+)
+
+def detect_loft_roleplay(reply_text, tools_used):
+    """Return True if Gracie claimed she modified her 2D loft without calling world_interact."""
+    if not reply_text:
+        return False
+    used = set(tools_used or ())
+    if "world_interact" in used:
+        return False
+    return bool(_LOFT_ROLEPLAY_RE.search(reply_text))

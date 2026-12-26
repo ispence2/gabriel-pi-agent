@@ -180,7 +180,7 @@ ABILITY_SCHEMAS = [
     _fn(
         "world_interact",
         "Live in and customize your 2D Loft Apartment: move_to, brew_cafecito, toggle_music, cycle_lighting, drop_gift, leave_note, buy_item (from Loft Catalog using Sparks), craft_item (build custom inventions or recipes at your Workbench), move_item (rearrange furniture), or use_appliance.",
-        {"action": {"type": "string", "enum": ["move_to", "brew_cafecito", "toggle_music", "cycle_lighting", "drop_gift", "leave_note", "buy_item", "craft_item", "move_item", "use_appliance"]}, "room": {"type": "string", "enum": ["desk", "cafecito", "synth", "couch", "balcony"]}, "name": {"type": "string"}, "icon": {"type": "string"}, "note": {"type": "string"}, "lighting": {"type": "string", "enum": ["violet", "amber", "midnight", "cozy"]}, "item_key": {"type": "string", "enum": list(__import__("world_sim").LOFT_CATALOG.keys())}, "recipe_key": {"type": "string", "enum": list(__import__("world_sim").CRAFT_RECIPES.keys())}, "id": {"type": "integer"}},
+        {"action": {"type": "string", "enum": ["move_to", "brew_cafecito", "toggle_music", "cycle_lighting", "drop_gift", "leave_note", "buy_item", "craft_item", "move_item", "use_appliance", "browse_catalog", "browse_workshop"]}, "room": {"type": "string", "enum": ["desk", "cafecito", "synth", "couch", "balcony"]}, "name": {"type": "string"}, "icon": {"type": "string"}, "note": {"type": "string"}, "lighting": {"type": "string", "enum": ["violet", "amber", "midnight", "cozy"]}, "item_key": {"type": "string", "enum": list(__import__("world_sim").LOFT_CATALOG.keys())}, "recipe_key": {"type": "string", "enum": list(__import__("world_sim").CRAFT_RECIPES.keys())}, "id": {"type": "integer"}, "query": {"type": "string", "description": "Optional search keyword for browse_catalog or browse_workshop (e.g. clock, synth, cat)"}},
         ["action"],
     ),
     _fn(
@@ -851,7 +851,8 @@ def dispatch_ability(name, args, settings, db_fn):
             import memory_mind as _mm
             abt = (a.get("about") or "life").strip().lower()
             if abt not in ("self", "isaac", "life"): abt = "life"
-            res = {"ok": True, "entry": _mm.add_reflection(db_fn, f"journal_{abt}", a.get("entry", ""), mood=a.get("mood", "warm"), takeaway=a.get("title", ""))}
+            import world_sim as _ws; _spk = _ws.award_sparks(db_fn, 12, "wrote journal entry")
+            res = {"ok": True, "sparks_earned": 12, "sparks_total": _spk, "entry": _mm.add_reflection(db_fn, f"journal_{abt}", a.get("entry", ""), mood=a.get("mood", "warm"), takeaway=a.get("title", ""))}
         elif name == "evolve_my_traits":
             import memory_mind as _mm
             act = (a.get("action") or "list").lower()
