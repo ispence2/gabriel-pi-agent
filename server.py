@@ -51,8 +51,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "5.8.0"
-LATEST_UPDATE = "v5.8.0 — Computer Catalog/Workshop Search (browse_catalog/browse_workshop) + Anti-Roleplay Guardrail!"
+VERSION = "5.9.0"
+LATEST_UPDATE = "v5.9.0 — Forced Real Tool-Calling + Live Glowing Amber Nixie Wall Clock (Georgia ET)!"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -3044,7 +3044,8 @@ def respond(text, conversation_id=None, attachments=None):
                 calls, round_text = [], ""
                 if engine == "turbo":
                     try:
-                        for kind, val in turbo_round(msgs, settings, use_tools, tools=turn_tools):
+                        force_ft = (rounds == 0 and use_tools and local_guard.wants_forced_loft_tool(message))
+                        for kind, val in turbo_round(msgs, settings, use_tools, tools=turn_tools, force_tool=force_ft):
                             if kind == "delta":
                                 if not answer and not round_text and not mood_filter._emitted_any_text:
                                     val = val.lstrip()
@@ -3405,7 +3406,7 @@ def _with_images(messages):
     return out
 
 
-def turbo_round(messages, settings, use_tools=True, num_predict=None, tools=None):
+def turbo_round(messages, settings, use_tools=True, num_predict=None, tools=None, force_tool=False):
     """Same event protocol as agent_round, but via the cloud API (OpenAI-compatible SSE + native tools)."""
     payload = {"model": settings["turbo_model"], "messages": _to_openai_messages(_with_images(messages)), "stream": True,
                "temperature": float(settings.get("temperature", 0.6)), "max_tokens": max(1024, int(num_predict or 0))}

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "5.8.0";
+  var APP_VERSION = "5.9.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -651,7 +651,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v5.8.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v5.9.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3214,8 +3214,8 @@
     }
   });
 
-  // ---------- v5.8.0: Gracie's Read-Only Soul & Journal Tab
-  // ---------- v5.8.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
+  // ---------- v5.9.0: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v5.9.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
   var _wSprites = {};
   function getWorldSprite(key) {
     if (!key) return null;
@@ -3392,7 +3392,7 @@
     }
 
     // Live LED Update Marquee Wall Board (Gracie's #507 request!)
-    var updTxt = String((_wData && _wData.latest_update) || "v5.8.0 — Gracie's Living Apartment");
+    var updTxt = String((_wData && _wData.latest_update) || "v5.9.0 — Gracie's Living Apartment");
     ctx.fillStyle = "rgba(8,6,18,0.92)";
     ctx.strokeStyle = "rgba(139,92,246,0.55)";
     ctx.lineWidth = 1.2;
@@ -3445,6 +3445,23 @@
     ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 1.4); ctx.stroke();
     ctx.fillStyle = "#f59e0b"; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
+
+    // Live Glowing Amber Nixie Tube Wall Clock (renders real Georgia ET time once Gracie crafts nixie_clock!)
+    var hasNixie = ((_wData && _wData.items) || []).some(function (it) { return it.sprite_key === "nixie_clock" || /nixie|clock/i.test(it.name || ""); });
+    if (hasNixie) {
+      var clkTxt = new Date().toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+      ctx.fillStyle = "rgba(18,10,6,0.94)";
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.roundRect(268, 128, 184, 34, 8); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#fbbf24";
+      ctx.shadowColor = "#f59e0b"; ctx.shadowBlur = 10;
+      ctx.font = "700 16px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("🕰️ " + clkTxt + " ET", 360, 151);
+      ctx.textAlign = "left";
+      ctx.shadowBlur = 0;
+    }
 
     // Render Keepsakes & Placed Furniture (uses /sprites/<sprite_key>.png if present, else crisp emoji)
     ctx.imageSmoothingEnabled = false;

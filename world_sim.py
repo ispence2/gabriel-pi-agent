@@ -230,6 +230,8 @@ def get_world_snapshot(db_fn, mood="content", current_activity="Chilling", lates
         "sky": _sky_phase(now),
         "weather": get_live_weather(),
         "hour": now.hour,
+        "time_str": now.strftime("%-I:%M %p ET"),
+        "day_str": now.strftime("%A, %b %-d"),
         "mood": mood or "content",
         "current_activity": current_activity or "Chilling",
         "latest_update": latest_update or "v5.4.0 — Live LED Update Marquee & Real Tool-Driven Loft",
@@ -633,12 +635,15 @@ def build_world_context(db_fn):
             items = [dict(r) for r in c.execute("SELECT name, room, category, icon, note FROM world_items ORDER BY id DESC LIMIT 16").fetchall()]
             recent = [dict(r) for r in c.execute("SELECT detail FROM world_log WHERE actor='isaac' ORDER BY id DESC LIMIT 3").fetchall()]
         rm = ROOMS.get(st["room"], {}).get("label", st["room"])
+        now_et = datetime.now()
+        has_clock = any(it.get("name") == "Amber Nixie Tube Clock" or "clock" in (it.get("name") or "").lower() for it in items)
+        clock_txt = f" Live Nixie Wall Clock: {now_et.strftime('%-I:%M %p ET')} ({now_et.strftime('%A, %b %-d')})." if has_clock else f" Local time: {now_et.strftime('%-I:%M %p ET')}."
         inv = ", ".join(f"{it['icon']}{it['name']} ({it['room']})" for it in items) or "none"
         line = (
             f"Your 2D Loft Apartment right now: in {rm} ({st['activity']}; lighting={st['lighting']}, "
             f"turntable={'ON - ' + (st.get('now_playing') or 'Dark Synth Vinyl') if st['music_on'] else 'OFF'}, "
             f"energy={st['energy']}%, cafecito={st['cafecito']}%, Sparks={st.get('sparks', 0)}). "
-            f"Items & furniture currently in your apartment: {inv}."
+            + clock_txt + f" Items & furniture currently in your apartment: {inv}."
         )
         if recent:
             line += " Recent things Isaac did in your loft: " + "; ".join(r["detail"] for r in recent) + "."
