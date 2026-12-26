@@ -117,6 +117,7 @@ def strip_mood_tags(text):
     t = _ANY_MOOD_TAG_RE.sub("", text or "")
     t = _TOOL_NARRATION_RE.sub("", t)
     t = re.sub(r"\n{3,}", "\n\n", t)
+    t = _ITALIC_SPANISH_RE.sub(lambda m: m.group(0).strip("*"), t)
     return t.lstrip(" \t\r\n")
 
 
@@ -267,9 +268,15 @@ def compute_next_mood(cur, new_mood, req_level=None, reason="", tool_turn=False)
         final_st = req_st
         final_reason = reason
     else:
-        # Emotional inertia: hold strong current mood (e.g. pissed 3/3) and cool one step
-        final_m = cur_m
-        final_st = max(25, cur_st - 18)
+        # Emotional inertia: hold strong current mood and cool one step;
+        # step pissed down cleanly (pissed -> annoyed -> target mood) as she softens up
+        cooled = max(25, cur_st - 18)
+        if cur_m == "pissed" and cooled < 65:
+            final_m = "annoyed" if cooled >= 46 else new_mood
+            final_st = cooled if final_m == "annoyed" else req_st
+        else:
+            final_m = cur_m
+            final_st = cooled
         final_reason = reason or cur.get("reason", "")
     return {"mood": final_m, "strength": final_st, "level": strength_to_level(final_st), "reason": final_reason}
 

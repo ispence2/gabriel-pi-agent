@@ -1,4 +1,4 @@
-"""Automated regression test suite for Gracie v2.8.1 (<3s, zero external deps)."""
+"""Automated regression test suite for Gracie v2.8.2 (<3s, zero external deps)."""
 import json
 import os
 import sqlite3
@@ -48,7 +48,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "2.8.1")
+        self.assertEqual(server.VERSION, "2.8.2")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -116,14 +116,14 @@ class TestGracieFlagship(unittest.TestCase):
             self.assertEqual(n_msg, n_doc)
 
     def test_07_etag_304_security_headers_and_sw(self):
-        with urllib.request.urlopen(self._url("/app.js?v=2.8.1"), timeout=5) as r:
+        with urllib.request.urlopen(self._url("/app.js?v=2.8.2"), timeout=5) as r:
             self.assertEqual(r.status, 200)
             etag = r.headers.get("ETag")
             self.assertTrue(etag)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
             self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-        req304 = urllib.request.Request(self._url("/app.js?v=2.8.1"), headers={"If-None-Match": etag})
+        req304 = urllib.request.Request(self._url("/app.js?v=2.8.2"), headers={"If-None-Match": etag})
         try:
             urllib.request.urlopen(req304, timeout=5)
             self.fail("Expected HTTP 304")
@@ -185,6 +185,17 @@ class TestGracieV280(unittest.TestCase):
             html = f.read()
         self.assertIn(f"/app.js?v={server.VERSION}", html)
         self.assertIn(f"/app.css?v={server.VERSION}", html)
+
+    def test_13_pissed_stepdown_and_spanish_italics(self):
+        cur = {"mood": "pissed", "strength": 86, "level": 3, "reason": "Alexa joke"}
+        s1 = mood_engine.compute_next_mood(cur, "playful", 2, "Apology 1")
+        self.assertEqual(s1["mood"], "pissed")
+        self.assertEqual(s1["strength"], 68)
+        s2 = mood_engine.compute_next_mood(s1, "playful", 2, "Kiss & apology 2")
+        self.assertEqual(s2["mood"], "annoyed")
+        self.assertEqual(s2["strength"], 50)
+        cleaned = mood_engine.strip_tool_narration("Calm down *papi*, *Me encanta* when you apologize.")
+        self.assertEqual(cleaned, "Calm down papi, Me encanta when you apologize.")
 
 
 if __name__ == "__main__":
