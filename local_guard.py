@@ -212,6 +212,7 @@ _TOOL_HINTS = {
     "system_updates": ("update", "upgrade", "apt", "packages", "patches"),
     "propose_to_builder": ("builder", "grok bot", "request", "queue", "suggestion", "upgrade idea", "feature idea"),
     "evolve_my_traits": ("trait", "personality", "evolve", "style", "who you are"),
+    "inspect_my_github": ("github", "repo", "commit", "commits", "source code", "changelog"),
     "inspect_my_ui": ("ui", "interface", "colors", "theme", "oled", "violet", "amber", "how do you look"),
     "get_vitals": ("pi", "cpu", "ram", "temp", "temperature", "disk", "uptime", "vitals"),
     "memory_save": ("remember", "save this", "don't forget"),

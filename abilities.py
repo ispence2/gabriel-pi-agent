@@ -43,6 +43,7 @@ ABILITY_TIERS = {
     "system_updates": "write",
     "jellyfin_power": "write",
     "inspect_my_ui": "read",
+    "inspect_my_github": "read",
     "propose_to_builder": "write",
     "evolve_my_traits": "write",
 }
@@ -172,6 +173,12 @@ ABILITY_SCHEMAS = [
         "Add, list, or remove Gracie's own self-chosen personality/style traits stored safely in SQLite without editing code.",
         {"action": {"type": "string", "enum": ["add", "list", "remove"]}, "trait": {"type": "string", "description": "One concise trait or style nuance"}, "category": {"type": "string", "description": "personality, humor, music, style, or loyalty"}, "id": {"type": "integer", "description": "Trait ID to remove"}},
         ["action"],
+    ),
+    _fn(
+        "inspect_my_github",
+        "Read Gracie's own live GitHub repository (ispence2/gracie-pi-agent): recent commits, stats, and file tree.",
+        {"section": {"type": "string", "enum": ["overview", "files"], "description": "overview (default) or files"}},
+        [],
     ),
     _fn(
         "inspect_my_ui",
@@ -667,6 +674,52 @@ def inspect_my_ui(static_dir=None, settings=None):
     }
 
 
+
+
+def inspect_my_github(repo="ispence2/gracie-pi-agent", section="overview"):
+    """v4.5.1: Read-only self-inspection of Gracie's own GitHub repository (commits, stats, files)."""
+    repo = (repo or "ispence2/gracie-pi-agent").strip()
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        raise ValueError("invalid repo format")
+    sec = (section or "overview").strip().lower()
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "Gracie-Pi-Agent/4.5.1"}
+    tok = os.environ.get("GITHUB_TOKEN", "").strip()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+
+    def _gh(path):
+        req = urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    info = _gh("")
+    commits = _gh("/commits?per_page=8")
+    out = {
+        "ok": True,
+        "repo": info.get("full_name") or repo,
+        "url": info.get("html_url") or f"https://github.com/{repo}",
+        "description": info.get("description") or "",
+        "stars": info.get("stargazers_count", 0),
+        "default_branch": info.get("default_branch", "main"),
+        "pushed_at": info.get("pushed_at", ""),
+        "recent_commits": [
+            {
+                "sha": (c.get("sha") or "")[:7],
+                "message": ((c.get("commit") or {}).get("message") or "").splitlines()[0][:140],
+                "date": ((c.get("commit") or {}).get("author") or {}).get("date", ""),
+            }
+            for c in (commits if isinstance(commits, list) else [])[:8]
+        ],
+    }
+    if sec == "files":
+        contents = _gh("/contents")
+        out["files"] = [
+            {"name": f.get("name"), "type": f.get("type"), "size": f.get("size", 0)}
+            for f in (contents if isinstance(contents, list) else [])
+        ]
+    return out
+
+
 def abilities_status(db_fn, settings, google_key_set=False):
     s = settings or {}
     return {
@@ -735,6 +788,8 @@ def dispatch_ability(name, args, settings, db_fn):
                 res = _mm.remove_gracie_trait(db_fn, int(a.get("id") or 0))
             else:
                 res = {"ok": True, "traits": _mm.list_gracie_traits(db_fn, limit=15)}
+        elif name == "inspect_my_github":
+            res = inspect_my_github(section=a.get("section", "overview"))
         elif name == "inspect_my_ui":
             res = inspect_my_ui(settings=settings)
         elif name == "jellyfin_power":

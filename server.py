@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.5.0"
+VERSION = "4.5.1"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -118,7 +118,7 @@ DEFAULT_SETTINGS = {
     "model": "qwen2.5:3b",
     "temperature": 0.6,
     "num_ctx": 4096,
-    "num_predict": 384,
+    "num_predict": 1024,
     "persona_addendum": "",          # legacy (<= v2.3.6); kept in sync with persona_default
     "persona_default": "",           # v2.3.7: per-mode custom personality instructions
     "persona_turbo": "",
