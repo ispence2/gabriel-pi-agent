@@ -48,7 +48,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.0.1"
+VERSION = "4.0.2"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -2401,7 +2401,7 @@ AGENT_PERM = {"search_media": "web_access", "download_media": "web_access", "dow
               "cli_browse": "web_access", "usb_read_file": "usb_and_maidbot", "usb_write_file": "usb_and_maidbot",
               "run_python": None, "manage_reminders": None, "manage_lists": None,
               "docker_stats": "docker_inspect", "net_diag": "pi_vitals",
-              "home_assistant": None, "jellyfin_search": None, "adguard_control": None}
+              "home_assistant": None, "jellyfin_search": None, "adguard_control": None, "system_updates": None}
 MAX_TOOL_ROUNDS = 3
 AGENT_HISTORY_TURNS = 4
 TURBO_HISTORY_MESSAGES = 28

@@ -412,12 +412,27 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     except Exception:
         pass
 
-    # 3. Nightly 3 AM Dreaming consolidation (once per calendar day)
+    # 3. Nightly 3 AM Dreaming consolidation (once per calendar day) + Weekly OS Auto-Update (Sundays at 3 AM)
     st = get_state_all(db_fn)
     today = now.strftime("%Y-%m-%d")
     if now.hour == cfg["dream_hour"] and st.get("last_dream_day") != today:
         key = api_key_fn() if callable(api_key_fn) else ""
         run_dream_cycle(db_fn, settings, api_key=key)
+        iso_week = now.strftime("%Y-W%W")
+        if now.weekday() == 6 and st.get("last_apt_week") != iso_week and os.path.exists("/usr/local/sbin/gracie-sys-update"):
+            try:
+                import abilities as _ab
+                chk = _ab.system_updates("check")
+                if chk.get("ok") and chk.get("upgradable_count", 0) > 0:
+                    upg = _ab.system_updates("upgrade")
+                    log_autonomy(db_fn, "sys_update", "UPGRADED", f"count={chk.get('upgradable_count')} reboot={upg.get('reboot_required')}")
+                    set_state(db_fn, "last_apt_result", {"week": iso_week, "upgraded": chk.get("upgradable_count"), "reboot_required": bool(upg.get("reboot_required"))})
+                else:
+                    log_autonomy(db_fn, "sys_update", "UP_TO_DATE", "0 upgradable packages")
+                    set_state(db_fn, "last_apt_result", {"week": iso_week, "upgraded": 0, "reboot_required": False})
+                set_state(db_fn, "last_apt_week", iso_week)
+            except Exception as e:
+                log_autonomy(db_fn, "sys_update", "ERROR", str(e)[:180])
 
     # 4. Critical outage alert OR ~2h proactive check-in (outside quiet hours)
     actions = []

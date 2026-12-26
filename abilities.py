@@ -40,6 +40,7 @@ ABILITY_TIERS = {
     "home_assistant": "write",
     "jellyfin_search": "read",
     "adguard_control": "write",
+    "system_updates": "write",
 }
 
 
@@ -148,6 +149,12 @@ ABILITY_SCHEMAS = [
         {
             "action": {"type": "string", "enum": ["status", "stats", "pause", "resume"], "description": "action to take"},
         },
+        ["action"],
+    ),
+    _fn(
+        "system_updates",
+        "Check for pending Raspberry Pi OS apt package updates or run a safe non-interactive sudo upgrade (preserves configs, cleans cache, reports if reboot is needed).",
+        {"action": {"type": "string", "enum": ["check", "upgrade"], "description": "check (default) or upgrade"}},
         ["action"],
     ),
 ]
@@ -550,6 +557,27 @@ def adguard_control(settings, action="status"):
     raise ValueError("Unknown AdGuard action")
 
 
+
+def system_updates(action="check"):
+    act = (action or "check").lower()
+    if act not in ("check", "upgrade"):
+        raise ValueError("action must be 'check' or 'upgrade'")
+    helper = "/usr/local/sbin/gracie-sys-update"
+    if not os.path.exists(helper):
+        return {"ok": False, "configured": False, "hint": "Install /usr/local/sbin/gracie-sys-update and /etc/sudoers.d/gracie-apt."}
+    p = subprocess.run(
+        ["sudo", "-n", helper, act],
+        capture_output=True, text=True, timeout=(660 if act == "upgrade" else 150),
+    )
+    raw = (p.stdout or "").strip()
+    try:
+        data = json.loads(raw) if raw else {"ok": p.returncode == 0}
+    except Exception:
+        data = {"ok": p.returncode == 0, "stdout": raw[:1000], "stderr": (p.stderr or "")[:500]}
+    data["returncode"] = p.returncode
+    return data
+
+
 def send_ntfy(settings, title, message):
     topic = (settings or {}).get("ntfy_topic") or os.environ.get("NTFY_TOPIC", "")
     if not topic:
@@ -581,6 +609,7 @@ def abilities_status(db_fn, settings, google_key_set=False):
             "adguard": bool(s.get("adguard_auth") or os.environ.get("ADGUARD_AUTH")),
             "ntfy_push": bool(s.get("ntfy_topic") or os.environ.get("NTFY_TOPIC")),
             "iphone_shortcuts": bool(s.get("shortcut_token") or os.environ.get("GRACIE_SHORTCUT_TOKEN")),
+            "system_updates_sudo": os.path.exists("/usr/local/sbin/gracie-sys-update"),
         },
         "recent_audit": get_recent_audit(db_fn, 15),
     }
@@ -612,6 +641,8 @@ def dispatch_ability(name, args, settings, db_fn):
             res = jellyfin_search(settings, a.get("query", ""), a.get("limit", 10))
         elif name == "adguard_control":
             res = adguard_control(settings, a.get("action", "status"))
+        elif name == "system_updates":
+            res = system_updates(a.get("action", "check"))
         else:
             return None
         log_audit(db_fn, name, True, json.dumps(a)[:180])

@@ -1,4 +1,4 @@
-"""Automated regression test suite for Gracie v4.0.1 (<3s, zero external deps)."""
+"""Automated regression test suite for Gracie v4.0.2 (<3s, zero external deps)."""
 import os
 import sys
 import tempfile
@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.0.1")
+        self.assertEqual(server.VERSION, "4.0.2")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -114,14 +114,14 @@ class TestGracieFlagship(unittest.TestCase):
             self.assertEqual(n_msg, n_doc)
 
     def test_07_etag_304_security_headers_and_sw(self):
-        with urllib.request.urlopen(self._url("/app.js?v=4.0.1"), timeout=5) as r:
+        with urllib.request.urlopen(self._url("/app.js?v=4.0.2"), timeout=5) as r:
             self.assertEqual(r.status, 200)
             etag = r.headers.get("ETag")
             self.assertTrue(etag)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
             self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-        req304 = urllib.request.Request(self._url("/app.js?v=4.0.1"), headers={"If-None-Match": etag})
+        req304 = urllib.request.Request(self._url("/app.js?v=4.0.2"), headers={"If-None-Match": etag})
         try:
             urllib.request.urlopen(req304, timeout=5)
             self.fail("Expected HTTP 304")
@@ -431,6 +431,13 @@ class TestGracieV280(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_25_system_updates_ability_registered(self):
+        import abilities
+        self.assertIn("system_updates", abilities.ABILITY_TIERS)
+        self.assertIn("system_updates", server.AGENT_NAMES)
+        with self.assertRaises(ValueError):
+            abilities.system_updates("invalid_mode")
 
 
 if __name__ == "__main__":
