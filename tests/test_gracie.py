@@ -772,7 +772,7 @@ class TestGracieV280(unittest.TestCase):
             "Ay, dios mio, v4.6.2 is live!\n"
             "[that reply used live tools (inspect_my_github); its live values are now stale]"
         )
-        cleaned = mood_engine.strip_mood_tag(raw)
+        cleaned = mood_engine.strip_mood_tags(raw)
         self.assertNotIn("inspect_my_github", cleaned)
         self.assertNotIn("that reply used live tools", cleaned)
         self.assertIn("v4.6.2 is live!", cleaned)
