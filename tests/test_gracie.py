@@ -187,6 +187,7 @@ class TestGracieV280(unittest.TestCase):
         self.assertIn(f"/app.css?v={server.VERSION}", html)
 
     def test_13_pissed_stepdown_and_spanish_italics(self):
+        import mood_engine as me
         cur = {"mood": "pissed", "strength": 86, "level": 3, "reason": "Alexa joke"}
         s1 = me.compute_next_mood(cur, "playful", 2, "Apology 1")
         self.assertEqual(s1["mood"], "pissed")
