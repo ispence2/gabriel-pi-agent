@@ -473,13 +473,21 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
 
 
 
+def _parse_dt(s):
+    if not s:
+        return None
+    try:
+        return datetime.strptime(str(s)[:19], "%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return None
+
 def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11434"):
     """Autonomous free-time session while Isaac is away (work/errands): Gracie decides for herself
     whether to explore the web, write in her personal journal, evolve her Soul Matrix, or just rest."""
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     traits = memory_mind.list_gracie_traits(db_fn, limit=40)
     traits_txt = "; ".join(f"[{t['category']}] {t['trait']}" for t in traits[:25]) or "(still fresh)"
-    snap = memory_mind.soul_snapshot(db_fn, limit_journal=6)
+    snap = memory_mind.soul_snapshot(db_fn)
     recent_j = "; ".join(f"({j['kind']}) {j['title'] or j['body'][:90]}" for j in (snap.get("journal") or [])[:4]) or "(none yet)"
     recent_msgs = []
     try:

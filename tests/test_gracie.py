@@ -616,7 +616,7 @@ class TestGracieV280(unittest.TestCase):
             self.assertEqual(st["version"], server.VERSION)
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         srv = open(os.path.join(root, "server.py")).read()
-        self.assertIn('if act not in ("heartbeat", "dream", "proactive", "checkin", "explore"):', srv)
+        self.assertIn('if act not in ("heartbeat", "dream", "proactive", "checkin", "explore", "free_time"):', srv)
 
 
     def test_v424_ios_scroll_lock_fix(self):
