@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.5.1"
+VERSION = "4.5.2"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6228,7 +6228,7 @@ class Handler(BaseHTTPRequestHandler):
         if (self.headers.get("If-None-Match") or "").strip() == etag:
             self.send_response(304)
             self.send_header("ETag", etag)
-            self.send_header("Cache-Control", cc)
+            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate" if name in ("index.html", "sw.js", "manifest.webmanifest") else "private, max-age=3600")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")

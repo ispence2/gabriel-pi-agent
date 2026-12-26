@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.5.1";
+  var APP_VERSION = "4.5.2";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -374,7 +374,26 @@
       dot.className = "dot " + (h.ok && loaded.length ? "ok live" : h.ok ? "warn" : "bad");
       $("#statusText").textContent = !h.ollama.reachable ? "Brain offline" : loaded.length ? "Online" : "Online · brain asleep";
       if (h.engine && h.engine.label) renderEngine(h.engine);
+      if (h.version && h.version !== APP_VERSION) showUpdateBanner(h.version);
     }).catch(function () { $("#statusDot").className = "dot bad"; $("#statusText").textContent = "Can't reach BlackPi2"; });
+  }
+  function showUpdateBanner(newVer) {
+    if ($("#updateBanner")) return;
+    var b = document.createElement("button");
+    b.id = "updateBanner";
+    b.type = "button";
+    b.className = "offline-bar";
+    b.style.cssText = "width:100%;cursor:pointer;border:0;background:rgba(139,92,246,.24);color:#f3e8ff;border-bottom:1px solid rgba(139,92,246,.5)";
+    b.textContent = "Gracie v" + newVer + " is live — tap to refresh";
+    b.addEventListener("click", function () {
+      b.textContent = "Updating to v" + newVer + "…";
+      var done = function () { location.replace(location.pathname + "?v=" + encodeURIComponent(newVer)); };
+      if ("caches" in window) {
+        caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }).then(done, done);
+      } else done();
+    });
+    var main = $(".app-main") || document.body;
+    main.insertBefore(b, main.firstChild);
   }
 
   // ---------- chat
