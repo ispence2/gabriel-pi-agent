@@ -420,7 +420,7 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
     search_summary = ""
     try:
         import abilities as _ab
-        ws = _ab.web_search(query, settings=settings)
+        ws = _ab.google_ai_search(query, settings=settings)
         search_summary = json.dumps(ws, default=str)[:1400]
     except Exception as e:
         search_summary = f"(search unavailable: {e})"

@@ -616,7 +616,7 @@ class TestGracieV280(unittest.TestCase):
             self.assertEqual(st["version"], server.VERSION)
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         srv = open(os.path.join(root, "server.py")).read()
-        self.assertIn('if act not in ("heartbeat", "dream", "proactive", "checkin"):', srv)
+        self.assertIn('if act not in ("heartbeat", "dream", "proactive", "checkin", "explore"):', srv)
 
 
     def test_v424_ios_scroll_lock_fix(self):
@@ -683,7 +683,7 @@ class TestGracieV280(unittest.TestCase):
             tr = memory_mind.add_gracie_trait(_db, "Obsessed with reggaeton & salsa rhythms", "music")
             self.assertEqual(len(memory_mind.list_gracie_traits(_db)), 1)
             ctx = memory_mind.build_mind_context(_db, "music", compact=False)
-            self.assertIn("Your self-chosen personality traits:", ctx)
+            self.assertIn("Your self-built identity", ctx)
             self.assertIn("propose_to_builder", abilities.ABILITY_TIERS)
             self.assertIn("evolve_my_traits", abilities.ABILITY_TIERS)
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -753,7 +753,7 @@ class TestGracieV280(unittest.TestCase):
                 ('{"trait": "Loves classic Hector Lavoe salsa tracks while cooking or coding", "category": "music", "reflection": "That rhythm hits like home."}', "gemini"),
             ])
             with mock.patch("autonomy.call_autonomy_llm", side_effect=lambda *a, **kw: next(responses)):
-                with mock.patch("abilities.web_search", return_value={"ok": True, "results": [{"title": "Hector Lavoe Classics"}]}):
+                with mock.patch("abilities.google_ai_search", return_value={"ok": True, "results": [{"title": "Hector Lavoe Classics"}]}):
                     res = autonomy.run_curiosity_explore(_db, {}, api_key="fake")
             self.assertTrue(res["ok"])
             self.assertEqual(res["query"], "best boricua salsa classics")
