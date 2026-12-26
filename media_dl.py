@@ -1,4 +1,4 @@
-"""Gabriel v2.3.8 media downloader: official-source ranking (yt-dlp) + rich tags (MusicBrainz, Cover Art Archive, mutagen).
+"""Gracie v2.3.8 media downloader: official-source ranking (yt-dlp) + rich tags (MusicBrainz, Cover Art Archive, mutagen).
 
 Downloads go into Jellyfin's media folders on the USB drive:
   audio -> /mnt/usbdata/media/music/<Artist>/<Album|Singles>/<Title>.mp3
@@ -24,14 +24,14 @@ DENO = os.environ.get("GABRIEL_DENO") or (os.path.join(HOME, ".local/bin/deno") 
 FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 MUSIC_DIR = os.environ.get("GABRIEL_MUSIC_DIR", "/mnt/usbdata/media/music")
 VIDEO_DIR = os.environ.get("GABRIEL_VIDEO_DIR", "/mnt/usbdata/media/movies")
-WORK_DIR = os.environ.get("GABRIEL_DL_WORK", os.path.join(HOME, "homelab/gabriel/.downloads"))
-MB_UA = "GabrielPiAgent/2.3.8 (https://github.com/ispence2/gabriel-pi-agent)"
+WORK_DIR = os.environ.get("GABRIEL_DL_WORK", os.path.join(HOME, "homelab/gracie/.downloads"))
+MB_UA = "GraciePiAgent/2.3.8 (https://github.com/ispence2/gracie-pi-agent)"
 MB_BASE = "https://musicbrainz.org/ws/2"
 CAA_BASE = "https://coverartarchive.org"
 MIN_FREE = 1024 ** 3
 
-_db = None          # set by init(): Gabriel's db() context manager factory
-_vet_url = None     # set by init(): Gabriel's SSRF-safe URL checker
+_db = None          # set by init(): Gracie's db() context manager factory
+_vet_url = None     # set by init(): Gracie's SSRF-safe URL checker
 _wake = threading.Event()
 _worker_started = False
 _worker_lock = threading.Lock()
@@ -55,7 +55,7 @@ def init(db_factory, vet_url):
           created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')), finished_at TEXT);
         """)
         # a restart mid-download: mark interrupted jobs so the user can re-ask
-        c.execute("UPDATE downloads SET status='error', error='interrupted by a Gabriel restart', "
+        c.execute("UPDATE downloads SET status='error', error='interrupted by a Gracie restart', "
                   "finished_at=datetime('now','localtime') WHERE status IN ('searching','downloading','tagging')")
     with _worker_lock:
         if not _worker_started:

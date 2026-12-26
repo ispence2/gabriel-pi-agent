@@ -2,7 +2,7 @@
 """Gracie - a private local AI companion whose home and body is a Raspberry Pi 5 (8 GB).
 
 Stdlib only: ThreadingHTTPServer + sqlite3 + urllib. Binds to 127.0.0.1:8888 and is
-published on the tailnet by Tailscale Serve at $GABRIEL_TS_BASE (and :8889 for
+published on the tailnet by Tailscale Serve at $GRACIE_TS_BASE (and :8889 for
 older Home Screen shortcuts). v1.2.0: one place per job - Chat, Files, System, Memory, Settings.
 v2.0.0: native Ollama tool-calling agent loop, live web search/fetch (SSRF-guarded), SQLite FTS5 knowledge base.
 v2.1.0: standalone bundle - handoff knowledge notes, local routines + scheduler with free ntfy push alerts, and an
@@ -50,13 +50,13 @@ import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrai
 VERSION = "3.0.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
-DB_PATH = os.path.join(BASE, "gabriel.db")
-OLLAMA = os.environ.get("GABRIEL_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-HOST = os.environ.get("GABRIEL_HOST", "127.0.0.1")
-PORT = int(os.environ.get("GABRIEL_PORT", "8888"))
-OWNER = os.environ.get("GABRIEL_OWNER", "Owner")
-DEVICE = os.environ.get("GABRIEL_DEVICE_NAME", "BlackPi2")
-USB = os.environ.get("GABRIEL_USB_DIR", "/mnt/usbdata").rstrip("/")
+DB_PATH = os.environ.get("GRACIE_DB_PATH") or (os.path.join(BASE, "gabriel.db") if os.path.exists(os.path.join(BASE, "gabriel.db")) else os.path.join(BASE, "gracie.db"))
+OLLAMA = os.environ.get("GRACIE_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+HOST = os.environ.get("GRACIE_HOST", "127.0.0.1")
+PORT = int(os.environ.get("GRACIE_PORT", "8888"))
+OWNER = os.environ.get("GRACIE_OWNER", "Owner")
+DEVICE = os.environ.get("GRACIE_DEVICE_NAME", "BlackPi2")
+USB = os.environ.get("GRACIE_USB_DIR", "/mnt/usbdata").rstrip("/")
 BROWSE_ROOTS = (USB + "/files", USB + "/media")
 MAID_LOG = USB + "/files/maid-bot.log"
 MAID_STATUS = USB + "/files/.maid-bot-status.json"   # v2.3.6: live status written atomically by Maid Bot
@@ -258,7 +258,7 @@ def mode_settings(settings):
 
 
 def mode_persona(settings, mode=None):
-    """(base persona, custom instructions) for a mode. NSFW never gets Gabriel's persona or instructions."""
+    """(base persona, custom instructions) for a mode. NSFW never gets Gracie's persona or instructions."""
     mode = mode or brain_mode(settings)
     if mode == "nsfw":
         return NSFW_PERSONA, (settings.get("persona_nsfw") or "").strip()
@@ -397,7 +397,7 @@ def save_settings(data):
     if new_m == "nsfw" and (old_m != "nsfw" or before.get("nsfw_model") != after.get("nsfw_model")):
         _warm_async(after, after["nsfw_model"])      # load the uncensored model now so the first reply is quick
     elif old_m == "nsfw" and new_m != "nsfw":
-        _warm_async(after, after["model"])           # put the shared Gabriel / Maid Bot model back in RAM
+        _warm_async(after, after["model"])           # put the shared Gracie / Maid Bot model back in RAM
     return after
 
 
@@ -810,7 +810,7 @@ def list_memories():
 
 # ----------------------------------------------------------------------------- hub, tailnet, files (v1.1)
 
-TS_BASE = os.environ.get("GABRIEL_TS_BASE", "https://your-pi.your-tailnet.ts.net").rstrip("/")
+TS_BASE = os.environ.get("GRACIE_TS_BASE", "https://your-pi.your-tailnet.ts.net").rstrip("/")
 APPS = [
     # (id, name, description, https port, local port, main container, backing containers)
     ("immich", "Immich", "Photo & video backup", 2284, 2283, "immich_server",
@@ -894,7 +894,7 @@ def get_tailnet_status():
             "taildrop": {"path": MAID_DIRS["taildrop"], "waiting": _count_files(MAID_DIRS["taildrop"])}}
 
 
-EXTRA_ROOT = os.environ.get("GABRIEL_EXTRA_ROOT", os.path.expanduser("~/lore-bibles"))
+EXTRA_ROOT = os.environ.get("GRACIE_EXTRA_ROOT", os.path.expanduser("~/lore-bibles"))
 FILE_ROOTS = {"usb-files": USB + "/files", "media": USB + "/media", "lore-bibles": EXTRA_ROOT}
 INLINE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".pdf", ".txt", ".md", ".log", ".json", ".csv",
               ".mp3", ".m4a", ".aac", ".wav", ".mp4", ".mov", ".m4v", ".yaml", ".yml"}
@@ -943,7 +943,7 @@ def list_files(root, rel=""):
 
 WRITABLE_ROOTS = ("usb-files", "media")   # lore-bibles is strictly read-only
 UPLOAD_MAX = 8 * 1024 ** 3                 # 8 GiB per file
-CHUNK_UPLOAD_TMP = os.environ.get("GABRIEL_UPLOAD_TMP") or os.path.join(USB, ".upload-tmp")
+CHUNK_UPLOAD_TMP = os.environ.get("GRACIE_UPLOAD_TMP") or os.path.join(USB, ".upload-tmp")
 CHUNK_UPLOAD_MAX = 500 * 1024 ** 2         # 500 MiB max per chunked upload
 CHUNK_SIZE_MAX = 16 * 1024 ** 2            # 16 MiB max per single chunk request
 CHUNK_PART_TTL = 2 * 3600                  # auto-sweep stale .part/.json older than 2 hours
@@ -1009,7 +1009,7 @@ def save_upload(root, rel, name, reader, length):
         raise ValueError("file too large (max 8 GiB)")
     if shutil.disk_usage(folder).free - length < MIN_FREE:
         raise ValueError("not enough free space on the USB drive")
-    tmp = os.path.join(folder, ".gabriel-upload-%s.part" % uuid.uuid4().hex)  # hidden: Maid Bot ignores it
+    tmp = os.path.join(folder, ".gracie-upload-%s.part" % uuid.uuid4().hex)  # hidden: Maid Bot ignores it
     try:
         left = length
         with open(tmp, "wb") as f:
@@ -1279,7 +1279,7 @@ TOOLS = {
 
 
 def dispatch(name, args, settings):
-    """The single gate every Gabriel tool call goes through (permission enforcement)."""
+    """The single gate every Gracie tool call goes through (permission enforcement)."""
     perm = TOOL_PERM.get(name)
     if name not in TOOLS:
         return {"name": name, "args": args, "ok": False, "error": "unknown tool"}
@@ -1739,7 +1739,7 @@ def fetch_page(url, max_chars=5000):
 
 KB_ROOTS = ((USB + "/files", "usb"), (EXTRA_ROOT, "lore-bible"))
 KB_EXT = {".txt", ".md", ".pdf", ".docx", ".csv"}
-KB_EXTRA_EXT_DIRS = (USB + "/files/GabrielKB", USB + "/files/GoogleDrive")   # uploads/Drive exports may be .json
+KB_EXTRA_EXT_DIRS = (USB + "/files/GracieKB", USB + "/files/GoogleDrive")   # uploads/Drive exports may be .json
 KB_TEXT_CAP = 20000          # chars of text kept in the main row (previews, kb_get); longer docs are also chunked below
 KB_CHUNK_SIZE = 16000        # v2.3.2: long docs are split into overlapping chunks so 100% of the text is searchable
 KB_CHUNK_OVERLAP = 1000
@@ -2640,7 +2640,7 @@ def build_agent_system(settings, mode=None):
     parts = [base]
     if extra:
         parts.append(OWNER + ("'s custom instructions for this mode:\n" if mode == "nsfw" else "'s custom instructions:\n") + extra)
-    if mode == "nsfw":   # Gabriel's memories stay with Gabriel
+    if mode == "nsfw":   # Gracie's memories stay with Gracie
         return "\n\n".join(parts)
     mems = list_memories_db()
     if mems:
@@ -3334,7 +3334,7 @@ def _turbo_request(settings, payload, stream):
     headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key, "User-Agent": "Gracie/" + VERSION,
                "Accept": "text/event-stream" if stream else "application/json"}
     if "openrouter.ai" in url:
-        headers.update({"HTTP-Referer": "https://github.com/ispence2/gabriel-pi-agent", "X-Title": "Gracie"})
+        headers.update({"HTTP-Referer": "https://github.com/ispence2/gracie-pi-agent", "X-Title": "Gracie"})
     body = json.dumps(payload).encode()
     for attempt in (1, 2):
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
@@ -3466,7 +3466,7 @@ def engine_info(settings=None):
     if turbo_ready(s):
         return dict(base, engine="turbo", label="Turbo · " + s["turbo_model"], model=s["turbo_model"])
     out = dict(base, engine="local", label="Local · " + s["model"], model=s["model"])
-    if mode == "turbo":   # Turbo chosen but no key / URL yet: Gabriel answers locally
+    if mode == "turbo":   # Turbo chosen but no key / URL yet: Gracie answers locally
         out["turbo_missing"] = True
     return out
 
@@ -3488,9 +3488,9 @@ ROUTINE_KINDS = {
     "app_watchdog": "State-flip watchdog: alerts once when a homelab app or Maid Bot goes down or recovers",
 }
 SCHEDULE_RE = re.compile(r"^\s*(?:daily\s+([01]?\d|2[0-3]):([0-5]\d)|every\s+(\d{1,3})\s*([mh]))\s*$", re.I)
-LORE_SYNC_SCRIPT = os.path.expanduser(os.environ.get("GABRIEL_LORE_SYNC", "~/homelab/scripts/sync_lore_rclone.sh"))
-BACKUP_DIR = os.path.expanduser(os.environ.get("GABRIEL_BACKUP_DIR", "~/homelab/backups/nightly"))
-DAILY_CATCHUP = timedelta(hours=6)     # a daily slot missed while Gabriel was down still runs if within 6 h
+LORE_SYNC_SCRIPT = os.path.expanduser(os.environ.get("GRACIE_LORE_SYNC", "~/homelab/scripts/sync_lore_rclone.sh"))
+BACKUP_DIR = os.path.expanduser(os.environ.get("GRACIE_BACKUP_DIR", "~/homelab/backups/nightly"))
+DAILY_CATCHUP = timedelta(hours=6)     # a daily slot missed while Gracie was down still runs if within 6 h
 ROUTINE_POOL = ThreadPoolExecutor(max_workers=1)   # routines run one at a time, never on the chat thread
 ROUTINE_BUSY = set()
 ROUTINE_BUSY_LOCK = threading.Lock()
@@ -3548,7 +3548,7 @@ def routine_next_run(r, now=None):
     if last_slot > now:
         last_slot -= timedelta(days=1)
     if last_slot > ref and now - last_slot <= DAILY_CATCHUP:
-        return last_slot          # due now (on time, or catching up a slot missed while Gabriel was down)
+        return last_slot          # due now (on time, or catching up a slot missed while Gracie was down)
     return last_slot + timedelta(days=1)
 
 
@@ -3908,7 +3908,7 @@ def init_v21():
             c.executemany("INSERT INTO routines(name, kind, schedule, prompt, notify, enabled, created_at) VALUES(?,?,?,?,?,?,?)",
                           [x + (ts,) for x in STARTER_ROUTINES])
         if not c.execute("SELECT 1 FROM settings WHERE key='ntfy_topic'").fetchone():
-            c.execute("INSERT INTO settings(key, value) VALUES('ntfy_topic', ?)", (json.dumps("gabriel-pi-" + secrets.token_hex(8)),))
+            c.execute("INSERT INTO settings(key, value) VALUES('ntfy_topic', ?)", (json.dumps("gracie-pi-" + secrets.token_hex(8)),))
 
 
 # ----------------------------------------------------------------------------- v2.2: skills / playbooks + Auto-RAG
@@ -4454,7 +4454,7 @@ UPLOADS_DIR = os.path.join(BASE, "uploads")
 CHAT_UPLOAD_MAX = 15 * 1024 ** 2          # 15 MB per chat/knowledge upload
 CHAT_TEXT_CAP = 8000                     # chars of extracted text kept per attachment (fits qwen2.5:3b's 4K context budget)
 MAX_ATTACHMENTS = 4
-GABRIEL_KB_DIR = os.environ.get("GABRIEL_KB_DIR", USB + "/files/GabrielKB")
+GRACIE_KB_DIR = os.environ.get("GRACIE_KB_DIR", USB + "/files/GracieKB")
 GDRIVE_DIR = os.environ.get("GDRIVE_DIR", USB + "/files/GoogleDrive")
 UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 TEXT_DOC_EXT = {".txt", ".md", ".csv", ".json", ".log", ".py", ".js", ".html", ".css", ".sh", ".yaml", ".yml", ".xml", ".ini", ".conf"}
@@ -4480,7 +4480,7 @@ def init_v24():
 
 # ----------------------------------------------------------------------------- v2.4.2: Full-Roster Work Schedule OCR
 
-SCHEDULES_DIR = os.environ.get("GABRIEL_SCHEDULES_DIR") or os.path.join(USB, "files", "Work", "schedules")
+SCHEDULES_DIR = os.environ.get("GRACIE_SCHEDULES_DIR") or os.path.join(USB, "files", "Work", "schedules")
 SCHEDULE_UPLOAD_MAX = 15 * 1024 ** 2
 SCHEDULE_ALLOWED_MIME = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic"}
 SCHEDULE_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -5562,7 +5562,7 @@ def latest_conversation_id(c=None):
 
 
 def conversation_for_mode(cid, kind):
-    """v2.3.7: Gabriel (default/turbo) and NSFW mode never share a chat thread. A thread takes the kind of its first
+    """v2.3.7: Gracie (default/turbo) and NSFW mode never share a chat thread. A thread takes the kind of its first
     message; sending in the other kind starts a fresh thread. Returns (conversation_id, forked)."""
     with db() as c:
         r = c.execute("SELECT mode, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=v.id) AS n "
@@ -5782,7 +5782,7 @@ def chat_search(q, limit=40, mode=None):
 
 
 def search_past_chats(query, mode_kind="gabriel", exclude_cid=None, limit=4, snippet_chars=180, total_cap=900):
-    """Mode-isolated past-chat FTS5 search for agent recall (Gabriel never sees NSFW chats or the active thread)."""
+    """Mode-isolated past-chat FTS5 search for agent recall (Gracie never sees NSFW chats or the active thread)."""
     if mode_kind not in ("gabriel", "nsfw"):
         mode_kind = "gabriel"
     q = re.sub(r"\s+", " ", str(query or "")).strip()[:160]
@@ -6080,11 +6080,11 @@ def kb_upload(name, data):
     text, note = extract_doc_text(name, data, cap=KB_TEXT_CAP)
     if len(text.strip()) < 3:
         raise ValueError(note or "no readable text found in this file")
-    os.makedirs(GABRIEL_KB_DIR, exist_ok=True)
+    os.makedirs(GRACIE_KB_DIR, exist_ok=True)
     base, e = os.path.splitext(name)
-    dest, i = os.path.join(GABRIEL_KB_DIR, name), 1
+    dest, i = os.path.join(GRACIE_KB_DIR, name), 1
     while os.path.exists(dest):
-        dest = os.path.join(GABRIEL_KB_DIR, "%s (%d)%s" % (base, i, e))
+        dest = os.path.join(GRACIE_KB_DIR, "%s (%d)%s" % (base, i, e))
         i += 1
     fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     with os.fdopen(fd, "wb") as f:

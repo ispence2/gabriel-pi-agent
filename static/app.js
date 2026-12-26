@@ -939,7 +939,7 @@
     }
   });
 
-  // ---------- MEMORY > Skills (v2.2): playbooks Gabriel follows when a message matches their triggers
+  // ---------- MEMORY > Skills (v2.2): playbooks Gracie follows when a message matches their triggers
   var SK_SRC = { "built-in": "built-in", user: "yours", learned: "learned", fabric: "fabric" };
   var sk = { items: [], editId: null };
   function loadSkills() {
@@ -1048,7 +1048,7 @@
   $("#setPredict").addEventListener("input", function (e) { $("#predVal").textContent = e.target.value; rangeFill(e.target); });
   $("#setPredict").addEventListener("change", function (e) { saveSettings({ num_predict: +e.target.value }, "Max tokens saved"); });
   $("#setCtx").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) saveSettings({ num_ctx: +b.dataset.v }, "Context set to " + b.dataset.v + " — applies on next message"); });
-  // ---------- v2.3.7: per-mode personalities (Default | Turbo | NSFW). NSFW has its own base persona - never Gabriel's.
+  // ---------- v2.3.7: per-mode personalities (Default | Turbo | NSFW). NSFW has its own base persona - never Gracie's.
   var PERSONA_INFO = {
     "default": { label: "Default · Gracie (local)", hint: "Gracie's personality in Default mode (local Qwen). Gracie never sees NSFW chats.", ph: "e.g. Call me by my first name. Keep answers under 5 sentences. Encourage me with a Bible verse when I'm stressed." },
     turbo: { label: "Turbo · Gracie (cloud)", hint: "Gracie's personality in Turbo mode (cloud). Leave empty to reuse your Default instructions.", ph: "Empty = same as Default. e.g. Go deeper on coding and explain your steps." },
@@ -1518,7 +1518,7 @@
     if (/mistral|mixtral/i.test(m)) return "Mistral";
     return m.split(":")[0] || "model";
   }
-  // v2.3.7: brain modes - Default (local Gabriel), Turbo (cloud Gabriel), NSFW (local uncensored, separate persona)
+  // v2.3.7: brain modes - Default (local Gracie), Turbo (cloud Gracie), NSFW (local uncensored, separate persona)
   var MODE_NAMES = { "default": "Default", turbo: "Turbo", nsfw: "NSFW" };
   function curMode() {
     var e = state.engine, s = state.settings;
@@ -1576,7 +1576,7 @@
       return saveSettings({ brain_mode: mode }, label).then(function () {
         pill.disabled = false;
         loadHealth();
-        // keep Gabriel and NSFW chats separate: switching between them opens a fresh chat if this one has messages
+        // keep Gracie and NSFW chats separate: switching between them opens a fresh chat if this one has messages
         var hasMsgs = msgs.children.length > 0;
         if (modeKind(mode) !== modeKind(cur) && hasMsgs && state.convMode !== modeKind(mode) && !state.busy) {
           return api("/api/conversations", { method: "POST", body: {} }).then(function (j) {

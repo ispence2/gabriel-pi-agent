@@ -1,0 +1,18 @@
+[Unit]
+Description=Gracie - Private Personal AI Companion
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/homelab/gracie
+EnvironmentFile=-/home/pi/homelab/gracie/.env
+ExecStart=/usr/bin/python3 -u /home/pi/homelab/gracie/server.py
+Restart=always
+RestartSec=3
+MemoryHigh=200M
+MemoryMax=350M
+
+[Install]
+WantedBy=multi-user.target

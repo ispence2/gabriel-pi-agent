@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import a curated starter pack of Fabric patterns into Gabriel's skills table (idempotent).
+"""Import a curated starter pack of Fabric patterns into Gracie's skills table (idempotent).
 
 Playbooks are distilled from danielmiessler/Fabric (MIT License, https://github.com/danielmiessler/Fabric)
 data/patterns/<name>/system.md so they stay short enough for qwen2.5:3b's 4K context.
@@ -11,7 +11,7 @@ Usage: python3 import_fabric_skills.py [--offline] [--db PATH]
 """
 import hashlib, json, os, sqlite3, sys, time, urllib.request
 
-DB = os.environ.get("GABRIEL_DB", os.path.expanduser("~/homelab/gabriel/gabriel.db"))
+DB = os.environ.get("GABRIEL_DB", os.path.expanduser("~/homelab/gracie/gracie.db"))
 RAW = "https://raw.githubusercontent.com/danielmiessler/Fabric/main/data/patterns/%s/system.md"
 REF_DIR = os.path.expanduser("~/homelab/data/fabric-patterns")
 NOTE = "\nAdapted from danielmiessler/Fabric (%s), MIT License."
@@ -114,7 +114,7 @@ def fetch_refs():
     out = {}
     for _, _, pat, *_ in SKILLS:
         try:
-            req = urllib.request.Request(RAW % pat, headers={"User-Agent": "Gabriel-Fabric-Importer"})
+            req = urllib.request.Request(RAW % pat, headers={"User-Agent": "Gracie-Fabric-Importer"})
             body = urllib.request.urlopen(req, timeout=20).read()
             open(os.path.join(REF_DIR, pat + ".md"), "wb").write(body)
             out[pat] = hashlib.sha256(body).hexdigest()[:12]
@@ -130,7 +130,7 @@ def main():
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
     c = sqlite3.connect(db, timeout=15)
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='skills'").fetchone():
-        sys.exit("skills table missing: start Gabriel v2.2.0+ once first")
+        sys.exit("skills table missing: start Gracie v2.2.0+ once first")
     added = refreshed = kept = 0
     for slug, name, pat, trig, play, tools in SKILLS:
         instr = play + NOTE % pat

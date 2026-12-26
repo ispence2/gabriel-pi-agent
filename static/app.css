@@ -873,7 +873,7 @@ html.standalone .topbar{padding-top:calc(var(--st) + 16px)}
 .mode-menu [data-mode="nsfw"][aria-checked="true"] .mm-dot::after{background:var(--rose)}
 @keyframes mmIn{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.mode-menu{animation:none}}
-/* NSFW mode: the composer is unmistakably not Gabriel's */
+/* NSFW mode: the composer is unmistakably not Gracie's */
 body.mode-nsfw .composer{border-color:var(--rose-line)}
 body.mode-nsfw .composer:focus-within{border-color:var(--rose)}
 body.mode-nsfw .send{background:var(--rose);color:#1a0b10}
@@ -885,7 +885,7 @@ body.mode-nsfw .send{background:var(--rose);color:#1a0b10}
 #personaSection.nsfw ~ .card .persona-seg button.on{background:rgba(224,96,126,.22);color:#ffd9e2}
 #brainMode,#nsfwModel{width:100%}
 
-/* NSFW empty state: no Gabriel greeting, no Pi quick actions (they belong to Gabriel) */
+/* NSFW empty state: no Gracie greeting, no Pi quick actions (they belong to Gracie) */
 .e-nsfw{display:none}
 body.mode-nsfw .e-gab{display:none}
 body.mode-nsfw .e-nsfw{display:block}
