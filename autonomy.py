@@ -394,17 +394,51 @@ def run_proactive_checkin(db_fn, settings, api_key="", ollama_url="http://127.0.
 
 
 def _wiki_fallback_search(query, max_chars=1400):
-    """Reliable zero-429 fallback using Wikipedia API + DuckDuckGo Instant Answer when Google search rate-limits."""
-    import urllib.parse
+    """Reliable zero-429 fallback using DuckDuckGo HTML + Wikipedia API (full & shortened query) + DDG Instant."""
+    import urllib.parse, html as _html
     out = []
     sources = []
+    # 1. DuckDuckGo HTML search (works on niche multi-word queries)
     try:
-        q = urllib.parse.quote(str(query or "")[:120])
-        url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=3&format=json"
-        req = urllib.request.Request(url, headers={"User-Agent": "GraciePiCompanion/4.11 (homelab curiosity)"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            data = json.loads(r.read().decode("utf-8", "ignore"))
-        hits = (data.get("query") or {}).get("search") or []
+        q_ddg = urllib.parse.urlencode({"q": str(query or "")[:120]})
+        req_d = urllib.request.Request(
+            f"https://html.duckduckgo.com/html/?{q_ddg}",
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36"}
+        )
+        with urllib.request.urlopen(req_d, timeout=10) as rd:
+            h = rd.read().decode("utf-8", "ignore")
+        links = re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', h, re.S)
+        snips = re.findall(r'class="result__snippet"[^>]*>(.*?)</(?:a|div)>', h, re.S)
+        for i, (u, t) in enumerate(links[:3]):
+            clean_t = _html.unescape(re.sub(r"<[^>]+>", "", t)).strip()
+            clean_s = _html.unescape(re.sub(r"<[^>]+>", "", snips[i])).strip() if i < len(snips) else ""
+            if "uddg=" in u:
+                m_u = re.search(r"uddg=([^&]+)", u)
+                if m_u:
+                    u = urllib.parse.unquote(m_u.group(1))
+            if clean_t and u.startswith("http"):
+                sources.append({"title": clean_t, "url": u})
+                out.append(f"WEB ({clean_t} — {u}):\n{clean_s}")
+    except Exception:
+        pass
+    # 2. Wikipedia API (try full query, then shorten to first 3 core words for niche topics)
+    try:
+        words = [w for w in re.split(r"\s+", str(query or "").strip()) if len(w) > 2]
+        candidates = [str(query or "")[:120]]
+        if len(words) > 3:
+            candidates.append(" ".join(words[:3]))
+        if len(words) > 2:
+            candidates.append(" ".join(words[:2]))
+        hits = []
+        for cand in candidates:
+            q = urllib.parse.quote(cand)
+            url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=3&format=json"
+            req = urllib.request.Request(url, headers={"User-Agent": "GraciePiCompanion/4.11 (homelab curiosity)"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = json.loads(r.read().decode("utf-8", "ignore"))
+            hits = (data.get("query") or {}).get("search") or []
+            if hits:
+                break
         if hits:
             title = hits[0].get("title") or ""
             if title:
