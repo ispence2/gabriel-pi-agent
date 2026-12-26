@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 import mood_engine
+import abilities
 import db_layer
 import pi_metrics
 import voice_tts
@@ -46,7 +47,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.9.1"
+VERSION = "3.0.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -199,7 +200,8 @@ def db_maintain():
 
 
 def init_db():
-    return db_layer.init_core_schema(DB_PATH, SEED_MEMORIES)
+    db_layer.init_core_schema(DB_PATH, SEED_MEMORIES)
+    abilities.init_abilities_db(db)
 
 # v2.3.7: NSFW mode gets its own, completely separate base persona. It is NOT Gracie and never sees Gracie's persona,
 # custom instructions or memories; Gracie (Default/Turbo) never sees NSFW chats.
@@ -2310,7 +2312,7 @@ AGENT_TOOLS = [
          "path": {"type": "string", "description": "sub-folder inside the root, empty for the top"}}, ["root"]),
     _fn("get_maid_status", "Maid Bot (auto file sorter) status, waiting files, and recent moves."),
     _fn("get_tailnet", "Tailscale devices on __OWNER__'s tailnet (online/offline) and the Taildrop queue."),
-    _fn("web_search", "Search the public web for current information, docs, or facts you are unsure of. Returns titles, URLs and snippets.",
+    _fn("web_search", "Search Google first (with Google AI Mode synthesized answer and live citations; automatic DuckDuckGo fallback). Use for any current info, facts, or docs.",
         {"query": {"type": "string", "description": "search query"}}, ["query"]),
     _fn("fetch_page", "Read the text of one public web page (for example a URL from web_search results).",
         {"url": {"type": "string", "description": "full http(s) URL"}}, ["url"]),
@@ -2359,6 +2361,7 @@ SAVE_SKILL_TOOL = _fn("save_skill", "Save a reusable playbook (skill) the user i
                        "instructions": {"type": "string", "description": "short step-by-step playbook"},
                        "tools_hint": {"type": "string", "description": "optional comma separated tool names"}},
                       ["name", "triggers", "instructions"])
+AGENT_TOOLS = AGENT_TOOLS + abilities.ABILITY_SCHEMAS
 AGENT_NAMES = {t["function"]["name"] for t in AGENT_TOOLS + [SAVE_SKILL_TOOL]}
 
 
@@ -2383,7 +2386,11 @@ AGENT_PERM = {"search_media": "web_access", "download_media": "web_access", "dow
               "list_files": "usb_and_maidbot", "get_maid_status": "usb_and_maidbot",
               "web_search": "web_access", "fetch_page": "web_access",
               "kb_search": "knowledge", "kb_read_doc": "knowledge", "kb_save": "knowledge", "memory_save": "memory_write",
-              "routines": "routines", "save_skill": "skills", "get_work_schedule": None}
+              "routines": "routines", "save_skill": "skills", "get_work_schedule": None,
+              "cli_browse": "web_access", "usb_read_file": "usb_and_maidbot", "usb_write_file": "usb_and_maidbot",
+              "run_python": None, "manage_reminders": None, "manage_lists": None,
+              "docker_stats": "docker_inspect", "net_diag": "pi_vitals",
+              "home_assistant": None, "jellyfin_search": None, "adguard_control": None}
 MAX_TOOL_ROUNDS = 3
 AGENT_HISTORY_TURNS = 4
 TURBO_HISTORY_MESSAGES = 28
@@ -2428,7 +2435,10 @@ def run_agent_tool(name, args, settings, user_text, conversation_id=None):
         elif name == "get_tailnet":
             data = get_tailnet_status()
         elif name == "web_search":
-            data = web_search(str(_arg(args, "query", "q")), 5)
+            data = abilities.google_ai_search(str(_arg(args, "query", "q")), settings, ddg_fallback_fn=web_search, limit=6)
+            abilities.log_audit(db, "web_search", True, f"{data.get('engine')}: {str(_arg(args, 'query', 'q'))[:120]}")
+        elif name in abilities.ABILITY_TIERS:
+            data = abilities.dispatch_ability(name, args, settings, db)
         elif name == "fetch_page":
             data = fetch_page(str(_arg(args, "url")), 5000)
         elif name == "kb_search":
@@ -6212,6 +6222,12 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 if not p.startswith("/api/"):
                     return self._static(p)
+                if p == "/api/abilities":
+                    return self.json(abilities.abilities_status(db, get_settings()))
+                if p == "/api/reminders":
+                    return self.json(abilities.manage_reminders(db, "list"))
+                if p == "/api/lists":
+                    return self.json(abilities.manage_lists(db, "list", list_name=(qs.get("name") or [""])[0]))
                 if p == "/api/health":
                     return self._json(health())
                 if p == "/api/vitals":
@@ -6424,6 +6440,20 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/chat/stream":
                     b = self._body()
                     return self._stream(b.get("message", ""), b.get("conversation_id"), b.get("attachments"))
+                if p == "/api/shortcut":
+                    b = self.body()
+                    s_cur = get_settings()
+                    req_tok = (s_cur.get("shortcut_token") or os.environ.get("GRACIE_SHORTCUT_TOKEN", "")).strip()
+                    if req_tok:
+                        auth_h = (self.headers.get("Authorization") or "").strip()
+                        if auth_h != "Bearer " + req_tok:
+                            return self.json({"error": "unauthorized"}, 401)
+                    ab_name = (b.get("ability") or "").strip()
+                    if ab_name == "web_search":
+                        return self.json(abilities.google_ai_search((b.get("args") or {}).get("query", ""), s_cur, ddg_fallback_fn=web_search))
+                    if ab_name in abilities.ABILITY_TIERS:
+                        return self.json(abilities.dispatch_ability(ab_name, b.get("args") or {}, s_cur, db))
+                    return self.json({"error": "specify ability in abilities registry"}, 400)
                 if p == "/api/tts":
                     b = self._body()
                     try:

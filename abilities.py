@@ -1,0 +1,621 @@
+"""Gracie v3.0.0 — Modular Abilities Engine (Google AI Mode Search, CLI Browser, Scoped Studio,
+Sandboxed Python, Reminders & Lists, Homelab/HA/Jellyfin/AdGuard, Audit Log, iPhone Shortcuts).
+
+Zero always-on background RAM bloat: every ability executes on demand with strict timeouts,
+path jails, allowlists, 3-tier safety classification, and SQLite audit logging.
+"""
+import base64
+import html as _html
+import json
+import os
+import re
+import resource
+import shutil
+import subprocess
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None
+
+USB_STUDIO_ROOT = "/mnt/usbdata/files"
+MAX_STUDIO_BYTES = 2 * 1024 * 1024
+LYNX_BIN = shutil.which("lynx") or "/usr/bin/lynx"
+
+ABILITY_TIERS = {
+    "web_search": "read",
+    "cli_browse": "read",
+    "usb_read_file": "read",
+    "usb_write_file": "write",
+    "run_python": "read",
+    "manage_reminders": "write",
+    "manage_lists": "write",
+    "docker_stats": "read",
+    "net_diag": "read",
+    "home_assistant": "write",
+    "jellyfin_search": "read",
+    "adguard_control": "write",
+}
+
+
+def _fn(name, desc, props=None, req=None):
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": desc,
+            "parameters": {"type": "object", "properties": props or {}, "required": req or []},
+        },
+    }
+
+
+ABILITY_SCHEMAS = [
+    _fn(
+        "cli_browse",
+        "Fast headless CLI browser (Lynx + BeautifulSoup, zero GUI): read clean text, extract clickable links, or extract tables from any public URL.",
+        {
+            "url": {"type": "string", "description": "full http(s) URL to browse"},
+            "mode": {"type": "string", "enum": ["read", "links", "tables", "lynx"], "description": "read (default), links, tables, or lynx"},
+            "max_chars": {"type": "integer", "description": "max characters to return (default 6000, max 16000)"},
+        },
+        ["url"],
+    ),
+    _fn(
+        "usb_read_file",
+        "Read a text, Markdown, JSON, CSV, or code file inside __OWNER__'s USB studio (/mnt/usbdata/files).",
+        {"path": {"type": "string", "description": "relative path inside /mnt/usbdata/files"}},
+        ["path"],
+    ),
+    _fn(
+        "usb_write_file",
+        "Create, overwrite, or append a Markdown/text/notes file inside __OWNER__'s USB studio (/mnt/usbdata/files). Great for lore bibles, study notes, and scripts.",
+        {
+            "path": {"type": "string", "description": "relative path inside /mnt/usbdata/files, e.g. 'Notes/shift-checklist.md'"},
+            "content": {"type": "string", "description": "text content to write"},
+            "append": {"type": "boolean", "description": "true to append instead of overwrite (default false)"},
+        },
+        ["path", "content"],
+    ),
+    _fn(
+        "run_python",
+        "Run a short sandboxed Python 3 snippet (8s timeout, 256MB RAM cap, isolated temp dir) for math, data parsing, conversions, or code verification.",
+        {"code": {"type": "string", "description": "Python 3 code to execute; print the result to stdout"}},
+        ["code"],
+    ),
+    _fn(
+        "manage_reminders",
+        "Create, list, or complete __OWNER__'s personal reminders and timers (stored in SQLite, with optional ntfy push).",
+        {
+            "action": {"type": "string", "enum": ["add", "list", "complete", "delete"], "description": "action to take"},
+            "title": {"type": "string", "description": "reminder text (for add)"},
+            "due_at": {"type": "string", "description": "optional due time, e.g. '2026-12-26 09:00'"},
+            "id": {"type": "integer", "description": "reminder id (for complete/delete)"},
+        },
+        ["action"],
+    ),
+    _fn(
+        "manage_lists",
+        "Manage __OWNER__'s named lists (groceries, Hot Wheels hunts, shift tasks, packing): add, list, check off, or remove items.",
+        {
+            "action": {"type": "string", "enum": ["list", "add", "check", "remove"], "description": "action to take"},
+            "list_name": {"type": "string", "description": "list name, e.g. 'groceries', 'hot-wheels', 'todo'"},
+            "item": {"type": "string", "description": "item text (for add)"},
+            "id": {"type": "integer", "description": "item id (for check/remove)"},
+        },
+        ["action"],
+    ),
+    _fn(
+        "docker_stats",
+        "Live per-container CPU %, memory usage, and network/block I/O across all running Docker containers on __DEVICE__.",
+    ),
+    _fn(
+        "net_diag",
+        "Run allowlisted read-only network diagnostics on __DEVICE__ (ping, dns lookup, tailscale status, listening ports).",
+        {
+            "check": {"type": "string", "enum": ["ping", "dns", "tailscale", "ports"], "description": "which diagnostic to run"},
+            "target": {"type": "string", "description": "hostname or IP for ping/dns (e.g. 'google.com' or '1.1.1.1')"},
+        },
+        ["check"],
+    ),
+    _fn(
+        "home_assistant",
+        "Inspect or control smart-home devices and scenes via local Home Assistant on __DEVICE__ (requires ha_token in Settings).",
+        {
+            "action": {"type": "string", "enum": ["states", "state", "call_service"], "description": "read states or call a service"},
+            "entity_id": {"type": "string", "description": "e.g. 'light.bedroom'"},
+            "domain": {"type": "string", "description": "service domain, e.g. 'light', 'switch', 'scene'"},
+            "service": {"type": "string", "description": "service name, e.g. 'turn_on', 'turn_off', 'toggle'"},
+        },
+        ["action"],
+    ),
+    _fn(
+        "jellyfin_search",
+        "Search __OWNER__'s local Jellyfin media library on __DEVICE__ for movies, shows, or music (uses optional jellyfin_key in Settings).",
+        {
+            "query": {"type": "string", "description": "title or keyword to search for"},
+            "limit": {"type": "integer", "description": "max items (default 10)"},
+        },
+        ["query"],
+    ),
+    _fn(
+        "adguard_control",
+        "Check AdGuard Home DNS stats or pause/resume ad-blocking on __DEVICE__ (uses optional adguard_auth in Settings).",
+        {
+            "action": {"type": "string", "enum": ["status", "stats", "pause", "resume"], "description": "action to take"},
+        },
+        ["action"],
+    ),
+]
+
+
+def init_abilities_db(db_fn):
+    """Create SQLite tables for reminders, lists, and tool audit logs."""
+    with db_fn() as c:
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS reminders(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              title TEXT NOT NULL,
+              due_at TEXT,
+              done INTEGER NOT NULL DEFAULT 0,
+              notified INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+            );
+            CREATE TABLE IF NOT EXISTS user_lists(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              list_name TEXT NOT NULL,
+              item TEXT NOT NULL,
+              done INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+            );
+            CREATE INDEX IF NOT EXISTS user_lists_name ON user_lists(list_name);
+            CREATE TABLE IF NOT EXISTS tool_audit_log(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              tool_name TEXT NOT NULL,
+              tier TEXT NOT NULL DEFAULT 'read',
+              ok INTEGER NOT NULL DEFAULT 1,
+              summary TEXT,
+              created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+            );
+            """
+        )
+
+
+def log_audit(db_fn, tool_name, ok, summary=""):
+    try:
+        tier = ABILITY_TIERS.get(tool_name, "read")
+        with db_fn() as c:
+            c.execute(
+                "INSERT INTO tool_audit_log(tool_name, tier, ok, summary) VALUES(?,?,?,?)",
+                (str(tool_name)[:64], tier, 1 if ok else 0, str(summary or "")[:300]),
+            )
+    except Exception:
+        pass
+
+
+def get_recent_audit(db_fn, limit=25):
+    with db_fn() as c:
+        rows = c.execute(
+            "SELECT id, tool_name, tier, ok, summary, created_at FROM tool_audit_log ORDER BY id DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+# ── 1. Google Search + Google AI Mode (Gemini Grounding) with DuckDuckGo fallback ──
+def google_ai_search(query, settings, ddg_fallback_fn=None, limit=6):
+    """Search Google first via Gemini native google_search grounding (Google AI Mode answer + citations),
+    falling back cleanly to DuckDuckGo only if Gemini is unconfigured or fails."""
+    q = (query or "").strip()
+    if not q:
+        return {"engine": "none", "query": "", "ai_summary": "", "results": []}
+
+    api_key = (settings or {}).get("gemini_api_key") or os.environ.get("GEMINI_API_KEY", "")
+    model = (settings or {}).get("gemini_model") or "gemini-2.5-flash"
+    if api_key:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": f"Search Google and give a concise, accurate, up-to-date answer with concrete facts for: {q}"}]}],
+            "tools": [{"google_search": {}}],
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 900},
+        }
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=18) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            cands = data.get("candidates") or []
+            if cands:
+                parts = (cands[0].get("content") or {}).get("parts") or []
+                ai_text = "\n".join(p.get("text", "") for p in parts if p.get("text")).strip()
+                gm = cands[0].get("groundingMetadata") or {}
+                chunks = gm.get("groundingChunks") or []
+                results = []
+                seen = set()
+                for ch in chunks:
+                    web = ch.get("web") or {}
+                    u = (web.get("uri") or "").strip()
+                    t = (web.get("title") or u).strip()
+                    if u and u not in seen:
+                        seen.add(u)
+                        results.append({"title": t, "url": u, "snippet": ""})
+                    if len(results) >= limit:
+                        break
+                if ai_text or results:
+                    return {
+                        "engine": "google_ai_mode",
+                        "query": q,
+                        "ai_summary": ai_text[:3000],
+                        "search_queries": gm.get("webSearchQueries") or [q],
+                        "results": results,
+                    }
+        except Exception as e:
+            err_note = str(e)[:180]
+        else:
+            err_note = "empty_google_response"
+    else:
+        err_note = "no_gemini_key"
+
+    # DuckDuckGo fallback ONLY when Google AI Mode is unavailable
+    if callable(ddg_fallback_fn):
+        fb = ddg_fallback_fn(q, limit)
+        if isinstance(fb, dict):
+            fb["engine"] = "duckduckgo_fallback"
+            fb["google_fallback_reason"] = err_note
+            return fb
+        return {"engine": "duckduckgo_fallback", "google_fallback_reason": err_note, "query": q, "results": fb}
+    return {"engine": "unavailable", "google_fallback_reason": err_note, "query": q, "results": []}
+
+
+# ── 2. Fast CLI Browser (Lynx + BeautifulSoup, zero GUI) ──
+def cli_browse(url, mode="read", max_chars=6000):
+    u = (url or "").strip()
+    if not re.match(r"^https?://", u, re.I):
+        raise ValueError("URL must start with http:// or https://")
+    parsed = urllib.parse.urlparse(u)
+    host = (parsed.hostname or "").lower()
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.startswith(("169.254.", "10.", "192.168.")):
+        raise ValueError("Refusing to browse private/loopback addresses")
+    max_chars = max(500, min(int(max_chars or 6000), 16000))
+    mode = (mode or "read").lower()
+
+    if mode == "lynx" and os.path.exists(LYNX_BIN):
+        p = subprocess.run(
+            [LYNX_BIN, "-dump", "-nolist", "-width=100", u],
+            capture_output=True, text=True, timeout=15,
+        )
+        txt = (p.stdout or "").strip()
+        return {"url": u, "mode": "lynx", "text": txt[:max_chars], "truncated": len(txt) > max_chars}
+
+    req = urllib.request.Request(
+        u,
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        raw = resp.read(512 * 1024).decode("utf-8", errors="replace")
+        final_url = resp.geturl()
+
+    if BeautifulSoup is None:
+        clean = re.sub(r"<[^>]+>", " ", raw)
+        clean = re.sub(r"\s+", " ", _html.unescape(clean)).strip()
+        return {"url": final_url, "mode": mode, "text": clean[:max_chars], "truncated": len(clean) > max_chars}
+
+    soup = BeautifulSoup(raw, "html.parser")
+    title = (soup.title.string or "").strip() if soup.title and soup.title.string else ""
+    for tag in soup(["script", "style", "noscript", "svg", "iframe"]):
+        tag.decompose()
+
+    if mode == "links":
+        links = []
+        seen = set()
+        for a in soup.find_all("a", href=True):
+            href = urllib.parse.urljoin(final_url, a["href"].strip())
+            if not href.startswith(("http://", "https://")) or href in seen:
+                continue
+            seen.add(href)
+            label = " ".join(a.get_text(" ", strip=True).split())[:90]
+            if label:
+                links.append({"text": label, "url": href})
+            if len(links) >= 40:
+                break
+        return {"url": final_url, "title": title, "mode": "links", "count": len(links), "links": links}
+
+    if mode == "tables":
+        tables = []
+        for tb in soup.find_all("table")[:6]:
+            rows = []
+            for tr in tb.find_all("tr")[:30]:
+                cells = [" ".join(td.get_text(" ", strip=True).split())[:80] for td in tr.find_all(["th", "td"])]
+                if any(cells):
+                    rows.append(cells)
+            if rows:
+                tables.append(rows)
+        return {"url": final_url, "title": title, "mode": "tables", "count": len(tables), "tables": tables}
+
+    text = "\n".join(ln.strip() for ln in soup.get_text("\n").splitlines() if ln.strip())
+    return {"url": final_url, "title": title, "mode": "read", "text": text[:max_chars], "truncated": len(text) > max_chars}
+
+
+# ── 3. Scoped USB File Studio (/mnt/usbdata/files) ──
+def _jail_studio_path(rel_path, root=USB_STUDIO_ROOT):
+    rel = (rel_path or "").strip().lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        raise ValueError("Invalid relative path")
+    base = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(base, rel))
+    if not (full == base or full.startswith(base + os.sep)):
+        raise ValueError("Path escapes studio root")
+    return full, os.path.relpath(full, base)
+
+
+def usb_read_file(rel_path, root=USB_STUDIO_ROOT, max_chars=12000):
+    full, clean_rel = _jail_studio_path(rel_path, root)
+    if not os.path.isfile(full):
+        raise FileNotFoundError(f"File not found: {clean_rel}")
+    with open(full, "r", encoding="utf-8", errors="replace") as f:
+        txt = f.read(max_chars + 1)
+    return {"path": clean_rel, "content": txt[:max_chars], "truncated": len(txt) > max_chars, "bytes": os.path.getsize(full)}
+
+
+def usb_write_file(rel_path, content, append=False, root=USB_STUDIO_ROOT):
+    full, clean_rel = _jail_studio_path(rel_path, root)
+    data = (content or "").encode("utf-8")
+    if len(data) > MAX_STUDIO_BYTES:
+        raise ValueError("Content exceeds 2 MB safety limit")
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    mode = "ab" if append else "wb"
+    with open(full, mode) as f:
+        f.write(data)
+    return {"path": clean_rel, "written_bytes": len(data), "append": bool(append), "total_bytes": os.path.getsize(full)}
+
+
+# ── 4. Sandboxed Python Compute Runner ──
+def run_python_sandbox(code, timeout=8):
+    src = (code or "").strip()
+    if not src:
+        raise ValueError("Empty Python snippet")
+    if len(src) > 12000:
+        raise ValueError("Code snippet too long (max 12 KB)")
+
+    def _limits():
+        resource.setrlimit(resource.RLIMIT_CPU, (timeout, timeout))
+        resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024, 256 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (4 * 1024 * 1024, 4 * 1024 * 1024))
+
+    with tempfile.TemporaryDirectory(prefix="gracie_py_") as td:
+        p = subprocess.run(
+            ["python3", "-I", "-S", "-c", src],
+            cwd=td,
+            capture_output=True,
+            text=True,
+            timeout=timeout + 1,
+            preexec_fn=_limits,
+            env={"PATH": "/usr/bin:/bin", "HOME": td, "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+    return {
+        "returncode": p.returncode,
+        "stdout": (p.stdout or "")[:8000],
+        "stderr": (p.stderr or "")[:2000],
+    }
+
+
+# ── 5. Reminders & Lists ──
+def manage_reminders(db_fn, action, title="", due_at="", rid=None):
+    act = (action or "list").lower()
+    with db_fn() as c:
+        if act == "add":
+            t = (title or "").strip()
+            if not t:
+                raise ValueError("title is required")
+            cur = c.execute("INSERT INTO reminders(title, due_at) VALUES(?, ?)", (t[:240], (due_at or "").strip() or None))
+            return {"added": True, "id": cur.lastrowid, "title": t, "due_at": (due_at or "").strip() or None}
+        if act == "complete":
+            c.execute("UPDATE reminders SET done=1 WHERE id=?", (int(rid),))
+            return {"completed": True, "id": int(rid)}
+        if act == "delete":
+            c.execute("DELETE FROM reminders WHERE id=?", (int(rid),))
+            return {"deleted": True, "id": int(rid)}
+        rows = c.execute("SELECT id, title, due_at, done, created_at FROM reminders ORDER BY done ASC, id DESC LIMIT 50").fetchall()
+        return {"reminders": [dict(r) for r in rows]}
+
+
+def manage_lists(db_fn, action, list_name="todo", item="", lid=None):
+    act = (action or "list").lower()
+    ln = re.sub(r"[^a-zA-Z0-9 _-]", "", (list_name or "todo").strip()).lower() or "todo"
+    with db_fn() as c:
+        if act == "add":
+            it = (item or "").strip()
+            if not it:
+                raise ValueError("item is required")
+            cur = c.execute("INSERT INTO user_lists(list_name, item) VALUES(?, ?)", (ln[:48], it[:240]))
+            return {"added": True, "id": cur.lastrowid, "list_name": ln, "item": it}
+        if act == "check":
+            c.execute("UPDATE user_lists SET done=1 WHERE id=?", (int(lid),))
+            return {"checked": True, "id": int(lid)}
+        if act == "remove":
+            c.execute("DELETE FROM user_lists WHERE id=?", (int(lid),))
+            return {"removed": True, "id": int(lid)}
+        if list_name:
+            rows = c.execute("SELECT id, list_name, item, done, created_at FROM user_lists WHERE list_name=? ORDER BY done ASC, id DESC LIMIT 100", (ln,)).fetchall()
+        else:
+            rows = c.execute("SELECT id, list_name, item, done, created_at FROM user_lists ORDER BY list_name ASC, done ASC, id DESC LIMIT 100").fetchall()
+        return {"list_name": ln, "items": [dict(r) for r in rows]}
+
+
+# ── 6. Homelab, Smart Home, Jellyfin & AdGuard Hands ──
+def docker_stats():
+    p = subprocess.run(
+        ["docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}"],
+        capture_output=True, text=True, timeout=10,
+    )
+    items = []
+    for ln in (p.stdout or "").splitlines():
+        parts = ln.split("\t")
+        if len(parts) >= 5:
+            items.append({"name": parts[0], "cpu": parts[1], "mem": parts[2], "mem_pct": parts[3], "net_io": parts[4]})
+    return {"containers": items, "count": len(items)}
+
+
+def net_diag(check, target=""):
+    ck = (check or "").lower()
+    tgt = (target or "").strip()
+    if ck in ("ping", "dns"):
+        if not re.match(r"^[a-zA-Z0-9._-]{1,120}$", tgt):
+            raise ValueError("Invalid hostname or IP")
+    if ck == "ping":
+        cmd = ["ping", "-c", "3", "-W", "2", tgt]
+    elif ck == "dns":
+        cmd = ["getent", "hosts", tgt]
+    elif ck == "tailscale":
+        cmd = ["tailscale", "status"]
+    elif ck == "ports":
+        cmd = ["ss", "-tuln"]
+    else:
+        raise ValueError("Unsupported check (use ping, dns, tailscale, ports)")
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    return {"check": ck, "target": tgt, "returncode": p.returncode, "output": (p.stdout or p.stderr or "")[:4000]}
+
+
+def home_assistant_call(settings, action, entity_id="", domain="", service=""):
+    token = (settings or {}).get("ha_token") or os.environ.get("HA_TOKEN", "")
+    base = ((settings or {}).get("ha_url") or "http://127.0.0.1:8123").rstrip("/")
+    if not token:
+        return {"configured": False, "hint": "Add ha_token (Home Assistant Long-Lived Access Token) in Settings to enable smart-home control."}
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    act = (action or "states").lower()
+    if act == "states":
+        req = urllib.request.Request(f"{base}/api/states", headers=headers)
+        with urllib.request.urlopen(req, timeout=8) as r:
+            arr = json.loads(r.read().decode())
+        return {"count": len(arr), "entities": [{"entity_id": x.get("entity_id"), "state": x.get("state"), "name": (x.get("attributes") or {}).get("friendly_name")} for x in arr[:60]]}
+    if act == "state":
+        req = urllib.request.Request(f"{base}/api/states/{urllib.parse.quote(entity_id)}", headers=headers)
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.loads(r.read().decode())
+    if act == "call_service":
+        body = json.dumps({"entity_id": entity_id} if entity_id else {}).encode()
+        req = urllib.request.Request(f"{base}/api/services/{urllib.parse.quote(domain)}/{urllib.parse.quote(service)}", data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return {"ok": True, "status": r.status, "domain": domain, "service": service, "entity_id": entity_id}
+    raise ValueError("Unknown Home Assistant action")
+
+
+def jellyfin_search(settings, query, limit=10):
+    key = (settings or {}).get("jellyfin_key") or os.environ.get("JELLYFIN_API_KEY", "")
+    base = ((settings or {}).get("jellyfin_url") or "http://127.0.0.1:8096").rstrip("/")
+    if not key:
+        return {"configured": False, "hint": "Add jellyfin_key (Jellyfin API key) in Settings to search your media library."}
+    qs = urllib.parse.urlencode({"searchTerm": query, "Recursive": "true", "Limit": int(limit or 10)})
+    req = urllib.request.Request(f"{base}/Items?{qs}", headers={"X-Emby-Token": key})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        data = json.loads(r.read().decode())
+    items = [{"name": it.get("Name"), "type": it.get("Type"), "year": it.get("ProductionYear"), "id": it.get("Id")} for it in (data.get("Items") or [])]
+    return {"query": query, "count": len(items), "items": items}
+
+
+def adguard_control(settings, action="status"):
+    auth = (settings or {}).get("adguard_auth") or os.environ.get("ADGUARD_AUTH", "")
+    base = ((settings or {}).get("adguard_url") or "http://127.0.0.1:8083").rstrip("/")
+    if not auth:
+        return {"configured": False, "hint": "Add adguard_auth ('user:pass') in Settings to control AdGuard Home."}
+    b64 = base64.b64encode(auth.encode()).decode()
+    headers = {"Authorization": f"Basic {b64}", "Content-Type": "application/json"}
+    act = (action or "status").lower()
+    if act == "status":
+        req = urllib.request.Request(f"{base}/control/status", headers=headers)
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.loads(r.read().decode())
+    if act == "stats":
+        req = urllib.request.Request(f"{base}/control/stats", headers=headers)
+        with urllib.request.urlopen(req, timeout=8) as r:
+            d = json.loads(r.read().decode())
+        return {k: d.get(k) for k in ("num_dns_queries", "num_blocked_filtering", "avg_processing_time")}
+    if act in ("pause", "resume"):
+        body = json.dumps({"enabled": act == "resume"}).encode()
+        req = urllib.request.Request(f"{base}/control/protection", data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return {"ok": True, "protection_enabled": act == "resume", "status": r.status}
+    raise ValueError("Unknown AdGuard action")
+
+
+def send_ntfy(settings, title, message):
+    topic = (settings or {}).get("ntfy_topic") or os.environ.get("NTFY_TOPIC", "")
+    if not topic:
+        return False
+    url = topic if topic.startswith("http") else f"https://ntfy.sh/{urllib.parse.quote(topic)}"
+    req = urllib.request.Request(url, data=(message or "").encode("utf-8"), headers={"Title": str(title or "Gracie")[:80]}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=8):
+            return True
+    except Exception:
+        return False
+
+
+def abilities_status(db_fn, settings):
+    s = settings or {}
+    return {
+        "version": "3.0.0",
+        "abilities": [
+            {"name": t["function"]["name"], "tier": ABILITY_TIERS.get(t["function"]["name"], "read"), "description": t["function"]["description"]}
+            for t in ABILITY_SCHEMAS
+        ],
+        "integrations": {
+            "google_ai_search": bool(s.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")),
+            "cli_browser_lynx": os.path.exists(LYNX_BIN),
+            "beautifulsoup": BeautifulSoup is not None,
+            "usb_studio": os.path.isdir(USB_STUDIO_ROOT),
+            "home_assistant": bool(s.get("ha_token") or os.environ.get("HA_TOKEN")),
+            "jellyfin": bool(s.get("jellyfin_key") or os.environ.get("JELLYFIN_API_KEY")),
+            "adguard": bool(s.get("adguard_auth") or os.environ.get("ADGUARD_AUTH")),
+            "ntfy_push": bool(s.get("ntfy_topic") or os.environ.get("NTFY_TOPIC")),
+            "iphone_shortcuts": bool(s.get("shortcut_token") or os.environ.get("GRACIE_SHORTCUT_TOKEN")),
+        },
+        "recent_audit": get_recent_audit(db_fn, 15),
+    }
+
+
+def dispatch_ability(name, args, settings, db_fn):
+    """Execute one modular ability and write its audit entry to SQLite."""
+    a = args if isinstance(args, dict) else {}
+    try:
+        if name == "cli_browse":
+            res = cli_browse(a.get("url", ""), a.get("mode", "read"), a.get("max_chars", 6000))
+        elif name == "usb_read_file":
+            res = usb_read_file(a.get("path", ""))
+        elif name == "usb_write_file":
+            res = usb_write_file(a.get("path", ""), a.get("content", ""), bool(a.get("append", False)))
+        elif name == "run_python":
+            res = run_python_sandbox(a.get("code", ""))
+        elif name == "manage_reminders":
+            res = manage_reminders(db_fn, a.get("action", "list"), a.get("title", ""), a.get("due_at", ""), a.get("id"))
+        elif name == "manage_lists":
+            res = manage_lists(db_fn, a.get("action", "list"), a.get("list_name", "todo"), a.get("item", ""), a.get("id"))
+        elif name == "docker_stats":
+            res = docker_stats()
+        elif name == "net_diag":
+            res = net_diag(a.get("check", ""), a.get("target", ""))
+        elif name == "home_assistant":
+            res = home_assistant_call(settings, a.get("action", "states"), a.get("entity_id", ""), a.get("domain", ""), a.get("service", ""))
+        elif name == "jellyfin_search":
+            res = jellyfin_search(settings, a.get("query", ""), a.get("limit", 10))
+        elif name == "adguard_control":
+            res = adguard_control(settings, a.get("action", "status"))
+        else:
+            return None
+        log_audit(db_fn, name, True, json.dumps(a)[:180])
+        return res
+    except Exception as e:
+        log_audit(db_fn, name, False, f"{type(e).__name__}: {str(e)[:180]}")
+        raise

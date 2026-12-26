@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.9.1";
+  var APP_VERSION = "3.0.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
