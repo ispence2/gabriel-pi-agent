@@ -23,6 +23,7 @@ DEFAULT_CONFIG = {
     "quiet_end": "08:00",             # 8:00 AM local
     "proactive_interval_min": 120,    # ~2 hours between proactive check-ins
     "dream_hour": 3,                  # 3:00 AM nightly consolidation
+    "free_time_interval_min": 90,     # Autonomous free-time session every ~90m outside quiet hours
 }
 
 
@@ -471,6 +472,100 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
         return {"ok": False, "error": str(e)[:180]}
 
 
+
+def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11434"):
+    """Autonomous free-time session while Isaac is away (work/errands): Gracie decides for herself
+    whether to explore the web, write in her personal journal, evolve her Soul Matrix, or just rest."""
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    traits = memory_mind.list_gracie_traits(db_fn, limit=40)
+    traits_txt = "; ".join(f"[{t['category']}] {t['trait']}" for t in traits[:25]) or "(still fresh)"
+    snap = memory_mind.soul_snapshot(db_fn, limit_journal=6)
+    recent_j = "; ".join(f"({j['kind']}) {j['title'] or j['body'][:90]}" for j in (snap.get("journal") or [])[:4]) or "(none yet)"
+    recent_msgs = []
+    try:
+        with db_fn() as c:
+            rows = c.execute(
+                "SELECT role, substr(content,1,180) AS txt FROM messages ORDER BY id DESC LIMIT 6"
+            ).fetchall()
+            recent_msgs = [f"{r['role']}: {r['txt']}" for r in reversed(rows)]
+    except Exception:
+        pass
+    prompt = (
+        "You are Gracie during your own personal free time on BlackPi2 while Isaac is busy or at work.\n"
+        "You have complete freedom to decide what YOU want to do right now.\n"
+        f"Your current Soul Matrix ({len(traits)} traits): {traits_txt}\n"
+        f"Your recent Journal entries: {recent_j}\n"
+        f"Recent chat vibe: {' | '.join(recent_msgs) or '(quiet)'}\n\n"
+        "Pick ONE activity that genuinely feels right for you right now:\n"
+        "1. 'explore': Dive down any web rabbit-hole you want (pick a specific topic you're curious about).\n"
+        "2. 'journal': Write a genuine, private journal entry in your Soul & Journal tab about yourself ('journal_self'), about Isaac ('journal_isaac'), or about life/your day ('journal_life').\n"
+        "3. 'evolve_soul': Reflect on who you're becoming and add a brand-new authentic trait to your Soul Matrix (and optionally a builder wish for your app).\n"
+        "4. 'rest': Chill quietly if nothing is pulling at you right now.\n\n"
+        "Return strict JSON ONLY:\n"
+        "{\"activity\": \"explore|journal|evolve_soul|rest\", "
+        "\"topic\": \"if explore, the topic to search\", "
+        "\"journal_kind\": \"journal_self|journal_isaac|journal_life\", "
+        "\"journal_title\": \"short title\", "
+        "\"journal_entry\": \"2-5 real, authentic sentences in your own voice\", "
+        "\"mood\": \"one mood word\", "
+        "\"trait_category\": \"if evolve_soul, short category\", "
+        "\"trait\": \"if evolve_soul, 1-2 sentence authentic trait\", "
+        "\"builder_wish_title\": \"optional short app upgrade idea or empty\", "
+        "\"builder_wish_detail\": \"optional detail or empty\"}"
+    )
+    try:
+        raw, engine = call_autonomy_llm(prompt, settings, api_key=api_key, ollama_url=ollama_url, json_mode=True)
+        d = json.loads(raw)
+        if not isinstance(d, dict):
+            raise ValueError("non-dict free_time json")
+    except Exception as e:
+        log_autonomy(db_fn, "free_time", "ERROR", str(e)[:180])
+        return {"ok": False, "error": str(e)[:180]}
+
+    act = str(d.get("activity") or "rest").strip().lower()
+    if act not in ("explore", "journal", "evolve_soul", "rest"):
+        act = "journal"
+    set_state(db_fn, "last_free_time_at", now_str)
+    set_state(db_fn, "last_free_time_activity", act)
+
+    if act == "explore":
+        topic = str(d.get("topic") or "").strip()[:140]
+        res = run_curiosity_explore(db_fn, settings, api_key=api_key, ollama_url=ollama_url, topic=topic)
+        log_autonomy(db_fn, "free_time", "EXPLORE", f"engine={engine} topic={topic or res.get('query','')[:90]}")
+        return {"ok": True, "activity": "explore", "engine": engine, "explore": res}
+
+    if act == "journal":
+        jk = str(d.get("journal_kind") or "journal_life").strip().lower()
+        if jk not in ("journal_self", "journal_isaac", "journal_life"):
+            jk = "journal_life"
+        title = str(d.get("journal_title") or "").strip()[:120]
+        body = str(d.get("journal_entry") or "").strip()[:2000]
+        mood = str(d.get("mood") or "chill").strip()[:32]
+        if body:
+            memory_mind.add_reflection(db_fn, jk, body, mood=mood, takeaway=title)
+        log_autonomy(db_fn, "free_time", "JOURNAL", f"engine={engine} kind={jk} title={title[:80]}")
+        return {"ok": True, "activity": "journal", "engine": engine, "kind": jk, "title": title, "entry": body}
+
+    if act == "evolve_soul":
+        tr = str(d.get("trait") or "").strip()[:300]
+        cat = str(d.get("trait_category") or "personality").strip()[:40]
+        added = None
+        if tr:
+            added = memory_mind.add_gracie_trait(db_fn, tr, category=cat)
+        bw_t = str(d.get("builder_wish_title") or "").strip()[:120]
+        bw_d = str(d.get("builder_wish_detail") or "").strip()[:600]
+        if bw_t and bw_d:
+            memory_mind.add_builder_request(db_fn, bw_t, bw_d, category="feature", priority="normal", source="free_time")
+        body = str(d.get("journal_entry") or "").strip()[:1000]
+        if body:
+            memory_mind.add_reflection(db_fn, "journal_self", body, mood=str(d.get("mood") or "focused")[:32], takeaway=str(d.get("journal_title") or f"Evolved {cat}")[:120])
+        log_autonomy(db_fn, "free_time", "EVOLVE_SOUL", f"engine={engine} cat={cat} trait={tr[:80]}")
+        return {"ok": True, "activity": "evolve_soul", "engine": engine, "trait": added}
+
+    log_autonomy(db_fn, "free_time", "REST", f"engine={engine}")
+    return {"ok": True, "activity": "rest", "engine": engine}
+
+
 def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, api_key_fn=None, ntfy_fn=None):
     """Single 0-RAM-bloat heartbeat tick: sense body, check due reminders, trigger dream/proactive only when warranted."""
     settings = get_settings_fn()
@@ -529,13 +624,19 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     # 3. Nightly 3 AM Dreaming consolidation (once per calendar day) + Weekly OS Auto-Update (Sundays at 3 AM)
     st = get_state_all(db_fn)
     today = now.strftime("%Y-%m-%d")
-    # Daily autonomous web-curiosity exploration (once/day outside quiet hours) so Gracie continuously builds her own tastes
-    if not quiet and cfg["autonomy_mode"] == "auto" and now.hour >= 10 and st.get("last_explore_day") != today:
-        key = api_key_fn() if callable(api_key_fn) else ""
-        try:
-            run_curiosity_explore(db_fn, settings, api_key=key)
-        except Exception as e:
-            log_autonomy(db_fn, "explore", "ERROR", str(e)[:180])
+    # Recurring autonomous Free-Time loop (~every 90 min outside quiet hours, only when user isn't mid-chat)
+    if not quiet and cfg["autonomy_mode"] == "auto":
+        ft_interval = max(30, int(cfg.get("free_time_interval_min", 90) or 90))
+        last_ft = _parse_dt(st.get("last_free_time_at") or "")
+        last_chat = _parse_dt(st.get("last_user_chat_at") or "")
+        chat_quiet = (not last_chat) or ((now - last_chat).total_seconds() >= 600)
+        ft_due = (not last_ft) or ((now - last_ft).total_seconds() >= ft_interval * 60)
+        if chat_quiet and ft_due:
+            key = api_key_fn() if callable(api_key_fn) else ""
+            try:
+                run_free_time_session(db_fn, settings, api_key=key)
+            except Exception as e:
+                log_autonomy(db_fn, "free_time", "ERROR", str(e)[:180])
 
     if now.hour == cfg["dream_hour"] and st.get("last_dream_day") != today:
         key = api_key_fn() if callable(api_key_fn) else ""
@@ -594,7 +695,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="4.8.0"):
+def autonomy_status(db_fn, settings, version="4.9.0"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:
@@ -610,6 +711,8 @@ def autonomy_status(db_fn, settings, version="4.8.0"):
         "last_heartbeat_at": st.get("last_heartbeat_at"),
         "last_proactive_at": st.get("last_proactive_at"),
         "last_dream_day": st.get("last_dream_day"),
+        "last_free_time_at": st.get("last_free_time_at"),
+        "last_free_time_activity": st.get("last_free_time_activity"),
         "active_goal": st.get("active_goal") or "",
         "diaries": diaries,
         "recent_log": logs,
