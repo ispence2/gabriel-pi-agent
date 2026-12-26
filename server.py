@@ -41,7 +41,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.3.8"
+VERSION = "2.3.9"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -1858,6 +1858,275 @@ def kb_search(query, limit=5, source=None):
         return [dict(r) for r in rows]
 
 
+# --- v2.3.9: wide Knowledge Base reading for Turbo (Gemini reads in the cloud; the Pi only serves text from SQLite/disk)
+KB_TURBO_SEARCH_CHARS = 160000     # total body text one wide kb_search may return in Turbo (~40k tokens)
+KB_TURBO_SEARCH_DOCS = 20          # distinct documents per wide kb_search
+KB_TURBO_SEARCH_CHUNKS = 30        # matching chunks consulted when ranking
+KB_TURBO_DOC_CHARS = 100000        # per-document cap inside a wide kb_search (a full Master Story Bible V2 fits)
+KB_TURBO_READ_CHARS = 220000      # total text one kb_read_doc call may return in Turbo
+KB_LOCAL_READ_CHARS = 2500        # kb_read_doc in Default / NSFW stays tiny (local 4k-8k context)
+KB_TURBO_AUTO_CHARS = 32000       # Turbo auto-context budget (Default keeps AUTO_CTX_CAP)
+KB_TURBO_PREREAD_CHARS = 150000   # Turbo story/lore pre-read budget
+KB_WIDE_MARK = "[Knowledge Base \u2014 Turbo wide read]"
+KB_WIDE_END = "[/Knowledge Base \u2014 Turbo wide read]"
+_KB_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"   # legacy OLE container: a password-protected/encrypted .docx
+
+
+def _kb_stitch(parts):
+    """Join overlapping chunks back into one text (chunks overlap by ~KB_CHUNK_OVERLAP chars)."""
+    out = parts[0] if parts else ""
+    for p in parts[1:]:
+        best = 0
+        for n in range(min(len(out), len(p), KB_CHUNK_OVERLAP + 3000), 30, -1):
+            if out.endswith(p[:n]):
+                best = n
+                break
+        out += p[best:] if best else "\n" + p
+    return out
+
+
+def kb_full_text(kid):
+    """Full text of one KB document: re-read from its source file when available, else stitched from its chunks."""
+    with db() as c:
+        r = c.execute("SELECT id, title, source, path, content FROM knowledge WHERE id=?", (int(kid),)).fetchone()
+        if not r:
+            return None
+        chunks = [x["content"] for x in c.execute("SELECT content FROM knowledge_chunks WHERE kid=? ORDER BY part", (int(kid),))]
+    text = None
+    p = r["path"]
+    if p and os.path.isfile(p) and not kb_excluded_path(p):
+        try:
+            text = re.sub(r"[ \t]+", " ", _doc_text(p, os.path.splitext(p)[1].lower())).strip()
+            text = re.sub(r"\n{3,}", "\n\n", text)
+        except Exception:  # noqa: BLE001
+            text = None
+    if not text:
+        text = _kb_stitch(chunks) if chunks else (r["content"] or "")
+    return {"id": r["id"], "title": r["title"], "source": r["source"], "path": p, "text": text, "parts": len(chunks) or 1}
+
+
+def _kb_norm_title(t):
+    t = re.sub(r"\s*\(Part \d+/\d+\)\s*$", "", str(t or "")).lower()
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def _kb_series_key(title, path=None):
+    """Project/series name: the lore-bibles folder, else the title part before ' - ', ' | ' or an em dash."""
+    if path:
+        rp = os.path.realpath(path)
+        root = os.path.realpath(KB_ROOTS[1][0])
+        if rp.startswith(root + os.sep):
+            folder = os.path.relpath(rp, root).split(os.sep)[0]
+            if folder and not folder.endswith((".md", ".txt", ".pdf", ".docx")) and os.sep in os.path.relpath(rp, root):
+                return _kb_norm_title(folder)
+    t = re.sub(r"\s*\(Part \d+/\d+\)\s*$", "", str(title or ""))
+    return _kb_norm_title(re.split(r"\s+[-\u2014|]\s+", t, maxsplit=1)[0])
+
+
+def _kb_is_linkish(block):
+    urls = len(re.findall(r"https?://|https?\\:", block or ""))
+    words = len(re.findall(r"[A-Za-z]{3,}", re.sub(r"\]\([^)]*\)|\(?https?\\?:?/?/?\S+", " ", block or "")))
+    return urls >= 1 and words < 25 * urls
+
+
+def _kb_body_rank(d):
+    """Primary canon first: Master Story Bible V2, then other Master Story Bibles, lore-bibles copies before Drive duplicates."""
+    t = (d["title"] or "").lower()
+    k = 0
+    if "master story bible v2" in t:
+        k -= 30
+    elif "master story bible" in t or "story bible" in t:
+        k -= 20
+    if "/lore-bibles/" in (d.get("path") or ""):
+        k -= 5
+    if "development" in t or "archive" in t:
+        k += 4
+    if "editorial" in t or "roadmap" in t:
+        k += 5
+    if "index" in t:
+        k += 8
+    return k
+
+
+def _kb_dedupe(docs):
+    """Drop Drive/USB duplicates of the same document (same normalized title), keeping the lore-bibles copy."""
+    best = {}
+    for d in docs:
+        key = _kb_norm_title(d["title"])
+        cur = best.get(key)
+        if cur is None or ("/lore-bibles/" in (d.get("path") or "") and "/lore-bibles/" not in (cur.get("path") or "")):
+            best[key] = d
+    keep = {id(v) for v in best.values()}
+    return [d for d in docs if id(d) in keep]
+
+
+def _kb_all_docs():
+    with db() as c:
+        return [dict(r) for r in c.execute("SELECT id, title, source, path FROM knowledge")]
+
+
+def _kb_dedupe_content(docs, threshold=0.9):
+    """Drop near-identical copies (e.g. the .md lore-bible and the Google Drive .docx export of the same bible)."""
+    kept, sets = [], []
+    for d in docs:
+        full = kb_full_text(d["id"])
+        ws = set(re.findall(r"\w+", (full["text"] if full else "").lower()))
+        dup = False
+        for prev in sets:
+            if ws and prev and len(ws & prev) / len(ws | prev) >= threshold:
+                dup = True
+                break
+        if not dup:
+            kept.append(d)
+            sets.append(ws)
+    return kept
+
+
+KB_GENERIC_WORDS = {"story", "stories", "bible", "bibles", "lore", "master", "character", "characters", "plot", "comic",
+                    "comics", "about", "think", "what", "tell", "summarize", "summary", "project", "projects", "document"}
+
+
+def kb_find_docs(query, limit_hits=KB_TURBO_SEARCH_DOCS, expand_series=True):
+    """Rank KB docs for a query (FTS over doc text + chunks, plus title matches), optionally add the rest of a matched series."""
+    docs = {d["id"]: d for d in _kb_all_docs()}
+    scores = {}
+    fq = fts_query(query)
+    if fq:
+        with db() as c:
+            for r in c.execute("SELECT k.id, bm25(knowledge_fts, 5.0, 3.0, 1.0) AS score FROM knowledge_fts "
+                               "JOIN knowledge k ON k.id = knowledge_fts.rowid WHERE knowledge_fts MATCH ? ORDER BY score LIMIT 60", (fq,)):
+                scores[r["id"]] = r["score"]
+            best = {}
+            for r in c.execute("SELECT ch.kid AS id, bm25(knowledge_chunks_fts) AS score FROM knowledge_chunks_fts "
+                               "JOIN knowledge_chunks ch ON ch.id = knowledge_chunks_fts.rowid WHERE knowledge_chunks_fts MATCH ? "
+                               "ORDER BY score LIMIT ?", (fq, KB_TURBO_SEARCH_CHUNKS * 4)):
+                best.setdefault(r["id"], r["score"])
+            for kid_, sc in best.items():
+                r = {"id": kid_, "score": sc}
+                scores[r["id"]] = min(scores.get(r["id"], 0), r["score"])
+    words = [w for w in re.findall(r"\w+", str(query or "").lower()) if w not in STOPWORDS and len(w) > 2]
+    for d in docs.values():
+        nt = _kb_norm_title(d["title"]) + " " + _kb_series_key(d["title"], d["path"])
+        hit = sum(1 for w in words if w in nt)
+        if hit:
+            scores[d["id"]] = scores.get(d["id"], 0) - 2.0 * hit
+    ranked = sorted((docs[i] for i in scores if i in docs), key=lambda d: (scores[d["id"]], _kb_body_rank(d)))
+    ranked = _kb_dedupe(ranked)
+    if expand_series and ranked:
+        # series of the best title-matching hits: pull in sibling documents (other bibles, archives) of the same project
+        keys = []
+        for d in ranked[:6]:
+            k = _kb_series_key(d["title"], d["path"])
+            if k and any(w in k for w in words) and k not in keys:
+                keys.append(k)
+        have = {d["id"] for d in ranked}
+        sibs = [d for d in docs.values() if d["id"] not in have and _kb_series_key(d["title"], d["path"]) in keys]
+        ranked += _kb_dedupe(sorted(sibs, key=_kb_body_rank))
+    # when the question names a project/series, keep that series (plus the projects index) instead of unrelated docs
+    named_keys = {k for k in (_kb_series_key(d["title"], d["path"]) for d in ranked)
+                  if k and any(w in k.split() for w in words if len(w) >= 4 and w not in KB_GENERIC_WORDS)}
+    if named_keys:
+        same = [d for d in ranked if _kb_series_key(d["title"], d["path"]) in named_keys or "lore index" in (d["title"] or "").lower()]
+        ranked = same or ranked
+    return _kb_dedupe_content(ranked[:40])[:limit_hits]
+
+
+def _kb_render_docs(docs, total_cap, per_doc_cap, start_offset=0):
+    """Concatenate full document bodies (primary canon first) within the budgets. Returns (text, stats)."""
+    out, used, read = [], 0, []
+    for d in docs:
+        room = min(per_doc_cap, total_cap - used)
+        if room < 1500:
+            break
+        full = kb_full_text(d["id"])
+        if not full or not full["text"].strip():
+            continue
+        body = full["text"]
+        if start_offset:
+            body = body[start_offset:]
+        cut = len(body) > room
+        piece = body[:room]
+        if cut:
+            nl = piece.rfind("\n")
+            piece = piece[:nl] if nl > room * 0.8 else piece
+        head = "\n\n===== #%d %s (%d chars%s) =====\n" % (full["id"], full["title"], len(full["text"]),
+                                                        ", continued from char %d" % start_offset if start_offset else "")
+        tail = "\n[... %d more chars in this document; call kb_read_doc with doc=%d and offset=%d to continue ...]" % (
+            len(body) - len(piece), full["id"], start_offset + len(piece)) if cut else ""
+        out.append(head + piece + tail)
+        used += len(piece)
+        read.append({"id": full["id"], "title": full["title"], "chars": len(piece), "doc_chars": len(full["text"]), "truncated": cut})
+    return "".join(out).strip(), {"docs": read, "chars": used}
+
+
+def kb_search_wide(query):
+    docs = kb_find_docs(query)
+    if not docs:
+        return {"wide": True, "docs": [], "chars": 0, "text": ""}
+    docs = sorted(docs[:KB_TURBO_SEARCH_DOCS], key=_kb_body_rank)
+    text, st = _kb_render_docs(docs, KB_TURBO_SEARCH_CHARS, KB_TURBO_DOC_CHARS)
+    return {"wide": True, "query": query, "docs": st["docs"], "chars": st["chars"], "text": text}
+
+
+def kb_read_doc(doc, wide=True, offset=0):
+    """Read full KB document(s) by id, title, or series/project name (e.g. 'Shokan no Shomei' reads every bible of that series)."""
+    doc = str(doc or "").strip()
+    try:
+        offset = max(0, int(offset or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    docs = []
+    ids = [int(x) for x in re.findall(r"#?(\d+)", doc)] if re.fullmatch(r"[\s,#\d]+", doc or "x") else []
+    all_docs = {d["id"]: d for d in _kb_all_docs()}
+    if ids:
+        docs = [all_docs[i] for i in ids if i in all_docs]
+    elif doc:
+        nd = _kb_norm_title(doc)
+        exact = [d for d in all_docs.values() if _kb_norm_title(d["title"]) == nd]
+        series = [d for d in all_docs.values() if _kb_series_key(d["title"], d["path"]) == nd]
+        partial = [d for d in all_docs.values() if nd and (nd in _kb_norm_title(d["title"]) or nd in _kb_series_key(d["title"], d["path"]))]
+        docs = _kb_dedupe(sorted(series or partial or exact, key=_kb_body_rank))
+        if exact and not series:
+            docs = _kb_dedupe(exact) + [d for d in docs if _kb_norm_title(d["title"]) != nd]
+        if not docs:
+            docs = kb_find_docs(doc)
+    docs = _kb_dedupe_content(docs)
+    if not docs:
+        return {"wide": wide, "docs": [], "chars": 0, "text": "", "requested": doc}
+    total = KB_TURBO_READ_CHARS if wide else KB_LOCAL_READ_CHARS
+    per = KB_TURBO_READ_CHARS if wide else KB_LOCAL_READ_CHARS
+    text, st = _kb_render_docs(docs[:KB_TURBO_SEARCH_DOCS], total, per, offset)
+    return {"wide": wide, "requested": doc, "docs": st["docs"], "chars": st["chars"], "text": text,
+            "available": [{"id": d["id"], "title": d["title"]} for d in docs]}
+
+
+KB_STORY_RE = re.compile(r"\b(story|stories|lore|bibles?|characters?|plot|vilthrani|shokan|shoukan|shomei|fallhaven|cinemaster|"
+                         r"comics?|worldbuilding|my (docs?|documents?|notes|projects?|writing))\b", re.I)
+
+
+def kb_turbo_preread(text):
+    """Turbo only: when __OWNER__ asks about a story/lore/project, load the matching documents' bodies up front."""
+    if not KB_STORY_RE.search(text or ""):
+        return None
+    docs = kb_find_docs(text)
+    words = [w for w in re.findall(r"\w+", str(text or "").lower()) if w not in STOPWORDS and len(w) > 2]
+    # keep docs that share a distinctive word with the question in title/series (avoid unrelated filler)
+    named = [d for d in docs if any(w in (_kb_norm_title(d["title"]) + " " + _kb_series_key(d["title"], d["path"])) for w in words
+                                   if w not in ("story", "stories", "lore", "bible", "bibles", "character", "characters", "plot", "comic", "comics"))]
+    docs = named or []
+    if not docs:
+        return None
+    docs = sorted(docs[:KB_TURBO_SEARCH_DOCS], key=_kb_body_rank)
+    body, st = _kb_render_docs(docs, KB_TURBO_PREREAD_CHARS, KB_TURBO_READ_CHARS)
+    if not body:
+        return None
+    block = (KB_WIDE_MARK + "\nGabriel pre-loaded the full text of the matching Knowledge Base documents below "
+             "(%d docs, %d chars). Answer from the actual story content: plot, characters, setting, arcs and themes. "
+             "Do not stop at titles, cover notes or link lists. Use kb_read_doc to continue a truncated document or read another one.\n"
+             % (len(st["docs"]), st["chars"]) + body + "\n" + KB_WIDE_END)
+    return {"block": block, "docs": st["docs"], "chars": st["chars"]}
+
+
 def kb_get(kid):
     with db() as c:
         r = c.execute("SELECT * FROM knowledge WHERE id=?", (int(kid),)).fetchone()
@@ -1942,6 +2211,17 @@ def kb_index_usb():
                         st["skipped"] += 1
                         st["skipped_files"].append("%s (%s, too large)" % (os.path.relpath(full, root), human(s.st_size)))
                         continue
+                    if ext == ".docx":   # v2.3.9: password-protected Office files are OLE containers, not zip -> skip quietly
+                        try:
+                            with open(full, "rb") as fh:
+                                ole = fh.read(8) == _KB_OLE_MAGIC
+                        except OSError:
+                            ole = False
+                        if ole:
+                            seen.add(full)
+                            st["skipped"] += 1
+                            st["skipped_files"].append(os.path.relpath(full, root) + " (password-protected, not indexable)")
+                            continue
                     seen.add(full)
                     mtime = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s.st_mtime))
                     if known.get(full) == mtime:
@@ -2006,6 +2286,12 @@ AGENT_TOOLS = [
         {"url": {"type": "string", "description": "full http(s) URL"}}, ["url"]),
     _fn("kb_search", "Search __OWNER__'s local knowledge base (his saved study notes, learned facts, lore bibles, USB docs). Always use this when he says knowledge base, KB, or my notes.",
         {"query": {"type": "string", "description": "keywords to search for"}}, ["query"]),
+    _fn("kb_read_doc", "Read the FULL text of __OWNER__'s knowledge-base documents end to end: one document by id or title, or every "
+        "document of a series/project by name (e.g. 'Shokan no Shomei' or 'Vilthrani' returns all of that project's story bibles, "
+        "primary canon first). In Turbo mode this returns up to ~220,000 characters. Use it whenever __OWNER__ asks about one of his "
+        "stories, lore bibles, characters, plots, projects or documents, so you read the actual body instead of a title or link snippet.",
+        {"doc": {"type": "string", "description": "document id (e.g. '22'), document title, or series/project name"},
+         "offset": {"type": "integer", "description": "optional character offset to continue a long document that was truncated"}}, ["doc"]),
     _fn("search_media", "Search YouTube for a song or video and rank the results so official artist / original creator (OP) uploads "
         "(artist '- Topic' channels, VEVO, the verified artist or creator channel) come before lyrics videos, re-uploads, slowed/sped-up "
         "edits, covers and reactions. Use when __OWNER__ wants to see options before downloading.",
@@ -2059,7 +2345,7 @@ AGENT_PERM = {"search_media": "web_access", "download_media": "web_access", "dow
               "get_container_logs": "docker_inspect", "restart_container": "docker_restart",
               "list_files": "usb_and_maidbot", "get_maid_status": "usb_and_maidbot",
               "web_search": "web_access", "fetch_page": "web_access",
-              "kb_search": "knowledge", "kb_save": "knowledge", "memory_save": "memory_write",
+              "kb_search": "knowledge", "kb_read_doc": "knowledge", "kb_save": "knowledge", "memory_save": "memory_write",
               "routines": "routines", "save_skill": "skills"}
 MAX_TOOL_ROUNDS = 3
 AGENT_HISTORY_TURNS = 2
@@ -2108,7 +2394,13 @@ def run_agent_tool(name, args, settings, user_text):
         elif name == "fetch_page":
             data = fetch_page(str(_arg(args, "url")), 5000)
         elif name == "kb_search":
-            data = kb_search(str(_arg(args, "query", "q")), 5)
+            if brain_mode(settings) == "turbo":
+                data = kb_search_wide(str(_arg(args, "query", "q")))
+            else:
+                data = kb_search(str(_arg(args, "query", "q")), 5)
+        elif name == "kb_read_doc":
+            data = kb_read_doc(str(_arg(args, "doc", "id", "title", "name", "query", "series")),
+                               wide=brain_mode(settings) == "turbo", offset=_arg(args, "offset", default=0))
         elif name == "kb_save":
             data = kb_save(_arg(args, "title"), _arg(args, "content", "text"), _arg(args, "tags"), "learned")
         elif name == "memory_save":
@@ -2196,6 +2488,13 @@ def tool_text_for_model(r):
         return "\n".join("[%d] %s\n%s\n%s" % (i + 1, x["title"], x["url"], x["snippet"][:260]) for i, x in enumerate(d["results"]))
     if n == "fetch_page":
         return "PAGE %s\nTITLE: %s\n%s" % (d["url"], d["title"], d["text"][:2500])
+    if n in ("kb_search", "kb_read_doc") and isinstance(d, dict) and d.get("wide"):
+        if not d.get("text"):
+            return "no matching knowledge documents" + (" for %r" % d["requested"] if d.get("requested") else "")
+        lst = "; ".join("#%d %s (%d/%d chars)" % (x["id"], x["title"], x["chars"], x["doc_chars"]) for x in d["docs"])
+        return "Knowledge Base full text: %d document(s), %d chars: %s\n%s" % (len(d["docs"]), d["chars"], lst, d["text"])
+    if n == "kb_read_doc":
+        return "no matching knowledge documents"
     if n == "kb_search":
         if not d:
             return "no matching knowledge notes"
@@ -2232,6 +2531,10 @@ def tool_summary(r):
         return "%d results via %s" % (d["count"], d["engine"] or "none")
     if n == "fetch_page":
         return "%s (%d chars)" % (d["title"] or d["host"], d["chars"])
+    if n in ("kb_search", "kb_read_doc") and isinstance(d, dict) and d.get("wide"):
+        return "%d doc(s), %s chars read" % (len(d.get("docs") or []), format(d.get("chars") or 0, ","))
+    if n == "kb_read_doc":
+        return "document read"
     if n == "kb_search":
         return "%d notes" % len(d)
     if n == "save_skill":
@@ -2480,21 +2783,35 @@ def respond(text, conversation_id=None, attachments=None):
                            "your tools still run live on %s." % (settings["turbo_model"], DEVICE))
             msgs = [{"role": "system", "content": sysmsg}] + agent_context(user_id, cid)
             # NSFW: tools only when the owner asks about their notes/lore (small models otherwise "search" instead of writing)
-            turn_tools, extra, ctx = ((nsfw_tools() if KB_HINT_RE.search(text) else []) if mode == "nsfw" else turn_toolset(text)), [], None
+            turn_tools, extra, ctx = ((nsfw_tools() if KB_HINT_RE.search(text) else []) if mode == "nsfw" else turn_toolset(text, turbo=engine == "turbo")), [], None
             skill = match_skill(text) if mode != "nsfw" else None
             if skill:
                 extra.append(skill_block(skill))
                 yield {"type": "skill", "slug": skill["slug"], "name": skill["name"], "score": skill["score"],
                        "matched": skill["matched"], "ms": skill["ms"], "text": "Using skill: " + skill["name"]}
+            if engine == "turbo" and mode != "nsfw":
+                msgs[0]["content"] += TURBO_KB_PROMPT
             if settings.get("auto_context", True) and not SKILL_TEACH_RE.search(text) and not doc_block:
                 # teaching turns and turns with attached documents need no extra notes
-                ctx = build_auto_context(text, with_memories=mode != "nsfw")
+                ctx = build_auto_context(text, with_memories=mode != "nsfw", wide=engine == "turbo")
                 if ctx and ctx["block"]:
                     extra.append(ctx["block"])
                     names = [d["title"] for d in ctx["docs"]] + (["%d memor%s" % (len(ctx["memories"]), "y" if len(ctx["memories"]) == 1 else "ies")] if ctx["memories"] else [])
                     yield {"type": "context", "docs": [d["title"] for d in ctx["docs"]], "memories": len(ctx["memories"]),
                            "ms": ctx["ms"], "chars": len(ctx["block"]), "text": "Loaded context: " + ", ".join(names)}
             hints = ("\n\n(Use kb_search for this.)" if KB_HINT_RE.search(text) else "") if mode == "nsfw" else agent_hints(text)
+            kb_pre = None
+            if engine == "turbo" and mode != "nsfw" and not doc_block and settings.get("perm_knowledge", True):
+                try:
+                    kb_pre = kb_turbo_preread(text)
+                except Exception as e:  # noqa: BLE001
+                    print("kb pre-read failed: %s" % e, flush=True)
+                if kb_pre:
+                    extra.append(kb_pre["block"])
+                    yield {"type": "context", "docs": [d["title"] for d in kb_pre["docs"]], "memories": 0, "chars": kb_pre["chars"],
+                           "text": "Read from Knowledge Base: " + ", ".join(d["title"] for d in kb_pre["docs"])}
+                elif KB_STORY_RE.search(text) or KB_HINT_RE.search(text):
+                    hints += "\n\n(Turbo: if this is about __OWNER__'s stories, lore, projects or documents, call kb_read_doc with the story/document name before answering.)"
             user_content = ("\n\n".join(extra) + "\n\n" if extra else "") + model_text + ("" if atts else hints)
             if doc_block:
                 user_content += "\n\n" + doc_block + "\n\n(Use the attached file(s) above to answer.)"
@@ -2542,6 +2859,11 @@ def respond(text, conversation_id=None, attachments=None):
                         why = _scrub(str(e))
                         print("turbo | fallback to local: %s" % why, flush=True)
                         engine = "local"
+                        if kb_pre:   # v2.3.9: the wide Turbo KB read is far too big for the local model's context
+                            for m in msgs:
+                                if m.get("role") == "user" and KB_WIDE_MARK in (m.get("content") or ""):
+                                    m["content"] = re.sub(re.escape(KB_WIDE_MARK) + r".*?" + re.escape(KB_WIDE_END) + r"\n*", "",
+                                                          m["content"], flags=re.S)
                         note = "Cloud API unavailable — falling back to local %s" % settings["model"]
                         yield {"type": "notice", "text": note, "reason": why}
                         yield {"type": "engine", **engine_info(dict(settings, turbo_enabled=False)), "fallback": True}
@@ -2596,7 +2918,10 @@ def respond(text, conversation_id=None, attachments=None):
                     r["short"] = tool_summary(r)
                     results.append(r)
                     yield {"type": "tool", "result": r, "round": rounds}
-                    msgs.append({"role": "tool", "tool_name": name, "content": tool_text_for_model(r)})
+                    ttxt = tool_text_for_model(r)
+                    if engine == "local" and isinstance(r.get("data"), dict) and r["data"].get("wide"):
+                        ttxt = ttxt[:1500]
+                    msgs.append({"role": "tool", "tool_name": name, "content": ttxt})
             web = [x for r in results if r["name"] == "web_search" and r["ok"] for x in r["data"]["results"][:2]]
             if web and not any(x["url"] in answer for x in web):
                 src = "\n\n**Sources:** " + " · ".join("[%s](%s)" % (urlparse(x["url"]).netloc.replace("www.", ""), x["url"]) for x in web[:4])
@@ -2607,6 +2932,14 @@ def respond(text, conversation_id=None, attachments=None):
                 stats["mode"] = "agent"
                 stats["skill"] = skill["slug"] if skill else None
                 stats["auto_context"] = [d["title"] for d in ctx["docs"]] if ctx and ctx.get("block") else []
+                kb_docs = list(kb_pre["docs"]) if kb_pre and engine == "turbo" else []
+                kb_chars = kb_pre["chars"] if kb_pre and engine == "turbo" else 0
+                for rr in results:
+                    dd = rr.get("data")
+                    if rr.get("ok") and isinstance(dd, dict) and dd.get("wide"):
+                        kb_docs += dd.get("docs") or []
+                        kb_chars += dd.get("chars") or 0
+                stats["kb_read"] = {"docs": [d["title"] for d in kb_docs], "doc_count": len(kb_docs), "chars": kb_chars}
                 stats["engine"] = "nsfw" if mode == "nsfw" else engine
                 stats["brain_mode"] = mode
             if not answer.strip():
@@ -3351,7 +3684,8 @@ STARTER_SKILLS = [
      "lore, story, bible, vilthrani, shokan, fallhaven, cinemaster, character, plot, worldbuilding, comic, "
      "story projects, creative projects, my stories",
      "Help with the user's original stories.\n"
-     "- Ground answers in his Lore Bibles and Active Creative Projects index (use kb_search for details).\n"
+     "- Ground answers in his Lore Bibles and Active Creative Projects index (use kb_search for details; in Turbo mode use kb_read_doc to read the full story bibles).\n"
+     "- Never describe a story from titles or link lists alone: read the bible body (plot, characters, setting, arcs) first.\n"
      "- When he asks what his projects are, name every project in the index with its one-line status.\n"
      "- Clearly separate what comes from his docs and what is your own new creative suggestion.",
      "kb_search"),
@@ -3583,8 +3917,11 @@ def skill_block(s):
     return "[Active Skill: %s]\n%s%s" % (s["name"], s["instructions"][:900].strip(), tail)
 
 
-def turn_toolset(text):
-    return AGENT_TOOLS + [SAVE_SKILL_TOOL] if SKILL_TEACH_RE.search(text or "") else AGENT_TOOLS
+def turn_toolset(text, turbo=False):
+    tools = AGENT_TOOLS + [SAVE_SKILL_TOOL] if SKILL_TEACH_RE.search(text or "") else AGENT_TOOLS
+    if not turbo:   # v2.3.9: kb_read_doc is a Turbo-only tool; the small local model kept calling it until its rounds ran out
+        tools = [t for t in tools if t["function"]["name"] != "kb_read_doc"]
+    return tools
 
 
 # --- Auto-RAG: compact, current-turn-only context from the knowledge base + memories (pure SQLite, ~ms)
@@ -3643,7 +3980,7 @@ def _ctx_snippet(content, pats, cap):
     return out or b[:cap]
 
 
-def build_auto_context(text, with_memories=True):
+def build_auto_context(text, with_memories=True, wide=False):
     """Top <=2 strong knowledge hits + <=2 memories not already in the system prompt, as one block <= AUTO_CTX_CAP chars."""
     t0 = time.perf_counter()
     terms = ctx_terms(text)
@@ -3712,6 +4049,8 @@ def build_auto_context(text, with_memories=True):
             "add no details that are not in it. Call kb_search yourself only if you need more; never tell the user to run tools.\n")
     tail = "\n[/Relevant Local Context]"
     mem_txt = "".join("\u2022 Memory: %s\n" % m["content"][:200] for m in mem_inject)
+    if wide and docs:   # v2.3.9: Turbo gets document bodies (skipping link-only paragraphs), not a ~1,200-char snippet
+        return _auto_context_wide(docs, head, tail, mem_txt, mem_inject, mem_hits, terms, t0)
     budget = AUTO_CTX_CAP - len(head) - len(tail) - len(mem_txt)
     parts, out_docs = [], []
     for i, (_, _, r, hits, _t) in enumerate(docs):
@@ -3729,6 +4068,42 @@ def build_auto_context(text, with_memories=True):
     block = (head + body.rstrip("\n") + tail) if body else ""
     return {"block": block[:AUTO_CTX_CAP + 40], "docs": out_docs, "memories": [m["id"] for m in mem_inject],
             "memory_matches": [m["id"] for m in mem_hits], "terms": terms, "ms": round((time.perf_counter() - t0) * 1000, 2)}
+
+
+def _auto_context_wide(docs, head, tail, mem_txt, mem_inject, mem_hits, terms, t0):
+    budget = KB_TURBO_AUTO_CHARS - len(head) - len(tail) - len(mem_txt)
+    parts, out_docs = [], []
+    seen = set()
+    for _, _, r, hits, _t in docs:
+        full = kb_full_text(r["id"])
+        if not full:
+            continue
+        key = _kb_norm_title(full["title"])
+        if key in seen:
+            continue
+        seen.add(key)
+        blocks = [b.strip() for b in re.split(r"\n\s*\n", full["text"]) if b.strip()]
+        body = "\n\n".join(b for b in blocks if not _kb_is_linkish(b)) or full["text"]
+        room = budget // max(1, len(docs) - len(parts)) - len(full["title"]) - 40
+        if room < 500:
+            break
+        piece = body[:room]
+        parts.append("\u2022 %s (full document%s):\n%s\n" % (full["title"], ", continued in kb_read_doc" if len(body) > room else "", piece))
+        budget -= len(parts[-1])
+        out_docs.append({"id": full["id"], "title": full["title"], "hits": sorted(hits)})
+    body_txt = "".join(parts) + mem_txt
+    block = (head + body_txt.rstrip("\n") + tail) if body_txt else ""
+    return {"block": block, "docs": out_docs, "memories": [m["id"] for m in mem_inject],
+            "memory_matches": [m["id"] for m in mem_hits], "terms": terms, "ms": round((time.perf_counter() - t0) * 1000, 2)}
+
+
+TURBO_KB_PROMPT = (
+    "\n\nKNOWLEDGE BASE (Turbo): you can read __OWNER__'s full documents. When he asks about one of his stories, lore bibles, "
+    "characters, plots, projects or documents, read the actual body before answering: the matching documents may already be "
+    "pre-loaded below his message; otherwise call kb_read_doc with the story/project name (it returns whole bibles, primary canon "
+    "first) or kb_search (wide in Turbo). Never judge a story from its title, cover notes, or Miro/WriterDuet link lists, and never "
+    "say you only have links when kb_read_doc can return the text. If a document is marked truncated, call kb_read_doc again with "
+    "the offset to continue.")
 
 
 # --- Turbo/Gemini OpenAI-compat helpers
