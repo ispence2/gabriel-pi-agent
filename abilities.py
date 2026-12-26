@@ -208,15 +208,15 @@ def get_recent_audit(db_fn, limit=25):
 
 
 # ── 1. Google Search + Google AI Mode (Gemini Grounding) with DuckDuckGo fallback ──
-def google_ai_search(query, settings, ddg_fallback_fn=None, limit=6):
+def google_ai_search(query, settings, ddg_fallback_fn=None, limit=6, api_key=""):
     """Search Google first via Gemini native google_search grounding (Google AI Mode answer + citations),
     falling back cleanly to DuckDuckGo only if Gemini is unconfigured or fails."""
     q = (query or "").strip()
     if not q:
         return {"engine": "none", "query": "", "ai_summary": "", "results": []}
 
-    api_key = (settings or {}).get("gemini_api_key") or os.environ.get("GEMINI_API_KEY", "")
-    model = (settings or {}).get("gemini_model") or "gemini-2.5-flash"
+    api_key = api_key or (settings or {}).get("gemini_api_key") or os.environ.get("GEMINI_API_KEY", "")
+    model = (settings or {}).get("turbo_model") or (settings or {}).get("gemini_model") or "gemini-flash-lite-latest"
     if api_key:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
         payload = {
@@ -563,7 +563,7 @@ def send_ntfy(settings, title, message):
         return False
 
 
-def abilities_status(db_fn, settings):
+def abilities_status(db_fn, settings, google_key_set=False):
     s = settings or {}
     return {
         "version": "3.0.0",
@@ -572,7 +572,7 @@ def abilities_status(db_fn, settings):
             for t in ABILITY_SCHEMAS
         ],
         "integrations": {
-            "google_ai_search": bool(s.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")),
+            "google_ai_search": bool(google_key_set or s.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")),
             "cli_browser_lynx": os.path.exists(LYNX_BIN),
             "beautifulsoup": BeautifulSoup is not None,
             "usb_studio": os.path.isdir(USB_STUDIO_ROOT),

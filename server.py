@@ -47,7 +47,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "3.0.0"
+VERSION = "3.0.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -2435,7 +2435,7 @@ def run_agent_tool(name, args, settings, user_text, conversation_id=None):
         elif name == "get_tailnet":
             data = get_tailnet_status()
         elif name == "web_search":
-            data = abilities.google_ai_search(str(_arg(args, "query", "q")), settings, ddg_fallback_fn=web_search, limit=6)
+            data = abilities.google_ai_search(str(_arg(args, "query", "q")), settings, ddg_fallback_fn=web_search, limit=6, api_key=turbo_key())
             abilities.log_audit(db, "web_search", True, f"{data.get('engine')}: {str(_arg(args, 'query', 'q'))[:120]}")
         elif name in abilities.ABILITY_TIERS:
             data = abilities.dispatch_ability(name, args, settings, db)
@@ -6223,7 +6223,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not p.startswith("/api/"):
                     return self._static(p)
                 if p == "/api/abilities":
-                    return self._json(abilities.abilities_status(db, get_settings()))
+                    return self._json(abilities.abilities_status(db, get_settings(), google_key_set=bool(turbo_key())))
                 if p == "/api/reminders":
                     return self._json(abilities.manage_reminders(db, "list"))
                 if p == "/api/lists":
@@ -6450,7 +6450,7 @@ class Handler(BaseHTTPRequestHandler):
                             return self._json({"error": "unauthorized"}, 401)
                     ab_name = (b.get("ability") or "").strip()
                     if ab_name == "web_search":
-                        return self._json(abilities.google_ai_search((b.get("args") or {}).get("query", ""), s_cur, ddg_fallback_fn=web_search))
+                        return self._json(abilities.google_ai_search((b.get("args") or {}).get("query", ""), s_cur, ddg_fallback_fn=web_search, api_key=turbo_key()))
                     if ab_name in abilities.ABILITY_TIERS:
                         return self._json(abilities.dispatch_ability(ab_name, b.get("args") or {}, s_cur, db))
                     return self._json({"error": "specify ability in abilities registry"}, 400)
