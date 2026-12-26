@@ -195,7 +195,7 @@ class TestGracieV280(unittest.TestCase):
         s2 = me.compute_next_mood(s1, "playful", 2, "Kiss & apology 2")
         self.assertEqual(s2["mood"], "annoyed")
         self.assertEqual(s2["strength"], 50)
-        cleaned = me.strip_tool_narration("Calm down *papi*, *Me encanta* when you apologize.")
+        cleaned = me.strip_mood_tags("Calm down *papi*, *Me encanta* when you apologize.")
         self.assertEqual(cleaned, "Calm down papi, Me encanta when you apologize.")
 
 
