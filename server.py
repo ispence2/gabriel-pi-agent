@@ -4593,7 +4593,7 @@ SCHEDULE_DAY_MAP = {
 }
 SCHEDULE_STATUSES = {"scheduled", "off", "unknown"}
 SCHEDULE_OCR_MODELS = ("gemini-3-flash-preview", "gemini-2.5-flash")
-SCHEDULE_OCR_MAX_TOKENS = 8192
+SCHEDULE_OCR_MAX_TOKENS = 32768
 SCHEDULE_MAX_EMPLOYEES = 60
 SCHEDULE_UNMATCHED_WARNING = (
     "Could not auto-match your row — showing full store roster; tap 'This is me' on your name."
@@ -5376,6 +5376,7 @@ def parse_schedule_image(image_bytes, mime_type, settings=None):
                     "maxOutputTokens": SCHEDULE_OCR_MAX_TOKENS,
                     "responseMimeType": "application/json",
                     "responseSchema": SCHEDULE_OCR_SCHEMA,
+                    **({"thinkingConfig": {"thinkingBudget": 1024}} if ("2.5" in model or "gemini-3" in model) else {}),
                 },
             }
             headers = {
@@ -5424,6 +5425,7 @@ def parse_schedule_image(image_bytes, mime_type, settings=None):
                 except Exception:  # noqa: BLE001
                     err_txt = ""
                 last_err = "Vision OCR failed (HTTP %d)%s" % (e.code, (": " + err_txt) if err_txt else "")
+                print("schedule_ocr | %s | model=%s mime=%s bytes=%d" % (last_err[:180], model, mime_type, len(image_bytes)), flush=True)
                 low_err = err_txt.lower()
                 is_model_unavail = e.code == 404 or (
                     e.code == 400 and any(k in low_err for k in ("not found", "not supported", "invalid model", "unknown model", "deprecated"))
@@ -6431,6 +6433,7 @@ class Handler(BaseHTTPRequestHandler):
                     has_roster_shifts = any(bool(e.get("shifts")) for e in (parsed.get("roster") or []))
                     if not parsed.get("shifts") and not has_roster_shifts:
                         msg = "; ".join(parsed.get("warnings") or []) or "Could not find any employee shifts in this image. Please upload a clearer photo of the weekly schedule."
+                        print("schedule_ocr | 422 | mime=%s bytes=%d model=%s err=%s" % (mime, len(blob), parsed.get("source_model"), msg[:160]), flush=True)
                         return self._json({"ok": False, "error": msg, "warnings": parsed.get("warnings") or []}, 422)
                     img_path = None
                     try:
