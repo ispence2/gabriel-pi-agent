@@ -826,12 +826,12 @@ def dispatch_ability(name, args, settings, db_fn):
                     log_errs.append(f"(journalctl unavailable: {str(_je)[:80]})")
                 failed_tools, auto_errs = [], []
                 with db_fn() as _c:
-                    failed_tools = [dict(r) for r in _c.execute("SELECT tool_name, substr(summary,1,120) AS summary, created_at FROM tool_audit_log WHERE ok=0 ORDER BY id DESC LIMIT 6").fetchall()]
-                    auto_errs = [dict(r) for r in _c.execute("SELECT kind, decision, substr(detail,1,140) AS detail, created_at FROM autonomy_log WHERE decision IN ('ERROR','SKIPPED') ORDER BY id DESC LIMIT 6").fetchall()]
+                    failed_tools = [dict(r) for r in _c.execute("SELECT tool_name, substr(summary,1,120) AS summary, created_at FROM tool_audit_log WHERE ok=0 AND created_at >= datetime('now','localtime','-2 hours') ORDER BY id DESC LIMIT 6").fetchall()]
+                    auto_errs = [dict(r) for r in _c.execute("SELECT kind, decision, substr(detail,1,140) AS detail, created_at FROM autonomy_log WHERE decision='ERROR' AND created_at >= datetime('now','localtime','-2 hours') ORDER BY id DESC LIMIT 6").fetchall()]
                 queued_bug = None
                 if a.get("auto_queue") and (log_errs or failed_tools or auto_errs):
-                    spec = f"PDT Self-Diagnosis: {len(log_errs)} service log issues, {len(failed_tools)} failed tools, {len(auto_errs)} autonomy errors. Sample: {(log_errs[-1] if log_errs else (auto_errs[0]['detail'] if auto_errs else str(failed_tools[0])))[:240]}"
-                    existing = [r for r in _mm.list_builder_requests(db_fn, status="open", limit=20) if r.get("title") == "PDT Bug Report: Live Diagnostics"]
+                    spec = f"PDT Self-Diagnosis: {len(log_errs)} service log issues, {len(failed_tools)} failed tools, {len(auto_errs)} recent autonomy errors. Sample: {(log_errs[-1] if log_errs else (auto_errs[0]['detail'] if auto_errs else str(failed_tools[0])))[:240]}"
+                    existing = [r for r in _mm.list_builder_requests(db_fn, status="pending", limit=20) if r.get("title") == "PDT Bug Report: Live Diagnostics"]
                     queued_bug = existing[0] if existing else _mm.add_builder_request(db_fn, "PDT Bug Report: Live Diagnostics", category="bug", spec=spec, priority=4)
                 res = {
                     "ok": True,
