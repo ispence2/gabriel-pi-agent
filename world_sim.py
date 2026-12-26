@@ -36,6 +36,7 @@ LOFT_CATALOG = {
     "polaroid_wall":   {"name": "Polaroid Memory Wall", "price": 35,  "room": "couch",    "icon": "📸", "category": "furniture", "sprite_key": "polaroid_wall",   "note": "Fairy-lit snapshots of favorite moments"},
     "incense_burner":  {"name": "Sandalwood Incense",   "price": 20,  "room": "couch",    "icon": "🪔", "category": "furniture", "sprite_key": "incense_burner",  "note": "Curling warm smoke for calm midnight energy"},
     # Terminal & Maker Workbench
+    "diagnostic_pdt":  {"name": "Diagnostic PDT",       "price": 40,  "room": "desk",     "icon": "📟", "category": "appliance", "sprite_key": "diagnostic_pdt",  "note": "Handheld scanner that reads her live logs & files bugs to the Builder Queue"},
     "bookshelf":       {"name": "Floating Bookshelf",   "price": 40,  "room": "desk",     "icon": "📚", "category": "furniture", "sprite_key": "bookshelf",       "note": "Stacked with sci-fi, lore & circuit manuals"},
     "ultrawide_rig":   {"name": "OLED Ultrawide Rig",   "price": 120, "room": "desk",     "icon": "🖥️", "category": "appliance", "sprite_key": "ultrawide_rig",   "note": "Curved true-black display for rabbit holes"},
     "printer_3d":      {"name": "Mini 3D Printer",      "price": 95,  "room": "desk",     "icon": "🖨️", "category": "appliance", "sprite_key": "printer_3d",      "note": "Prints custom enclosures & tiny loft props"},
@@ -68,6 +69,7 @@ LOFT_CATALOG = {
 }
 
 CRAFT_RECIPES = {
+    "diagnostic_pdt":  {"name": "Diagnostic PDT",            "icon": "📟", "room": "desk",     "sprite_key": "diagnostic_pdt",  "note": "Hand-built handheld PDT scanner for reading her own logs & queuing bug fixes"},
     "dembow_box":      {"name": "Circuit-Bent Dembow Box",   "icon": "🥁", "room": "synth",    "sprite_key": "dembow_box",      "note": "Hand-soldered rhythm machine built at her workbench"},
     "lofi_tape":       {"name": "Midnight Lo-Fi Mixtape",    "icon": "📼", "room": "synth",    "sprite_key": "lofi_tape",       "note": "Custom cassette recorded while Isaac was on shift"},
     "iced_colada":     {"name": "Boricua Iced Colada",       "icon": "🧋", "room": "cafecito", "sprite_key": "iced_colada",     "note": "Whipped espuma & dark roast brewed from scratch"},

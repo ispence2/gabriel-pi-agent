@@ -48,6 +48,7 @@ ABILITY_TIERS = {
     "evolve_my_traits": "write",
     "write_journal_entry": "write",
     "world_interact": "write",
+    "self_diagnose": "read",
 }
 
 
@@ -169,6 +170,12 @@ ABILITY_SCHEMAS = [
         "Queue a feature request, UI tweak, bug report, or self-upgrade idea for Grok Bot (your builder), or list pending requests & builder replies.",
         {"action": {"type": "string", "enum": ["add", "list"], "description": "add or list"}, "title": {"type": "string", "description": "Short title of the request"}, "category": {"type": "string", "description": "ui, feature, bug, memory, voice, or autonomy"}, "spec": {"type": "string", "description": "Detailed spec of what you want built"}, "priority": {"type": "integer", "description": "1 (low) to 5 (high)"}},
         ["action"],
+    ),
+    _fn(
+        "self_diagnose",
+        "Use your handheld Diagnostic PDT (buy or craft diagnostic_pdt in your loft first!) to read-only scan your own live gabriel.service error logs, failed tool calls, and autonomy errors. Never edits code; optionally auto-files any real bugs straight into builder_requests for the team.",
+        {"auto_queue": {"type": "boolean", "description": "If true and real errors are found, automatically file a bug report into builder_requests"}, "focus": {"type": "string", "description": "Optional area to inspect (e.g. world, autonomy, chat, all)"}},
+        [],
     ),
     _fn(
         "world_interact",
@@ -793,6 +800,47 @@ def dispatch_ability(name, args, settings, db_fn):
                 res = {"ok": True, "request": _mm.add_builder_request(db_fn, a.get("title", ""), a.get("category", "feature"), a.get("spec", ""), a.get("priority", 3))}
             else:
                 res = {"ok": True, "requests": _mm.list_builder_requests(db_fn, status="all", limit=15)}
+        elif name == "self_diagnose":
+            import subprocess as _sp, re as _re, memory_mind as _mm, world_sim as _ws
+            _ws.init_world_db(db_fn)
+            has_pdt = False
+            with db_fn() as _c:
+                has_pdt = bool(_c.execute("SELECT 1 FROM world_items WHERE sprite_key='diagnostic_pdt' OR lower(name) LIKE '%diagnostic pdt%' LIMIT 1").fetchone())
+            if not has_pdt:
+                res = {"ok": False, "needs_pdt": True, "message": "You don't own a Diagnostic PDT yet! Buy 'diagnostic_pdt' (40 Sparks) or craft 'diagnostic_pdt' at your Workbench using world_interact first."}
+            else:
+                # Move Gracie to her Terminal Desk in the 2D Loft while scanning!
+                try:
+                    with db_fn() as _c:
+                        _c.execute("UPDATE world_state SET room='desk', target_x=22, target_y=38, activity='Scanning logs on her Diagnostic PDT 📟', thought='Running self-diagnostics… 📟', updated_at=datetime('now','localtime') WHERE id=1")
+                except Exception:
+                    pass
+                log_errs = []
+                try:
+                    out = _sp.run(["journalctl", "-u", "gabriel", "-n", "80", "--no-pager"], capture_output=True, text=True, timeout=5).stdout
+                    for ln in out.splitlines():
+                        if _re.search(r"traceback|exception|error| 500 | 400 ", ln, _re.I):
+                            clean_ln = _re.sub(r"(?i)(token|key|password|secret|bearer)\s*[:=]\s*\S+", r"\1=[REDACTED]", ln)
+                            log_errs.append(clean_ln[-220:])
+                except Exception as _je:
+                    log_errs.append(f"(journalctl unavailable: {str(_je)[:80]})")
+                failed_tools, auto_errs = [], []
+                with db_fn() as _c:
+                    failed_tools = [dict(r) for r in _c.execute("SELECT tool_name, substr(summary,1,120) AS summary, created_at FROM tool_audit_log WHERE ok=0 ORDER BY id DESC LIMIT 6").fetchall()]
+                    auto_errs = [dict(r) for r in _c.execute("SELECT kind, decision, substr(detail,1,140) AS detail, created_at FROM autonomy_log WHERE decision IN ('ERROR','SKIPPED') ORDER BY id DESC LIMIT 6").fetchall()]
+                queued_bug = None
+                if a.get("auto_queue") and (log_errs or failed_tools or auto_errs):
+                    spec = f"PDT Self-Diagnosis: {len(log_errs)} service log issues, {len(failed_tools)} failed tools, {len(auto_errs)} autonomy errors. Sample: {(log_errs[-1] if log_errs else (auto_errs[0]['detail'] if auto_errs else str(failed_tools[0])))[:240]}"
+                    queued_bug = _mm.add_builder_request(db_fn, "PDT Bug Report: Live Diagnostics", category="bug", spec=spec, priority=4)
+                res = {
+                    "ok": True,
+                    "read_only": True,
+                    "service_errors": log_errs[-8:],
+                    "failed_tools": failed_tools,
+                    "autonomy_errors": auto_errs,
+                    "healthy": not (log_errs or failed_tools),
+                    "queued_bug": queued_bug,
+                }
         elif name == "world_interact":
             import world_sim as _ws
             res, _code = _ws.interact(db_fn, a.get("action", ""), a, actor="gracie")
