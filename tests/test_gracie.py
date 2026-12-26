@@ -1,4 +1,4 @@
-"""Automated regression test suite for Gracie v3.0.1 (<3s, zero external deps)."""
+"""Automated regression test suite for Gracie v3.0.2 (<3s, zero external deps)."""
 import os
 import sys
 import tempfile
@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "3.0.1")
+        self.assertEqual(server.VERSION, "3.0.2")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -114,14 +114,14 @@ class TestGracieFlagship(unittest.TestCase):
             self.assertEqual(n_msg, n_doc)
 
     def test_07_etag_304_security_headers_and_sw(self):
-        with urllib.request.urlopen(self._url("/app.js?v=3.0.1"), timeout=5) as r:
+        with urllib.request.urlopen(self._url("/app.js?v=3.0.2"), timeout=5) as r:
             self.assertEqual(r.status, 200)
             etag = r.headers.get("ETag")
             self.assertTrue(etag)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
             self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-        req304 = urllib.request.Request(self._url("/app.js?v=3.0.1"), headers={"If-None-Match": etag})
+        req304 = urllib.request.Request(self._url("/app.js?v=3.0.2"), headers={"If-None-Match": etag})
         try:
             urllib.request.urlopen(req304, timeout=5)
             self.fail("Expected HTTP 304")
@@ -259,7 +259,7 @@ class TestGracieV280(unittest.TestCase):
         self.assertTrue(any(x["tool_name"] == "run_python" for x in aud))
 
     def test_19_abilities_http_endpoints_and_shortcut(self):
-        import json as _j, shutil, threading, urllib.request
+        import json as _j, shutil, threading, urllib.error, urllib.request
         from http.server import ThreadingHTTPServer
         td = tempfile.mkdtemp()
         old_db = server.DB_PATH
@@ -276,16 +276,31 @@ class TestGracieV280(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
                     d = _j.loads(resp.read().decode())
                     self.assertIsInstance(d, dict)
-            req = urllib.request.Request(
+            # Verify fail-closed 401 when shortcut_token is unset
+            req_noauth = urllib.request.Request(
                 base + "/api/shortcut",
-                data=_j.dumps({"ability": "run_python", "args": {"code": "print('shortcut-ok')"}}).encode(),
+                data=_j.dumps({"ability": "run_python", "args": {"code": "print('x')"}}).encode(),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                self.assertEqual(resp.status, 200)
-                out = _j.loads(resp.read().decode())
-                self.assertEqual(out["stdout"].strip(), "shortcut-ok")
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req_noauth, timeout=5)
+            self.assertEqual(ctx.exception.code, 401)
+            # Verify 200 with valid Bearer token
+            os.environ["GRACIE_SHORTCUT_TOKEN"] = "test-secret-tok"
+            try:
+                req = urllib.request.Request(
+                    base + "/api/shortcut",
+                    data=_j.dumps({"ability": "run_python", "args": {"code": "print('shortcut-ok')"}}).encode(),
+                    headers={"Content-Type": "application/json", "Authorization": "Bearer test-secret-tok"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    out = _j.loads(resp.read().decode())
+                    self.assertEqual(out["stdout"].strip(), "shortcut-ok")
+            finally:
+                os.environ.pop("GRACIE_SHORTCUT_TOKEN", None)
         finally:
             srv.shutdown()
             srv.server_close()

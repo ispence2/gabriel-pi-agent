@@ -47,7 +47,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "3.0.1"
+VERSION = "3.0.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -268,6 +268,8 @@ def mode_persona(settings, mode=None):
 
 
 def _warm_async(settings, model):
+    if brain_mode(settings) == "turbo":
+        return
     def go():
         try:
             warm_model(dict(settings, model=model))
@@ -2677,7 +2679,7 @@ def _tool_calls_from_text(txt):
 
 def agent_round(messages, settings, use_tools=True, num_predict=None, tools=None):
     """One streamed /api/chat call. Yields ('delta', text) | ('calls', [..]) | ('stats', {...}) | ('held', text)."""
-    payload = {"model": settings["model"], "messages": messages, "stream": True, "keep_alive": -1,
+    payload = {"model": settings["model"], "messages": messages, "stream": True, "keep_alive": "5m",
                "options": llm_options(settings, num_predict)}
     if use_tools:
         payload["tools"] = tools or AGENT_TOOLS
@@ -3164,7 +3166,7 @@ def warm_model(settings=None):
     settings = settings or get_settings()
     t0 = time.time()
     with LLM_LOCK:
-        r = ollama_json("/api/generate", {"model": settings["model"], "prompt": "", "keep_alive": -1,
+        r = ollama_json("/api/generate", {"model": settings["model"], "prompt": "", "keep_alive": "5m",
                                           "options": {"num_ctx": int(settings["num_ctx"]), "num_thread": NUM_THREAD}},
                         timeout=300)
     if r is None:
@@ -3722,7 +3724,7 @@ def llm_complete(prompt, settings=None, num_predict=450):
             print("routine | turbo failed (%s) - using local" % _scrub(str(e)), flush=True)
     msgs = [{"role": "system", "content": "You are Gracie, a warm, sleek personal AI companion and homelab assistant. Be accurate and concise."},
             {"role": "user", "content": prompt}]
-    payload = {"model": settings["model"], "messages": msgs, "stream": False, "keep_alive": -1,
+    payload = {"model": settings["model"], "messages": msgs, "stream": False, "keep_alive": "5m",
                "options": llm_options(settings, num_predict)}
     with LLM_LOCK:
         r = ollama_json("/api/chat", payload, timeout=900)
@@ -6444,10 +6446,11 @@ class Handler(BaseHTTPRequestHandler):
                     b = self._body()
                     s_cur = get_settings()
                     req_tok = (s_cur.get("shortcut_token") or os.environ.get("GRACIE_SHORTCUT_TOKEN", "")).strip()
-                    if req_tok:
-                        auth_h = (self.headers.get("Authorization") or "").strip()
-                        if auth_h != "Bearer " + req_tok:
-                            return self._json({"error": "unauthorized"}, 401)
+                    if not req_tok:
+                        return self._json({"error": "shortcut_token not configured"}, 401)
+                    auth_h = (self.headers.get("Authorization") or "").strip()
+                    if auth_h != "Bearer " + req_tok:
+                        return self._json({"error": "unauthorized"}, 401)
                     ab_name = (b.get("ability") or "").strip()
                     if ab_name == "web_search":
                         return self._json(abilities.google_ai_search((b.get("args") or {}).get("query", ""), s_cur, ddg_fallback_fn=web_search, api_key=turbo_key()))
