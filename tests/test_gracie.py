@@ -181,7 +181,8 @@ class TestGracieV280(unittest.TestCase):
                 os.remove(wp)
 
     def test_12_index_html_cache_bust_matches_version(self):
-        html = open(os.path.join(ROOT, "static", "index.html")).read()
+        with open(os.path.join(ROOT, "static", "index.html")) as f:
+            html = f.read()
         self.assertIn(f"/app.js?v={server.VERSION}", html)
         self.assertIn(f"/app.css?v={server.VERSION}", html)
 
