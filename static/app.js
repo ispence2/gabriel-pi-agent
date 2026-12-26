@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.5.0";
+  var APP_VERSION = "2.5.1";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -50,7 +50,8 @@
   var lastGapKey = "";
   function fixStandaloneGap() {
     var iw = window.innerWidth, ih = window.innerHeight, sw = screen.width, sh = screen.height;
-    var key = iw + "x" + ih + ":" + sw + "x" + sh;
+    var vvNote = vv ? Math.round(vv.height) : Math.round(ih || 0);
+    var key = iw + "x" + ih + ":" + sw + "x" + sh + ":vv" + vvNote;
     if (key === lastGapKey) return;
     lastGapKey = key;
     rootEl.style.removeProperty("--sb");
@@ -61,7 +62,7 @@
     rootEl.classList.toggle("ios-gap", lift);
     if (lift) rootEl.style.setProperty("--sb", "0px");
     var dn = document.getElementById("displayNote");
-    if (dn) dn.textContent = "Display: screen " + sw + "×" + sh + " · view " + iw + "×" + ih + " · safe area " + Math.round(st) + "/" + Math.round(sb) + (isStandalone ? " · Home Screen app" : " · browser") + (lift ? " · iOS bottom-gap fix on" : "");
+    if (dn) dn.textContent = "Display: screen " + sw + "×" + sh + " · view " + iw + "×" + ih + " · safe area " + Math.round(st) + "/" + Math.round(sb) + (isStandalone ? " · Home Screen app" : " · browser") + (lift ? " · iOS bottom-gap fix on" : "") + " · vv " + vvNote;
   }
   var maxVH = Math.round(window.innerHeight || 0);
   var lastOrient = (window.innerWidth > window.innerHeight) ? "L" : "P";
@@ -83,24 +84,39 @@
       try { window.scrollTo(0, 0); } catch (e) {}
     }
   }
+  // v2.5.1: keyboard detection compares the visual viewport against the tallest height seen in this orientation.
+  // Chrome iOS can shrink window.innerHeight AND visualViewport.height together, so comparing vv.height with
+  // window.innerHeight alone missed the keyboard and left #app at 100dvh (which never shrinks for the keyboard).
+  var kbWasOpen = false;
   function fit() {
     resetMaxVH();
-    var kb = vv ? (vv.height < window.innerHeight - 100) : false;
+    var vvH = vv ? Math.round(vv.height) : Math.round(window.innerHeight || 0);
+    var winH = Math.round(window.innerHeight || 0);
+    var refH = Math.max(winH, maxVH);
+    var kb = vvH > 0 && (vvH < refH - 100);
     var typing = !!(document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName));
     var kbOpen = kb && typing;
-    if (kbOpen && vv) {
-      var h = Math.round(vv.height);
-      rootEl.style.setProperty("--app-height", h + "px");
-      rootEl.style.setProperty("--app-h", h + "px");
+    if (kbOpen) {
+      rootEl.style.setProperty("--app-height", vvH + "px");
+      rootEl.style.setProperty("--app-h", vvH + "px");
+      if (vv && vv.offsetTop > 0) {
+        rootEl.style.setProperty("--app-top", Math.round(vv.offsetTop) + "px");
+        try { window.scrollTo(0, 0); } catch (e) {}
+      } else {
+        rootEl.style.setProperty("--app-top", "0px");
+      }
     } else {
       rootEl.style.removeProperty("--app-height");
       rootEl.style.removeProperty("--app-h");
+      rootEl.style.removeProperty("--app-top");
     }
     document.body.classList.toggle("kb", kbOpen);
     fixStandaloneGap();
-    if (kbOpen && state.tab === "chat" && document.activeElement && document.activeElement.id === "input" && stick) {
+    // When the keyboard opens, bring the latest reply up above the composer (also while pinned to the bottom).
+    if (kbOpen && state.tab === "chat" && document.activeElement && document.activeElement.id === "input" && (!kbWasOpen || stick)) {
       var cs = $("#chatScroll"); if (cs) cs.scrollTop = cs.scrollHeight;
     }
+    kbWasOpen = kbOpen;
   }
   var fitRaf = 0;
   function fitSoon() { if (!fitRaf) fitRaf = requestAnimationFrame(function () { fitRaf = 0; fit(); }); }
@@ -110,7 +126,7 @@
   }
   window.addEventListener("resize", fitSoon);
   window.addEventListener("orientationchange", function () { lastOrient = ""; setTimeout(function () { resetMaxVH(); fit(); }, 250); });
-  document.addEventListener("focusin", function () { try { window.scrollTo(0, 0); } catch (e) {} setTimeout(fit, 50); });
+  document.addEventListener("focusin", function () { try { window.scrollTo(0, 0); } catch (e) {} setTimeout(fit, 50); setTimeout(fit, 180); setTimeout(fit, 360); });
   document.addEventListener("focusout", function () { setTimeout(function () { fit(); healViewportShrink(); }, 150); });
   document.addEventListener("visibilitychange", function () { if (!document.hidden) setTimeout(function () { fit(); healViewportShrink(); }, 120); });
   fit();

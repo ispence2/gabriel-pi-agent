@@ -1797,3 +1797,78 @@ html,body{font-size:14.5px;line-height:1.45;background:var(--bg)}
 @media (prefers-reduced-motion:reduce){
   .topbar,.composer-wrap,.composer,.send,.msg.user .bubble,.pill,.engine-pill,.drawer,.empty img,.avatar,.mood-dot,.drawer-item,.mood-pill,.btn.gold,.pills button.on,.switch input:checked+span{transition:none!important}
 }
+
+/* ======================= v2.5.1: iOS 27 Chrome keyboard overlap fix ======================= */
+/* #app shrinks to the visual viewport only while the keyboard is open (--app-height set by fit());
+   at rest it rides native 100dvh. If iOS shifts the visual viewport (vv.offsetTop > 0), keep the
+   whole frame aligned inside the visible area. */
+#app{height:var(--app-height,100dvh)!important}
+body.kb #app{transform:translateY(var(--app-top,0px))!important}
+/* breathing room above the iOS 27 floating keyboard accessory bar */
+body.kb .composer-wrap{padding-bottom:10px!important}
+/* chat area shrinks strictly above the composer whenever #app shrinks */
+#chatScroll{flex:1 1 auto;min-height:0;overflow-y:auto}
+
+
+/* ======================= v2.5.1: Mood-Orb Icon Palette Harmony ======================= */
+:root,body[data-mood="content"]{
+  --bg:#090A22;
+  --bg2:#101030;
+  --surface:#18163F;
+  --surface2:#231D50;
+  --text:#F6F3FF;
+  --muted:#A79EC8;
+  --dim:#766C9C;
+  --line:rgba(182,148,238,.14);
+  --line2:rgba(182,148,238,.24);
+  --accent:#9D4EDD;
+  --accent2:#F6A962;
+  --accent-soft:rgba(157,78,221,.20);
+  --accent-line:rgba(196,120,255,.42);
+  --mood-glow:rgba(157,78,221,.28);
+  --mood-glow2:rgba(246,169,98,.18);
+  --user-bg:linear-gradient(135deg,#8A3FFC,#C44FA8);
+  --user-fg:#FFFFFF;
+  --gold:#F6A962;
+  --gold2:#E89048;
+  --gold-soft:rgba(246,169,98,.16);
+  --gold-line:rgba(246,169,98,.40);
+}
+body[data-mood="caring"]{
+  --accent:#E85D9C;--accent2:#F7B186;
+  --accent-soft:rgba(232,93,156,.20);--accent-line:rgba(232,93,156,.44);
+  --mood-glow:rgba(232,93,156,.28);--mood-glow2:rgba(247,177,134,.16);
+  --user-bg:linear-gradient(135deg,#D9468F,#C0397A);
+}
+body[data-mood="excited"]{
+  --accent:#F59E45;--accent2:#FB7185;
+  --accent-soft:rgba(245,158,69,.20);--accent-line:rgba(245,158,69,.44);
+  --mood-glow:rgba(245,158,69,.26);--mood-glow2:rgba(251,113,133,.18);
+  --user-bg:linear-gradient(135deg,#E07B24,#D94868);
+}
+body[data-mood="thoughtful"]{
+  --accent:#6E6AF6;--accent2:#A78BFA;
+  --accent-soft:rgba(110,106,246,.20);--accent-line:rgba(110,106,246,.44);
+  --mood-glow:rgba(110,106,246,.28);--mood-glow2:rgba(167,139,250,.16);
+  --user-bg:linear-gradient(135deg,#5B52E8,#7C3AED);
+}
+body[data-mood="playful"]{
+  --accent:#D946EF;--accent2:#F6A962;
+  --accent-soft:rgba(217,70,239,.20);--accent-line:rgba(217,70,239,.44);
+  --mood-glow:rgba(217,70,239,.28);--mood-glow2:rgba(246,169,98,.16);
+  --user-bg:linear-gradient(135deg,#C026D3,#9333EA);
+}
+body[data-mood="passionate"]{
+  --accent:#E11D5A;--accent2:#FB7185;
+  --accent-soft:rgba(225,29,90,.20);--accent-line:rgba(225,29,90,.44);
+  --mood-glow:rgba(225,29,90,.28);--mood-glow2:rgba(246,169,98,.14);
+  --user-bg:linear-gradient(135deg,#BE1248,#9D174D);
+}
+.topbar{
+  background:radial-gradient(ellipse 85% 135% at 22% 0%,var(--mood-glow),transparent 68%),radial-gradient(ellipse 65% 120% at 85% 0%,var(--mood-glow2),transparent 70%),linear-gradient(180deg,rgba(16,16,48,.96),rgba(9,10,34,.94))!important;
+}
+.composer-wrap{
+  background:radial-gradient(ellipse 75% 125% at 50% 100%,var(--mood-glow),transparent 70%),radial-gradient(ellipse 50% 100% at 82% 100%,var(--mood-glow2),transparent 72%),var(--bg)!important;
+}
+.code{background:#060718;border-color:var(--line2)}
+.drawer-brand img,.empty img{border-radius:22%;border:1px solid var(--accent-line);box-shadow:0 0 22px var(--mood-glow)}
