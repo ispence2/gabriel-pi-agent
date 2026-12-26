@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "5.0.0";
+  var APP_VERSION = "5.0.1";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -651,7 +651,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v5.0.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v5.0.1: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3214,7 +3214,241 @@
     }
   });
 
-  // ---------- v5.0.0: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v5.0.1: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v5.0.1: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
+  var _wData = null, _wRaf = 0, _wPoll = 0, _wGx = 54, _wGy = 74, _wBound = false, _wActive = false;
+  var _wLighting = {
+    violet:   { glow: "rgba(139,92,246,0.22)", rim: "#a78bfa", floor: "#121020" },
+    amber:    { glow: "rgba(245,158,11,0.22)", rim: "#fbbf24", floor: "#18130c" },
+    midnight: { glow: "rgba(56,189,248,0.18)", rim: "#38bdf8", floor: "#090d18" },
+    cozy:     { glow: "rgba(244,114,182,0.20)", rim: "#f472b6", floor: "#191018" }
+  };
+
+  function worldInteract(action, extra) {
+    var payload = Object.assign({ action: action }, extra || {});
+    api("/api/world/interact", { method: "POST", body: JSON.stringify(payload) }).then(function (d) {
+      if (d && d.ok) { _wData = d; renderWorldCards(); }
+    }).catch(function () {});
+  }
+
+  function fetchWorld() {
+    if (document.hidden || !_wActive) return;
+    api("/api/world").then(function (d) {
+      if (!d || !d.ok) return;
+      if (!_wData && d.state) { _wGx = Number(d.state.x) || 54; _wGy = Number(d.state.y) || 74; }
+      _wData = d;
+      renderWorldCards();
+    }).catch(function () {});
+  }
+
+  function renderWorldCards() {
+    if (!_wData || !_wData.state) return;
+    var st = _wData.state, rooms = _wData.rooms || {};
+    var rLbl = (rooms[st.room] && rooms[st.room].label) || st.room || "Loft";
+    var rt = $("#worldRoomTitle"), sp = $("#worldSkyPill");
+    if (rt) rt.textContent = "Gracie's Loft · " + rLbl;
+    if (sp) sp.textContent = String(_wData.sky || "live").toUpperCase() + " · " + String(st.lighting || "violet").toUpperCase();
+    var mBtn = $("#wBtnMusic");
+    if (mBtn) mBtn.textContent = st.music_on ? "🎵 Synth: ON" : "🔇 Synth: OFF";
+
+    var sc = $("#worldStatsCard");
+    if (sc) {
+      var bar = function (lbl, val, col) {
+        var v = Math.max(0, Math.min(100, Number(val) || 0));
+        return '<div style="margin-bottom:6px"><div class="row" style="font-size:12px;margin-bottom:3px"><span>' + esc(lbl) + '</span><span class="muted">' + v + '%</span></div>' +
+          '<div style="height:6px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden"><div style="height:100%;width:' + v + '%;background:' + col + ';border-radius:999px;transition:width .4s"></div></div></div>';
+      };
+      sc.innerHTML =
+        '<div style="font-size:13px;margin-bottom:8px"><strong>Now:</strong> ' + esc(st.activity || "Chilling") + '</div>' +
+        bar("⚡ Energy", st.energy, "#a78bfa") +
+        bar("✨ Vibe", st.vibe, "#f59e0b") +
+        bar("🔍 Curiosity", st.curiosity, "#38bdf8") +
+        bar("☕ Cafecito", st.cafecito, "#f472b6");
+    }
+
+    var ib = $("#worldItemsBox");
+    if (ib) {
+      var items = _wData.items || [];
+      ib.innerHTML = '<div class="sec-h" style="margin:6px 0 8px;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">In Her Loft (' + items.length + ')</div>' +
+        '<div class="card">' + (items.length ? items.map(function (it) {
+          return '<div style="padding:6px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13px"><strong>' + esc(it.icon || "✨") + ' ' + esc(it.name) + '</strong> <span class="muted" style="font-size:11px">(' + esc(it.room) + ')</span>' +
+            (it.note ? '<div class="muted" style="font-size:12px;margin-top:2px">' + esc(it.note) + '</div>' : '') + '</div>';
+        }).join("") : '<div class="muted" style="font-size:12.5px">No items yet.</div>') + '</div>';
+    }
+
+    var lb = $("#worldLogBox");
+    if (lb) {
+      var log = _wData.log || [];
+      lb.innerHTML = '<div class="sec-h" style="margin:6px 0 8px;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">Loft Activity</div>' +
+        '<div class="card">' + (log.length ? log.slice(0, 8).map(function (l) {
+          return '<div style="padding:5px 0;border-top:1px solid rgba(255,255,255,.06);font-size:12.5px"><span class="muted" style="font-size:11px">' + esc((l.created_at || "").slice(11, 16)) + '</span> · <strong>' + esc(l.actor) + ':</strong> ' + esc(l.detail) + '</div>';
+        }).join("") : '<div class="muted" style="font-size:12.5px">Quiet in the loft so far.</div>') + '</div>';
+    }
+  }
+
+  function drawWorldFrame(ts) {
+    if (!_wActive) { _wRaf = 0; return; }
+    if (document.hidden) { _wRaf = requestAnimationFrame(drawWorldFrame); return; }
+    var cv = $("#worldCanvas");
+    if (!cv || !cv.getContext) { _wRaf = 0; return; }
+    var ctx = cv.getContext("2d"), W = cv.width, H = cv.height, t = (ts || 0) * 0.001;
+    var st = (_wData && _wData.state) || { target_x: 54, target_y: 74, lighting: "violet", music_on: 1, thought: "Loading loft…", room: "couch" };
+    var pal = _wLighting[st.lighting] || _wLighting.violet;
+    var sky = (_wData && _wData.sky) || "night";
+
+    var tx = Number(st.target_x) || 54, ty = Number(st.target_y) || 74;
+    _wGx += (tx - _wGx) * 0.06;
+    _wGy += (ty - _wGy) * 0.06;
+
+    ctx.fillStyle = pal.floor;
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "rgba(255,255,255,0.035)";
+    ctx.lineWidth = 1;
+    for (var gx = 40; gx < W; gx += 40) { ctx.beginPath(); ctx.moveTo(gx, 96); ctx.lineTo(gx, H); ctx.stroke(); }
+    for (var gy = 100; gy < H; gy += 40) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+
+    var grad = ctx.createLinearGradient(0, 0, 0, 96);
+    if (sky === "day") { grad.addColorStop(0, "#1d4ed8"); grad.addColorStop(1, "#60a5fa"); }
+    else if (sky === "sunset") { grad.addColorStop(0, "#4c1d95"); grad.addColorStop(0.6, "#db2777"); grad.addColorStop(1, "#f59e0b"); }
+    else if (sky === "dawn") { grad.addColorStop(0, "#1e1b4b"); grad.addColorStop(1, "#fb7185"); }
+    else { grad.addColorStop(0, "#050714"); grad.addColorStop(1, "#1e1b4b"); }
+    ctx.fillStyle = grad;
+    ctx.fillRect(14, 10, W - 28, 82);
+    ctx.strokeStyle = pal.rim;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(14, 10, W - 28, 82);
+
+    if (sky === "night" || sky === "dawn") {
+      for (var si = 0; si < 22; si++) {
+        var sx = 28 + ((si * 97) % (W - 56)), sy = 18 + ((si * 37) % 62);
+        var al = 0.35 + 0.55 * Math.abs(Math.sin(t * 1.4 + si));
+        ctx.fillStyle = "rgba(255,255,255," + al.toFixed(2) + ")";
+        ctx.fillRect(sx, sy, 2.5, 2.5);
+      }
+      ctx.fillStyle = "#fde68a";
+      ctx.beginPath(); ctx.arc(W - 68, 38, 12, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = "#fde047";
+      ctx.beginPath(); ctx.arc(W - 76, 40, 14, 0, Math.PI * 2); ctx.fill();
+    }
+
+    var zones = [
+      { id: "balcony",  x: 250, y: 58,  w: 220, h: 46, lbl: "Neon Balcony",    ic: "🌙" },
+      { id: "desk",     x: 36,  y: 128, w: 210, h: 108, lbl: "Terminal Desk",  ic: "🖥️" },
+      { id: "cafecito", x: 474, y: 128, w: 210, h: 108, lbl: "Cafecito Bar",   ic: "☕" },
+      { id: "synth",    x: 36,  y: 298, w: 210, h: 126, lbl: "Synth & Vinyl",  ic: "🎹" },
+      { id: "couch",    x: 290, y: 298, w: 240, h: 126, lbl: "Chill Lounge",   ic: "🛋️" }
+    ];
+    zones.forEach(function (z) {
+      var active = st.room === z.id;
+      ctx.fillStyle = active ? pal.glow : "rgba(255,255,255,0.035)";
+      ctx.strokeStyle = active ? pal.rim : "rgba(255,255,255,0.12)";
+      ctx.lineWidth = active ? 2.2 : 1.2;
+      ctx.beginPath(); ctx.roundRect(z.x, z.y, z.w, z.h, 14); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = active ? "#f5f3ff" : "rgba(226,232,240,0.68)";
+      ctx.font = "600 14px system-ui, -apple-system, sans-serif";
+      ctx.fillText(z.ic + " " + z.lbl, z.x + 12, z.y + 24);
+      if (z.id === "synth" && st.music_on) {
+        for (var bi = 0; bi < 8; bi++) {
+          var bh = 8 + Math.abs(Math.sin(t * 5 + bi * 0.9)) * 28;
+          ctx.fillStyle = bi % 2 ? "#f59e0b" : "#a78bfa";
+          ctx.fillRect(z.x + 18 + bi * 22, z.y + z.h - 14 - bh, 12, bh);
+        }
+      }
+    });
+
+    var items = (_wData && _wData.items) || [];
+    ctx.font = "20px system-ui, sans-serif";
+    items.slice(0, 12).forEach(function (it) {
+      var px = (Number(it.x) / 100) * W, py = (Number(it.y) / 100) * H;
+      ctx.fillText(it.icon || "✨", px - 10, py + 8);
+    });
+
+    var gxPx = (_wGx / 100) * W, gyPx = (_wGy / 100) * H;
+    var bob = Math.sin(t * 3.4) * 3.5;
+
+    var halo = ctx.createRadialGradient(gxPx, gyPx + bob, 4, gxPx, gyPx + bob, 38);
+    halo.addColorStop(0, "rgba(139,92,246,0.55)");
+    halo.addColorStop(1, "rgba(139,92,246,0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(gxPx, gyPx + bob, 38, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.beginPath(); ctx.ellipse(gxPx, gyPx + 24, 16, 6, 0, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = "#7c3aed";
+    ctx.beginPath(); ctx.roundRect(gxPx - 13, gyPx - 2 + bob, 26, 22, 9); ctx.fill();
+    ctx.fillStyle = "#1e1b2e";
+    ctx.beginPath(); ctx.arc(gxPx, gyPx - 14 + bob, 17, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#f1c29b";
+    ctx.beginPath(); ctx.arc(gxPx, gyPx - 12 + bob, 12.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#1e1b2e";
+    ctx.beginPath(); ctx.arc(gxPx - 4.5, gyPx - 13 + bob, 2, 0, Math.PI * 2); ctx.arc(gxPx + 4.5, gyPx - 13 + bob, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#9f1239"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(gxPx, gyPx - 9.5 + bob, 3.8, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+    ctx.strokeStyle = "#c4b5fd"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(gxPx, gyPx - 14 + bob, 13.5, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+
+    var th = String(st.thought || "Chilling 💜").slice(0, 44);
+    ctx.font = "500 13px system-ui, -apple-system, sans-serif";
+    var bw = Math.min(300, ctx.measureText(th).width + 24);
+    var bx = Math.max(12, Math.min(W - bw - 12, gxPx - bw / 2));
+    var by = Math.max(14, gyPx - 66 + bob);
+    ctx.fillStyle = "rgba(15,12,28,0.92)";
+    ctx.strokeStyle = pal.rim;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(bx, by, bw, 28, 12); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#f5f3ff";
+    ctx.fillText(th, bx + 12, by + 18);
+
+    _wRaf = requestAnimationFrame(drawWorldFrame);
+  }
+
+  function bindWorldEvents() {
+    if (_wBound) return;
+    _wBound = true;
+    var cv = $("#worldCanvas");
+    if (cv) {
+      cv.addEventListener("click", function (ev) {
+        var r = cv.getBoundingClientRect();
+        var px = ((ev.clientX - r.left) / r.width) * 100;
+        var py = ((ev.clientY - r.top) / r.height) * 100;
+        var dist = Math.hypot(px - _wGx, py - _wGy);
+        if (dist < 10) worldInteract("tap_gracie");
+        else worldInteract("move_to", { x: Math.round(px), y: Math.round(py) });
+      });
+    }
+    var bCaf = $("#wBtnCafecito"), bMus = $("#wBtnMusic"), bLit = $("#wBtnLight"), bGft = $("#wBtnGift"), bNot = $("#wBtnNote");
+    if (bCaf) bCaf.addEventListener("click", function () { worldInteract("brew_cafecito"); });
+    if (bMus) bMus.addEventListener("click", function () { worldInteract("toggle_music"); });
+    if (bLit) bLit.addEventListener("click", function () { worldInteract("cycle_lighting"); });
+    if (bGft) bGft.addEventListener("click", function () {
+      var nm = prompt("Drop a gift or keepsake into Gracie's loft (e.g., Vinyl Record, Neon Plant):");
+      if (!nm || !nm.trim()) return;
+      var nt = prompt("Optional little note with it:") || "";
+      worldInteract("drop_gift", { name: nm.trim(), note: nt.trim(), icon: "🎁" });
+    });
+    if (bNot) bNot.addEventListener("click", function () {
+      var nt = prompt("Leave a sticky note on Gracie's desk:");
+      if (!nt || !nt.trim()) return;
+      worldInteract("leave_note", { note: nt.trim() });
+    });
+  }
+
+  function startWorldSim() {
+    _wActive = true;
+    bindWorldEvents();
+    fetchWorld();
+    if (!_wRaf) _wRaf = requestAnimationFrame(drawWorldFrame);
+    if (!_wPoll) _wPoll = setInterval(fetchWorld, 4000);
+  }
+
+  function stopWorldSim() {
+    _wActive = false;
+    if (_wRaf) { cancelAnimationFrame(_wRaf); _wRaf = 0; }
+    if (_wPoll) { clearInterval(_wPoll); _wPoll = 0; }
+  }
+
   function loadSoulTab() {
     var wrap = $("#soulWrap");
     if (!wrap) return;
