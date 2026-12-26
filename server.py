@@ -3413,7 +3413,7 @@ def turbo_round(messages, settings, use_tools=True, num_predict=None, tools=None
     _gemini_tune(payload, settings)
     if use_tools:
         payload["tools"] = turbo_tools(tools or AGENT_TOOLS)
-        payload["tool_choice"] = "auto"
+        payload["tool_choice"] = "required" if force_tool else "auto"
     t0 = time.time()
     resp = _turbo_request(settings, payload, True)
     calls, first, n_chunks = {}, None, 0
