@@ -975,7 +975,7 @@ def _probe(port, timeout=0.6):
     t0 = time.time()
     try:
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
-        c.request("HEAD", "/", headers={"User-Agent": "Gabriel-Hub"})
+        c.request("HEAD", "/", headers={"User-Agent": "Gracie-Hub"})
         code = c.getresponse().status
         c.close()
         return {"up": code < 500, "code": code, "ms": int((time.time() - t0) * 1000)}
@@ -1484,10 +1484,10 @@ SPACE_RE = re.compile(r"\b(space|free|left|full|capacity|room|how much)\b", re.I
 
 def plan_tools(text):
     t = text.lower().strip()
-    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:gabriel[,:]?\s+)?(?:please\s+)?remember(?:\s+that)?[:,]?\s+(.+)$", text, re.I | re.S)
+    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:(?:gracie|gabriel)[,:]?\s+)?(?:please\s+)?remember(?:\s+that)?[:,]?\s+(.+)$", text, re.I | re.S)
     if m and not re.match(r"^(what|when|if|how|why|who|me)\b", m.group(1).strip(), re.I):
         return [("remember_fact", {"content": m.group(1).strip().rstrip(".!")})]
-    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:gabriel[,:]?\s+)?(?:please\s+)?forget(?:\s+that|\s+about)?[:,]?\s+(.+)$", text, re.I | re.S)
+    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:(?:gracie|gabriel)[,:]?\s+)?(?:please\s+)?forget(?:\s+that|\s+about)?[:,]?\s+(.+)$", text, re.I | re.S)
     if m:
         return [("forget_fact", {"query": m.group(1).strip().rstrip(".!")})]
 
@@ -1670,7 +1670,7 @@ def compact_kv(r, settings=None):
 
 def apps_background():
     return (OWNER + "'s apps already installed on " + DEVICE + ": " + "; ".join("%s (%s)" % (a[1], a[2]) for a in APPS) +
-            ". Also running: you (Gabriel, on Ollama), Maid Bot (auto-sorts USB files), Tailscale with Taildrop. "
+            ". Also running: you (Gracie, on Ollama), Maid Bot (auto-sorts USB files), Tailscale with Taildrop. "
             "RAM is limited (8 GB shared by these apps and your model), so lightweight Docker apps fit best. "
             "Do not suggest apps that duplicate what he already has (Pi-hole = AdGuard Home, Plex/Emby = Jellyfin, "
             "Bitwarden = Vaultwarden, PhotoPrism/Google Photos = Immich, openHAB = Home Assistant).")
@@ -2437,7 +2437,7 @@ def kb_turbo_preread(text):
     body, st = _kb_render_docs(docs, KB_TURBO_PREREAD_CHARS, KB_TURBO_READ_CHARS)
     if not body:
         return None
-    block = (KB_WIDE_MARK + "\nGabriel pre-loaded the full text of the matching Knowledge Base documents below "
+    block = (KB_WIDE_MARK + "\nGracie pre-loaded the full text of the matching Knowledge Base documents below "
              "(%d docs, %d chars). Answer from the actual story content: plot, characters, setting, arcs and themes. "
              "Do not stop at titles, cover notes or link lists. Use kb_read_doc to continue a truncated document or read another one.\n"
              % (len(st["docs"]), st["chars"]) + body + "\n" + KB_WIDE_END)
@@ -2616,7 +2616,7 @@ AGENT_TOOLS = [
          "kind": {"type": "string", "enum": ["audio", "video"], "description": "audio for songs/music (default), video for videos"},
          "artist": {"type": "string", "description": "optional artist or creator name if known"}}, ["query"]),
     _fn("download_media", "Download a song (audio, saved tagged into the Jellyfin music library) or a video (saved into the Jellyfin "
-        "movies folder) with yt-dlp. Give a direct link, or a name to search: Gabriel picks the official artist / OP upload. Audio gets "
+        "movies folder) with yt-dlp. Give a direct link, or a name to search: Gracie picks the official artist / OP upload. Audio gets "
         "Title, Artist, Album, Year, Track and cover art from MusicBrainz + Cover Art Archive. Runs in the background and returns a job id.",
         {"target": {"type": "string", "description": "direct http(s) link, or the song/video name to search for"},
          "kind": {"type": "string", "enum": ["audio", "video"], "description": "audio for songs/music (default), video for videos"},
@@ -2630,7 +2630,7 @@ AGENT_TOOLS = [
         {"title": {"type": "string"}, "content": {"type": "string"}, "tags": {"type": "string", "description": "comma separated"}}, ["title", "content"]),
     _fn("memory_save", "Save a lasting personal fact or preference about __OWNER__ (only when he shares one or asks you to remember it).",
         {"content": {"type": "string"}}, ["content"]),
-    _fn("search_past_chats", "Search __OWNER__'s earlier Gabriel chat messages (never NSFW chats) to recall something discussed previously.",
+    _fn("search_past_chats", "Search __OWNER__'s earlier Gracie chat messages (never NSFW chats) to recall something discussed previously.",
         {"query": {"type": "string", "description": "keywords or phrase to look for in past chats"}}, ["query"]),
     _fn("get_work_schedule", "Read __OWNER__'s saved work schedule (shifts, days off, coworkers on shift, store number, weekly hours). "
         "Use whenever he asks when he works, who he works with, if he is off on a day, or how many hours he has this week.",
@@ -2774,7 +2774,7 @@ def run_agent_tool(name, args, settings, user_text, conversation_id=None):
 
 def media_query_from_text(text):
     t = URL_RE.sub(" ", text or "")
-    t = re.sub(r"\b(please|can you|could you|pls|hey|gabriel|download|downloading|save|grab|get|find|search|look up|for me|me|"
+    t = re.sub(r"\b(please|can you|could you|pls|hey|gracie|gabriel|download|downloading|save|grab|get|find|search|look up|for me|me|"
                r"song|track|audio|video|mp3|as|into|my|jellyfin|library)\b", " ", t, flags=re.I)
     return re.sub(r"\s+", " ", t).strip(" .,!?\"'")[:200]
 
@@ -3023,10 +3023,10 @@ def quick_intent(text):
 
 
 def memory_shortcut(text):
-    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:gabriel[,:]?\s+)?(?:please\s+)?remember(?:\s+that)?[:,]?\s+(.+)$", text, re.I | re.S)
+    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:(?:gracie|gabriel)[,:]?\s+)?(?:please\s+)?remember(?:\s+that)?[:,]?\s+(.+)$", text, re.I | re.S)
     if m and not re.match(r"^(what|when|if|how|why|who|me)\b", m.group(1).strip(), re.I):
         return ("remember_fact", {"content": m.group(1).strip().rstrip(".!")})
-    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:gabriel[,:]?\s+)?(?:please\s+)?forget(?:\s+that|\s+about)?[:,]?\s+(.+)$", text, re.I | re.S)
+    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:(?:gracie|gabriel)[,:]?\s+)?(?:please\s+)?forget(?:\s+that|\s+about)?[:,]?\s+(.+)$", text, re.I | re.S)
     if m:
         return ("forget_fact", {"query": m.group(1).strip().rstrip(".!")})
     return None
@@ -3634,10 +3634,10 @@ def _turbo_request(settings, payload, stream):
     if not key:
         raise TurboError("no API key saved")
     url = settings["turbo_base_url"].rstrip("/") + "/chat/completions"
-    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key, "User-Agent": "Gabriel/" + VERSION,
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key, "User-Agent": "Gracie/" + VERSION,
                "Accept": "text/event-stream" if stream else "application/json"}
     if "openrouter.ai" in url:
-        headers.update({"HTTP-Referer": "https://github.com/ispence2/gabriel-pi-agent", "X-Title": "Gabriel"})
+        headers.update({"HTTP-Referer": "https://github.com/ispence2/gabriel-pi-agent", "X-Title": "Gracie"})
     body = json.dumps(payload).encode()
     for attempt in (1, 2):
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
@@ -3727,7 +3727,7 @@ def turbo_round(messages, settings, use_tools=True, num_predict=None, tools=None
 
 
 def turbo_complete(prompt, settings, max_tokens=600, system=None):
-    msgs = [{"role": "system", "content": system or "You are Gabriel, a private AI tutor and agent. Be accurate and concise."},
+    msgs = [{"role": "system", "content": system or "You are Gracie, a warm, sleek personal AI companion and homelab assistant. Be accurate and concise."},
             {"role": "user", "content": prompt}]
     payload = {"model": settings["turbo_model"], "messages": msgs, "stream": False, "max_tokens": max_tokens,
                "temperature": float(settings.get("temperature", 0.6))}
@@ -3785,7 +3785,7 @@ def nsfw_tools():
 ROUTINE_KINDS = {
     "system_health": "Pi health & backup check (CPU temp, RAM, SD/USB space, 5 apps, last nightly backup)",
     "kb_reindex": "Re-index USB docs and Lore Bibles into the knowledge base",
-    "ai_prompt": "Ask Gabriel a prompt and keep/push the answer",
+    "ai_prompt": "Ask Gracie a prompt and keep/push the answer",
     "lore_sync": "Pull Lore Bibles from Google Drive (rclone) and re-index",
 }
 SCHEDULE_RE = re.compile(r"^\s*(?:daily\s+([01]?\d|2[0-3]):([0-5]\d)|every\s+(\d{1,3})\s*([mh]))\s*$", re.I)
@@ -4023,7 +4023,7 @@ def llm_complete(prompt, settings=None, num_predict=450):
             return turbo_complete(prompt, settings, max_tokens=max(600, num_predict)), "Turbo " + settings["turbo_model"]
         except TurboError as e:
             print("routine | turbo failed (%s) - using local" % _scrub(str(e)), flush=True)
-    msgs = [{"role": "system", "content": "You are Gabriel, a private AI tutor and agent. Be accurate and concise."},
+    msgs = [{"role": "system", "content": "You are Gracie, a warm, sleek personal AI companion and homelab assistant. Be accurate and concise."},
             {"role": "user", "content": prompt}]
     payload = {"model": settings["model"], "messages": msgs, "stream": False, "keep_alive": -1,
                "options": llm_options(settings, num_predict)}
@@ -4059,7 +4059,7 @@ def ntfy_send(title, message, priority=3, tags=None, force=False):
     body = json.dumps({"topic": topic, "title": str(title)[:200], "message": str(message)[:3800],
                        "priority": int(priority), "tags": list(tags or [])}).encode()
     req = urllib.request.Request(server + "/", data=body, method="POST",
-                                 headers={"Content-Type": "application/json", "User-Agent": "Gabriel/" + VERSION})
+                                 headers={"Content-Type": "application/json", "User-Agent": "Gracie/" + VERSION})
     with urllib.request.urlopen(req, timeout=15) as resp:
         return resp.status
 
@@ -4081,7 +4081,7 @@ def _run_routine_now(rid, trigger):
             _, _, enabled = ntfy_settings()
             if enabled:
                 icon = {"ok": "white_check_mark", "warn": "warning", "error": "x"}.get(status, "bell")
-                ntfy_send("Gabriel · " + r["name"], summary, 4 if status != "ok" else 3, [icon])
+                ntfy_send("Gracie · " + r["name"], summary, 4 if status != "ok" else 3, [icon])
                 notified = True
         except Exception as e:  # noqa: BLE001
             push_err = str(e)[:120]
@@ -4430,12 +4430,12 @@ def turn_toolset(text, turbo=False):
 
 AUTO_CTX_CAP = 1200
 CTX_STOP = STOPWORDS | set(
-    "again hi hey hello yo thanks thank thx ok okay yes no yeah yep sure cool nice great gabriel are was were will would could "
+    "again hi hey hello yo thanks thank thx ok okay yes no yeah yep sure cool nice great gracie gabriel are was were will would could "
     "should have has had get got know need want like just really some any all there their they them its im ive dont did done "
     "been being also too very much many more most now then than so if but not into out going go give make let lets say said "
     "whats hows one today tonight help good morning afternoon evening night again remind tell quick quickly mine our we us".split())
 GREETING_RE = re.compile(r"^\W*(hi|hey|hello|yo|sup|thanks|thank you|thx|ok|okay|cool|nice|great|bye|gm|gn|lol|"
-                         r"good (morning|afternoon|evening|night))\b[\W\s]*(gabriel)?[\W\s]*$", re.I)
+                         r"good (morning|afternoon|evening|night))\b[\W\s]*(gracie|gabriel)?[\W\s]*$", re.I)
 
 
 def ctx_terms(text):
@@ -4486,7 +4486,7 @@ CTX_GENERIC_KB_STOP = set(
     "shut shutdown down last reboot restart power off on check test run start stop internet connection network speed ping "
     "wifi ethernet status switch change turn set save saved system server drive file files app apps error issue problem "
     "broken fix work working time date when where why what how use using show find list open close reset update install "
-    "thing stuff please can cannot cant pi blackpi2 gabriel phone iphone mode nsfw turbo default fahrenheit celsius temp "
+    "thing stuff please can cannot cant pi blackpi2 gracie gabriel phone iphone mode nsfw turbo default fahrenheit celsius temp "
     "temperature vitals ram cpu swap memory storage usb sd docker container containers tailscale".split()
 )
 SYSTEM_CHAT_RE = re.compile(
@@ -4573,7 +4573,7 @@ def build_auto_context(text, with_memories=True, wide=False):
     mem_inject = [m for m in mem_hits if m["id"] not in shown] if with_memories else []
     if not with_memories:
         mem_hits = []
-    head = ("[Relevant Local Context \u2014 from %s Knowledge Base]\n" % ("Gabriel's" if with_memories else "the")) + (
+    head = ("[Relevant Local Context \u2014 from %s Knowledge Base]\n" % ("Gracie's" if with_memories else "the")) + (
             "Answer the user (as 'you') straight from this when it covers his question: include every relevant item it lists and "
             "add no details that are not in it. Call kb_search yourself only if you need more; never tell the user to run tools.\n")
     tail = "\n[/Relevant Local Context]"
@@ -5535,7 +5535,7 @@ def parse_schedule_image(image_bytes, mime_type, settings=None):
             headers = {
                 "Content-Type": "application/json",
                 "x-goog-api-key": key,
-                "User-Agent": "Gabriel/" + VERSION,
+                "User-Agent": "Gracie/" + VERSION,
             }
         else:
             payload = {
@@ -5554,7 +5554,7 @@ def parse_schedule_image(image_bytes, mime_type, settings=None):
             headers = {
                 "Content-Type": "application/json",
                 "Authorization": "Bearer " + key,
-                "User-Agent": "Gabriel/" + VERSION,
+                "User-Agent": "Gracie/" + VERSION,
             }
 
         body = json.dumps(payload).encode("utf-8")
@@ -6552,7 +6552,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"block": cx["block"], "docs": [d["title"] for d in cx["docs"]],
                                        "memories": len(cx["memories"]), "ms": cx["ms"], "terms": cx.get("terms", [])})
                 if p == "/api/export":
-                    fn = "gabriel-export-%s.json" % time.strftime("%Y%m%d-%H%M")
+                    fn = "gracie-export-%s.json" % time.strftime("%Y%m%d-%H%M")
                     return self._json(export_all(), extra={"Content-Disposition": 'attachment; filename="%s"' % fn})
                 return self._json({"error": "not found"}, 404)
 

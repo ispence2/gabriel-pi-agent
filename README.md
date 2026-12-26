@@ -1,4 +1,4 @@
-# Gracie (formerly Gabriel) - Private Local AI Companion for Raspberry Pi 5
+# Gracie - Private Personal AI Companion for Raspberry Pi 5
 
 > A private AI agent that lives on a Raspberry Pi 5 and treats the Pi as its body: it chats through a local LLM, reads its own live vitals, manages Docker containers, browses the USB drive, remembers facts, and ships as an installable iPhone-first PWA over Tailscale HTTPS.
 
