@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Google Drive -> BlackPi2 sync for Gracie (v2.3: Isaac's whole Drive, not just Lore Bibles).
+# Google Drive -> BlackPi2 sync for Gracie (v2.3: Owner's whole Drive, not just Lore Bibles).
 # Pulls everything under gdrive: into /mnt/usbdata/files/GoogleDrive (visible in Files -> USB Files -> GoogleDrive),
 # then asks Gracie to re-index its knowledge base so Auto-RAG and kb_search can use the files.
 # One-time setup:  ~/.local/bin/rclone config   (create a remote named "gdrive", type "drive", scope "drive.readonly")

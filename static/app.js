@@ -2655,7 +2655,7 @@
         '<div class="sched-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/><path d="M8 14h3M8 17h6"/></svg></div>' +
         "<h2>No schedules saved yet</h2>" +
         "<p>Upload a photo of your weekly store schedule to extract your shifts and everyone working with you using Gemini Vision, or tap <b>+ Add Week</b> to enter one by hand.</p>" +
-        '<div class="muted small">All schedules live in gabriel.db and are included in nightly backups.</div>' +
+        '<div class="muted small">All schedules live in gracie.db and are included in nightly backups.</div>' +
         "</div>";
       return;
     }
