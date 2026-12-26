@@ -150,12 +150,40 @@ def mark_user_engaged(db_fn):
 
 
 def call_autonomy_llm(prompt, settings, api_key="", ollama_url="http://127.0.0.1:11434"):
-    """Gemini Turbo first (0 MB local Pi RAM), automatic on-demand 5m Ollama fallback."""
+    """Route to configured Turbo endpoint first (Gemini native OR any OpenAI-compatible rented GPU / vLLM / RunPod / OpenRouter),
+    with automatic on-demand 5m local Ollama fallback."""
     s = settings or {}
-    g_key = api_key or s.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY", "")
-    g_model = s.get("turbo_model") or "gemini-flash-lite-latest"
-    if g_key:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(g_model)}:generateContent?key={urllib.parse.quote(g_key)}"
+    key = api_key or s.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY", "")
+    base_url = (s.get("turbo_base_url") or "").strip().rstrip("/")
+    model = (s.get("turbo_model") or "gemini-flash-lite-latest").strip()
+
+    # Path A: Custom OpenAI-compatible endpoint (rented GPU: vLLM, RunPod, Vast.ai, OpenRouter, Together, Groq, etc.)
+    if base_url and "generativelanguage.googleapis.com" not in base_url and key:
+        ep = base_url if base_url.endswith("/chat/completions") else (base_url + "/chat/completions")
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.65,
+            "max_tokens": 400,
+        }
+        try:
+            req = urllib.request.Request(
+                ep,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            txt = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            if txt:
+                return txt, "openai_compat"
+        except Exception:
+            pass
+
+    # Path B: Native Gemini API
+    if key and (not base_url or "generativelanguage.googleapis.com" in base_url):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(key)}"
         payload = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.65, "maxOutputTokens": 400},

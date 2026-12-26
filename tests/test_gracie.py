@@ -1,4 +1,4 @@
-"""Automated regression test suite for Gracie v4.0.0 (<3s, zero external deps)."""
+"""Automated regression test suite for Gracie v4.0.1 (<3s, zero external deps)."""
 import os
 import sys
 import tempfile
@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.0.0")
+        self.assertEqual(server.VERSION, "4.0.1")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -114,14 +114,14 @@ class TestGracieFlagship(unittest.TestCase):
             self.assertEqual(n_msg, n_doc)
 
     def test_07_etag_304_security_headers_and_sw(self):
-        with urllib.request.urlopen(self._url("/app.js?v=4.0.0"), timeout=5) as r:
+        with urllib.request.urlopen(self._url("/app.js?v=4.0.1"), timeout=5) as r:
             self.assertEqual(r.status, 200)
             etag = r.headers.get("ETag")
             self.assertTrue(etag)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
             self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-        req304 = urllib.request.Request(self._url("/app.js?v=4.0.0"), headers={"If-None-Match": etag})
+        req304 = urllib.request.Request(self._url("/app.js?v=4.0.1"), headers={"If-None-Match": etag})
         try:
             urllib.request.urlopen(req304, timeout=5)
             self.fail("Expected HTTP 304")
@@ -401,6 +401,36 @@ class TestGracieV280(unittest.TestCase):
             srv.server_close()
             server.DB_PATH = old_db
             _sh.rmtree(td, ignore_errors=True)
+
+    def test_24_autonomy_openai_compatible_rented_gpu_routing(self):
+        import autonomy, json as _j, threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class MockGPU(BaseHTTPRequestHandler):
+            def do_POST(self):
+                assert self.path == "/v1/chat/completions"
+                assert self.headers.get("Authorization") == "Bearer rented-gpu-key"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(_j.dumps({"choices": [{"message": {"content": "rented-gpu-ok"}}]}).encode())
+            def log_message(self, *a):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), MockGPU)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            txt, eng = autonomy.call_autonomy_llm(
+                "ping",
+                {"turbo_base_url": f"http://127.0.0.1:{port}/v1", "turbo_model": "llama-3.3-70b"},
+                api_key="rented-gpu-key",
+            )
+            self.assertEqual(eng, "openai_compat")
+            self.assertEqual(txt, "rented-gpu-ok")
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

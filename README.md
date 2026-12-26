@@ -6,7 +6,7 @@
 ![Raspberry Pi 5](https://img.shields.io/badge/Raspberry%20Pi%205-8%20GB-C51A4A?logo=raspberrypi&logoColor=white)
 ![Ollama](https://img.shields.io/badge/Ollama-On--Demand%205m-000000)
 ![Tailscale](https://img.shields.io/badge/Tailscale-HTTPS%20Serve-242424?logo=tailscale)
-![Tests](https://img.shields.io/badge/Tests-23%2F23%20Strict-22C55E)
+![Tests](https://img.shields.io/badge/Tests-24%2F24%20Strict-22C55E)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
 ---
@@ -97,7 +97,7 @@ Configure any of these in **Settings** (or `.env`) — nothing runs in the backg
 python3 -W error::ResourceWarning tests/test_gracie.py
 ```
 
-All 23 tests run against an isolated temporary SQLite database in ~2 seconds with zero `ResourceWarning`s.
+All 24 tests run against an isolated temporary SQLite database in ~2 seconds with zero `ResourceWarning`s.
 
 ---
 
