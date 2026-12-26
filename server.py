@@ -4902,8 +4902,8 @@ def init_v24():
     with db() as c:
         c.execute("CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, content='messages', content_rowid='id')")
         n_msg = c.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
-        n_fts = c.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
-        if n_msg > 0 and n_fts == 0:
+        n_fts = c.execute("SELECT COUNT(*) FROM messages_fts_docsize").fetchone()[0]
+        if n_msg != n_fts:
             c.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
     try:
         _ensure_chunk_tmp()

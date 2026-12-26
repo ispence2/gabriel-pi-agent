@@ -2032,3 +2032,5 @@ body[data-mood-level="3"] .composer-wrap{box-shadow:inset 0 1px 0 var(--accent-l
 .mood-pill[data-mood="afterglow"] .mp-sw{background:linear-gradient(135deg,#D88CA6,#F6C69B)}
 /* v2.6.1: keep toasts visible above open slide-out drawer */
 .toast{z-index:90!important}
+.sheet-backdrop{z-index:55!important}
+.sheet{z-index:56!important}
