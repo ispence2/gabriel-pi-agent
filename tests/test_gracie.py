@@ -1,0 +1,297 @@
+"""Automated regression test suite for Gracie v3.0.1 (<3s, zero external deps)."""
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import mood_engine
+import server
+
+
+class TestGracieFlagship(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._orig_db = server.DB_PATH
+        cls._tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        cls._tmp.close()
+        server.DB_PATH = cls._tmp.name
+        for name in sorted(dir(server)):
+            if name.startswith("init_") and callable(getattr(server, name)):
+                try:
+                    getattr(server, name)()
+                except TypeError:
+                    pass
+        cls._srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls._port = cls._srv.server_address[1]
+        cls._t = threading.Thread(target=cls._srv.serve_forever, daemon=True)
+        cls._t.start()
+        time.sleep(0.15)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._srv.shutdown()
+        cls._srv.server_close()
+        server.DB_PATH = cls._orig_db
+        for suf in ("", "-wal", "-shm"):
+            p = cls._tmp.name + suf
+            if os.path.exists(p):
+                os.remove(p)
+
+    def _url(self, path):
+        return f"http://127.0.0.1:{self._port}{path}"
+
+    def test_01_mood_roster_and_unified_soul(self):
+        self.assertEqual(server.VERSION, "3.0.1")
+        self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
+        self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
+        self.assertIn("Gracie", server.AGENT_PERSONA)
+        self.assertIn("Gracie", server.NSFW_PERSONA)
+        self.assertIn("Puerto Rican Spanish", server.AGENT_PERSONA)
+        self.assertIn("Puerto Rican Spanish", server.NSFW_PERSONA)
+        self.assertNotIn("NOT Gracie", server.NSFW_PERSONA)
+        self.assertIn("NEVER use 'mijo'", mood_engine.GRACIE_CORE)
+
+    def test_02_rolling_stream_scrubber_split_and_mid_reply(self):
+        sc = mood_engine.MoodStreamScrubber(enabled=True)
+        chunks = [
+            "Hello ", "[mo", "od:playful:2|first tag] ", "world! ",
+            "Checking [feel:fo", "cused:1|after tool call] ", "done. [link](https://example.com)"
+        ]
+        out, moods = "", []
+        for ch in chunks:
+            m, vis = sc.feed(ch)
+            if m:
+                moods.append(m)
+            out += vis
+        _, tail = sc.flush()
+        out += tail
+        self.assertEqual(moods, ["playful", "focused"])
+        self.assertNotIn("[mood:", out)
+        self.assertNotIn("[feel:", out)
+        self.assertIn("[link](https://example.com)", out)
+
+    def test_03_strip_tool_narration_and_global_tags(self):
+        raw = "*(Calls `get_vitals` to grab live USB storage space)*\n\n[mood:playful:2|checking] USB has 415 GiB free."
+        clean = mood_engine.strip_mood_tags(raw)
+        self.assertEqual(clean, "USB has 415 GiB free.")
+
+    def test_04_novelty_guard_detects_pet_names_and_italics(self):
+        guard = mood_engine.novelty_guard_prompt(["Hey mi amor, *Dale* let's check!", "All good, mi amor."])
+        self.assertIn("mi amor", guard)
+        self.assertIn("without asterisks/italics", guard)
+        self.assertEqual(mood_engine.novelty_guard_prompt(["Everything is running cool at 110°F."]), "")
+
+    def test_05_emotional_inertia_and_tool_damping(self):
+        cid = server.conversation_create("Inertia Test")["id"]
+        s1 = server.update_conv_mood(cid, "pissed", 3, "he was reckless")
+        self.assertEqual(s1["mood"], "pissed")
+        self.assertEqual(s1["level"], 3)
+        # Dry 'ok' shouldn't snap pissed 3/3 straight to content
+        s2 = server.update_conv_mood(cid, "content", 1, "dry ok")
+        self.assertEqual(s2["mood"], "pissed")
+        self.assertLess(s2["strength"], s1["strength"])
+        # Routine tool turns should NOT peg intensity at 100
+        cid2 = server.conversation_create("Tool Damp Test")["id"]
+        for _ in range(5):
+            st = server.update_conv_mood(cid2, "playful", 2, "checking vitals", tool_turn=True)
+        self.assertLessEqual(st["strength"], 58)
+
+    def test_06_fts5_sync_and_chat_delete_with_messages(self):
+        cid = server.conversation_create("Delete Me")["id"]
+        server.save_message("user", "First message for FTS5", conversation_id=cid)
+        server.save_message("assistant", "Reply for FTS5", conversation_id=cid)
+        res = server.conversation_delete(cid)
+        self.assertEqual(res["deleted"], cid)
+        self.assertEqual(res["messages_deleted"], 2)
+        with server.db() as c:
+            n_msg = c.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+            n_doc = c.execute("SELECT COUNT(*) FROM messages_fts_docsize").fetchone()[0]
+            self.assertEqual(n_msg, n_doc)
+
+    def test_07_etag_304_security_headers_and_sw(self):
+        with urllib.request.urlopen(self._url("/app.js?v=3.0.1"), timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            etag = r.headers.get("ETag")
+            self.assertTrue(etag)
+            self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
+            self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
+        req304 = urllib.request.Request(self._url("/app.js?v=3.0.1"), headers={"If-None-Match": etag})
+        try:
+            urllib.request.urlopen(req304, timeout=5)
+            self.fail("Expected HTTP 304")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 304)
+        with urllib.request.urlopen(self._url("/sw.js"), timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.headers.get("Service-Worker-Allowed"), "/")
+
+    def test_08_decode_penalties_configured(self):
+        opts = server.llm_options({"temperature": 0.7, "num_ctx": 4096, "num_predict": 512})
+        self.assertAlmostEqual(opts["repeat_penalty"], 1.12)
+        self.assertAlmostEqual(opts["min_p"], 0.06)
+
+
+
+
+class TestGracieV280(unittest.TestCase):
+    def test_09_voice_tts_clean_and_spanish_routing(self):
+        import voice_tts
+        cleaned = voice_tts.clean_for_speech("[mood:flirty:2|test] **Hey** check [link](https://x.com) ```code``` 😊")
+        self.assertEqual(cleaned, "Hey check link code snippet omitted.")
+        self.assertEqual(voice_tts.choose_voice_lang("All systems normal.", mood="content", level=1), "en")
+        self.assertEqual(voice_tts.choose_voice_lang("Anything here", mood="pissed", level=3), "es")
+        self.assertEqual(voice_tts.choose_voice_lang("¡Mira, estoy harta porque siempre haces esto!", mood="annoyed", level=2), "es")
+
+    def test_10_shift_brief_and_watchdog_routines_registered(self):
+        self.assertIn("shift_brief", server.ROUTINE_KINDS)
+        self.assertIn("app_watchdog", server.ROUTINE_KINDS)
+        self.assertIn("shift_brief", server.ROUTINE_RUNNERS)
+        self.assertIn("app_watchdog", server.ROUTINE_RUNNERS)
+
+    def test_11_tts_wav_range_206_headers(self):
+        import voice_tts
+        os.makedirs(voice_tts.CACHE_DIR, exist_ok=True)
+        cid = "0123456789abcdef"
+        wp = os.path.join(voice_tts.CACHE_DIR, cid + ".wav")
+        with open(wp, "wb") as f:
+            f.write(b"RIFF" + b"\x00" * 100)
+        try:
+            srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/tts/{cid}.wav", headers={"Range": "bytes=0-15"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertEqual(r.status, 206)
+                self.assertEqual(r.headers.get("Content-Type"), "audio/wav")
+                self.assertEqual(r.headers.get("Accept-Ranges"), "bytes")
+                self.assertEqual(len(r.read()), 16)
+            srv.shutdown()
+            srv.server_close()
+        finally:
+            if os.path.exists(wp):
+                os.remove(wp)
+
+    def test_12_index_html_cache_bust_matches_version(self):
+        with open(os.path.join(ROOT, "static", "index.html")) as f:
+            html = f.read()
+        self.assertIn(f"/app.js?v={server.VERSION}", html)
+        self.assertIn(f"/app.css?v={server.VERSION}", html)
+
+    def test_13_pissed_stepdown_and_spanish_italics(self):
+        import mood_engine as me
+        cur = {"mood": "pissed", "strength": 86, "level": 3, "reason": "Alexa joke"}
+        s1 = me.compute_next_mood(cur, "playful", 2, "Apology 1")
+        self.assertEqual(s1["mood"], "pissed")
+        self.assertEqual(s1["strength"], 68)
+        s2 = me.compute_next_mood(s1, "playful", 2, "Kiss & apology 2")
+        self.assertEqual(s2["mood"], "annoyed")
+        self.assertEqual(s2["strength"], 50)
+        cleaned = me.strip_mood_tags("Calm down *papi*, *Me encanta* when you apologize.")
+        self.assertEqual(cleaned, "Calm down papi, Me encanta when you apologize.")
+
+    def test_14_db_closing_and_modular_imports(self):
+        import sqlite3 as _sq
+        import db_layer
+        import pi_metrics
+        with server.db() as c:
+            self.assertEqual(c.execute("SELECT 1").fetchone()[0], 1)
+        with self.assertRaises(_sq.ProgrammingError):
+            c.execute("SELECT 1")
+        self.assertEqual(pi_metrics.c_to_f(0), 32.0)
+        self.assertEqual(pi_metrics.fmt_uptime(3661), "1h 1m")
+        self.assertTrue(hasattr(db_layer, "open_db"))
+
+    def test_15_pi_metrics_contracts_and_vitals(self):
+        import pi_metrics
+        lan, ts = pi_metrics.ips()
+        self.assertTrue(lan is None or isinstance(lan, str))
+        self.assertTrue(ts is None or isinstance(ts, str))
+        self.assertIsNone(pi_metrics.c_to_f(None))
+        d = pi_metrics.disk("/")
+        for k in ("total", "used", "avail", "percent", "total_gib", "used_gib", "avail_gib", "mounted"):
+            self.assertIn(k, d)
+        v = server.get_pi_vitals()
+        self.assertIn("cpu_percent", v)
+        self.assertIn("ram", v)
+        self.assertIn("percent", v["ram"])
+
+    def test_16_abilities_usb_jail_and_python_sandbox(self):
+        import abilities
+        with tempfile.TemporaryDirectory() as td:
+            w = abilities.usb_write_file("notes/test.md", "# Hello\n", root=td)
+            self.assertEqual(w["path"], "notes/test.md")
+            abilities.usb_write_file("notes/test.md", "World", append=True, root=td)
+            r = abilities.usb_read_file("notes/test.md", root=td)
+            self.assertEqual(r["content"], "# Hello\nWorld")
+            with self.assertRaises(ValueError):
+                abilities.usb_read_file("../etc/passwd", root=td)
+        py_res = abilities.run_python_sandbox("print(6 * 7)")
+        self.assertEqual(py_res["returncode"], 0)
+        self.assertEqual(py_res["stdout"].strip(), "42")
+
+    def test_17_abilities_google_fallback_and_cli_browse_ssrf(self):
+        import abilities
+        fb = abilities.google_ai_search("test query", {}, ddg_fallback_fn=lambda q, n: [{"title": "DDG", "url": "https://example.com"}])
+        self.assertEqual(fb["engine"], "duckduckgo_fallback")
+        self.assertEqual(fb["results"][0]["title"], "DDG")
+        with self.assertRaises(ValueError):
+            abilities.cli_browse("http://127.0.0.1:8888/api/health")
+
+    def test_18_abilities_reminders_lists_and_audit_log(self):
+        import abilities
+        abilities.init_abilities_db(server.db)
+        add_r = abilities.manage_reminders(server.db, "add", "Check Hot Wheels aisle", "2026-12-26 09:00")
+        self.assertTrue(add_r["added"])
+        lst_r = abilities.manage_reminders(server.db, "list")
+        self.assertTrue(any(x["title"] == "Check Hot Wheels aisle" for x in lst_r["reminders"]))
+        abilities.manage_lists(server.db, "add", "groceries", "Plantains")
+        lst_g = abilities.manage_lists(server.db, "list", "groceries")
+        self.assertTrue(any(x["item"] == "Plantains" for x in lst_g["items"]))
+        abilities.log_audit(server.db, "run_python", True, "unit test")
+        aud = abilities.get_recent_audit(server.db, 5)
+        self.assertTrue(any(x["tool_name"] == "run_python" for x in aud))
+
+    def test_19_abilities_http_endpoints_and_shortcut(self):
+        import json as _j, shutil, threading, urllib.request
+        from http.server import ThreadingHTTPServer
+        td = tempfile.mkdtemp()
+        old_db = server.DB_PATH
+        server.DB_PATH = os.path.join(td, "t19.db")
+        server.init_db()
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            for ep in ("/api/abilities", "/api/reminders", "/api/lists"):
+                with urllib.request.urlopen(base + ep, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    d = _j.loads(resp.read().decode())
+                    self.assertIsInstance(d, dict)
+            req = urllib.request.Request(
+                base + "/api/shortcut",
+                data=_j.dumps({"ability": "run_python", "args": {"code": "print('shortcut-ok')"}}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                out = _j.loads(resp.read().decode())
+                self.assertEqual(out["stdout"].strip(), "shortcut-ok")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            server.DB_PATH = old_db
+            shutil.rmtree(td, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
