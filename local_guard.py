@@ -240,8 +240,10 @@ def prune_tools_for_local(user_text, tools, max_tools=4):
 
 _LOFT_ROLEPLAY_RE = re.compile(
     r"(?i)\b(?:just (?:bought|crafted|built|made|placed|mounted|brewed|switched|cycled)|"
-    r"fired up the soldering|put together a|mounted (?:it|the .*) on the wall|"
-    r"cycled the loft lighting|switched the (?:loft )?lights|spent \d+ sparks|dropped \d+ sparks)\b"
+    r"officially (?:built|crafted|bought|mounted|placed)|"
+    r"fired up the soldering|soldering iron is hot|put together a|mounted on the wall|"
+    r"cycled the loft lighting|switched the (?:loft )?lights|spent \d+ sparks|dropped \d+ sparks|"
+    r"is (?:now )?(?:built|crafted|mounted|placed) (?:on|in|at) (?:the|my) (?:wall|desk|loft|apartment|couch|balcony))\b"
 )
 
 def detect_loft_roleplay(reply_text, tools_used):
