@@ -3637,8 +3637,7 @@ def _with_images(messages):
 def turbo_round(messages, settings, use_tools=True, num_predict=None, tools=None):
     """Same event protocol as agent_round, but via the cloud API (OpenAI-compatible SSE + native tools)."""
     payload = {"model": settings["turbo_model"], "messages": _to_openai_messages(_with_images(messages)), "stream": True,
-               "temperature": float(settings.get("temperature", 0.6)), "presence_penalty": 0.3,
-               "max_tokens": max(1024, int(num_predict or 0))}
+               "temperature": float(settings.get("temperature", 0.6)), "max_tokens": max(1024, int(num_predict or 0))}
     _gemini_tune(payload, settings)
     if use_tools:
         payload["tools"] = turbo_tools(tools or AGENT_TOOLS)
