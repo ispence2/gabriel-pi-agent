@@ -158,7 +158,7 @@ def call_autonomy_llm(prompt, settings, api_key="", ollama_url="http://127.0.0.1
     model = (s.get("turbo_model") or "gemini-flash-lite-latest").strip()
 
     # Path A: Custom OpenAI-compatible endpoint (rented GPU: vLLM, RunPod, Vast.ai, OpenRouter, Together, Groq, etc.)
-    if base_url and "generativelanguage.googleapis.com" not in base_url and key:
+    if base_url and "generativelanguage.googleapis.com" not in base_url and (key or s.get("turbo_preset") == "custom"):
         ep = base_url if base_url.endswith("/chat/completions") else (base_url + "/chat/completions")
         payload = {
             "model": model,
@@ -170,7 +170,7 @@ def call_autonomy_llm(prompt, settings, api_key="", ollama_url="http://127.0.0.1
             req = urllib.request.Request(
                 ep,
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+                headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=25) as resp:

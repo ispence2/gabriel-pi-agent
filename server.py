@@ -3275,7 +3275,7 @@ def set_turbo_key(value):
 
 
 def turbo_ready(settings):
-    return bool(settings.get("turbo_enabled") and settings.get("turbo_base_url") and settings.get("turbo_model") and turbo_key())
+    return bool(settings.get("turbo_enabled") and settings.get("turbo_base_url") and settings.get("turbo_model") and (turbo_key() or settings.get("turbo_preset") == "custom"))
 
 
 def _scrub(text, key=None):
@@ -3342,7 +3342,7 @@ def _turbo_request(settings, payload, stream):
     if not key:
         raise TurboError("no API key saved")
     url = settings["turbo_base_url"].rstrip("/") + "/chat/completions"
-    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key, "User-Agent": "Gracie/" + VERSION,
+    headers = {"Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {}), "User-Agent": "Gracie/" + VERSION,
                "Accept": "text/event-stream" if stream else "application/json"}
     if "openrouter.ai" in url:
         headers.update({"HTTP-Referer": "https://github.com/ispence2/gracie-pi-agent", "X-Title": "Gracie"})
@@ -5301,7 +5301,7 @@ def parse_schedule_image(image_bytes, mime_type, settings=None):
             }
             headers = {
                 "Content-Type": "application/json",
-                "Authorization": "Bearer " + key,
+                **({"Authorization": "Bearer " + key} if key else {}),
                 "User-Agent": "Gracie/" + VERSION,
             }
 
