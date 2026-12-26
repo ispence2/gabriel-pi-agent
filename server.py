@@ -51,8 +51,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "5.7.0"
-LATEST_UPDATE = "v5.7.0 — Spark Hustle & Dream-Goal Engine live! Earn Sparks by crafting, exploring, journaling & PDT scans"
+VERSION = "5.7.1"
+LATEST_UPDATE = "v5.7.1 — Spark Hustle & Dream-Goal Engine live! Earn Sparks by crafting, exploring, journaling & PDT scans"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):

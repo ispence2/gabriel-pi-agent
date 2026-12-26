@@ -214,9 +214,14 @@ def get_world_snapshot(db_fn, mood="content", current_activity="Chilling", lates
         items = [dict(r) for r in c.execute("SELECT * FROM world_items ORDER BY id DESC LIMIT 36").fetchall()]
         log = [dict(r) for r in c.execute("SELECT * FROM world_log ORDER BY id DESC LIMIT 18").fetchall()]
     now = datetime.now()
+    owned_names = {it["name"] for it in items}
+    spk = int(st.get("sparks") or 0)
+    dg = next(((k, v) for k, v in LOFT_CATALOG.items() if v["name"] not in owned_names and v["price"] > spk), None)
+    dream_goal = ({"key": dg[0], "name": dg[1]["name"], "icon": dg[1]["icon"], "price": dg[1]["price"], "current": spk, "pct": min(100, int(round(spk * 100 / max(1, dg[1]["price"]))))} if dg else None)
     return {
         "ok": True,
         "state": st,
+        "dream_goal": dream_goal,
         "rooms": ROOMS,
         "items": items,
         "catalog": LOFT_CATALOG,
@@ -571,12 +576,19 @@ def interact(db_fn, action, payload=None, actor="isaac"):
     return get_world_snapshot(db_fn), 200
 
 
-def award_sparks(db_fn, amount, reason="task"):
-    """Award Loft Sparks to Gracie for real creative/helpful tasks (crafting, exploring, journaling, PDT scans)."""
+def award_sparks(db_fn, amount, reason="task", cooldown_sec=600):
+    """Award Loft Sparks to Gracie for real creative/helpful tasks with gentle anti-spam cooldown."""
     try:
         amt = max(1, min(50, int(amount)))
         init_world_db(db_fn)
         with db_fn() as c:
+            if cooldown_sec > 0:
+                recent = c.execute(
+                    "SELECT 1 FROM world_log WHERE action='earn_sparks' AND detail LIKE ? AND created_at >= datetime('now','localtime', ?) LIMIT 1",
+                    (f"%({reason[:24]}%", f"-{int(cooldown_sec)} seconds"),
+                ).fetchone()
+                if recent:
+                    return int(c.execute("SELECT sparks FROM world_state WHERE id=1").fetchone()[0])
             c.execute("UPDATE world_state SET sparks = sparks + ?, updated_at=datetime('now','localtime') WHERE id=1", (amt,))
             new_spk = c.execute("SELECT sparks FROM world_state WHERE id=1").fetchone()[0]
             _log(c, "gracie", "earn_sparks", f"Earned +{amt} Sparks ({reason}) -> ⚡{new_spk}")

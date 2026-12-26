@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "5.7.0";
+  var APP_VERSION = "5.7.1";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -651,7 +651,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v5.7.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v5.7.1: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3214,8 +3214,8 @@
     }
   });
 
-  // ---------- v5.7.0: Gracie's Read-Only Soul & Journal Tab
-  // ---------- v5.7.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
+  // ---------- v5.7.1: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v5.7.1: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
   var _wSprites = {};
   function getWorldSprite(key) {
     if (!key) return null;
@@ -3283,7 +3283,7 @@
         bar("⚡ Energy", st.energy, "#a78bfa") +
         bar("✨ Vibe", st.vibe, "#f59e0b") +
         bar("🔍 Curiosity", st.curiosity, "#38bdf8") +
-        bar("☕ Cafecito", st.cafecito, "#f472b6");
+        bar("☕ Cafecito", st.cafecito, "#f472b6") +(_wData.dream_goal ? ('<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)"><div class="row" style="font-size:12px;margin-bottom:4px"><span>🎯 Saving for: <strong>' + esc(_wData.dream_goal.icon) + ' ' + esc(_wData.dream_goal.name) + '</strong></span><span class="muted">⚡ ' + esc(_wData.dream_goal.current) + '/' + esc(_wData.dream_goal.price) + '</span></div><div style="height:6px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden"><div style="height:100%;width:' + esc(_wData.dream_goal.pct) + '%;background:linear-gradient(90deg,#8b5cf6,#f59e0b);border-radius:999px;transition:width .4s"></div></div></div>') : "");
     }
 
     var ib = $("#worldItemsBox");
@@ -3392,7 +3392,7 @@
     }
 
     // Live LED Update Marquee Wall Board (Gracie's #507 request!)
-    var updTxt = String((_wData && _wData.latest_update) || "v5.7.0 — Gracie's Living Apartment");
+    var updTxt = String((_wData && _wData.latest_update) || "v5.7.1 — Gracie's Living Apartment");
     ctx.fillStyle = "rgba(8,6,18,0.92)";
     ctx.strokeStyle = "rgba(139,92,246,0.55)";
     ctx.lineWidth = 1.2;

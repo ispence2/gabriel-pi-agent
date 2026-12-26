@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "5.7.0")
+        self.assertEqual(server.VERSION, "5.7.1")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "5.7.0")
+        self.assertEqual(res["ui_version"], "5.7.1")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -769,13 +769,13 @@ class TestGracieV280(unittest.TestCase):
         raw = (
             "[mood:excited:2|new update dropped]\n"
             "[inspect_my_github: live repository overview loaded successfully]\n\n"
-            "Ay, dios mio, v5.7.0 is live!\n"
+            "Ay, dios mio, v5.7.1 is live!\n"
             "[that reply used live tools (inspect_my_github); its live values are now stale]"
         )
         cleaned = mood_engine.strip_mood_tags(raw)
         self.assertNotIn("inspect_my_github", cleaned)
         self.assertNotIn("that reply used live tools", cleaned)
-        self.assertIn("v5.7.0 is live!", cleaned)
+        self.assertIn("v5.7.1 is live!", cleaned)
 
 
     def test_v470_soul_blueprint_and_resend_dedup(self):
@@ -1033,8 +1033,8 @@ class TestGracieV280(unittest.TestCase):
             ctx = world_sim.build_world_context(_db)
             self.assertIn("Affordable catalog picks", ctx)
             self.assertIn("dembow_box", ctx)
-            snap = world_sim.get_world_snapshot(_db, latest_update="v5.7.0 — Test Marquee")
-            self.assertEqual(snap["latest_update"], "v5.7.0 — Test Marquee")
+            snap = world_sim.get_world_snapshot(_db, latest_update="v5.7.1 — Test Marquee")
+            self.assertEqual(snap["latest_update"], "v5.7.1 — Test Marquee")
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "server.py")) as f:
             self.assertIn('path.startswith("/sprites/")', f.read())
