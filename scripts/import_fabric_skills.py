@@ -11,7 +11,7 @@ Usage: python3 import_fabric_skills.py [--offline] [--db PATH]
 """
 import hashlib, json, os, sqlite3, sys, time, urllib.request
 
-DB = os.environ.get("GABRIEL_DB", os.path.expanduser("~/homelab/gracie/gracie.db"))
+DB = os.environ.get("GRACIE_DB", os.path.expanduser("~/homelab/gracie/gracie.db"))
 RAW = "https://raw.githubusercontent.com/danielmiessler/Fabric/main/data/patterns/%s/system.md"
 REF_DIR = os.path.expanduser("~/homelab/data/fabric-patterns")
 NOTE = "\nAdapted from danielmiessler/Fabric (%s), MIT License."

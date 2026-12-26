@@ -15,7 +15,7 @@ DRIVE_SRC="${DRIVE_SRC:-gdrive:}"                                  # whole Drive
 DRIVE_DEST="${DRIVE_DEST:-/mnt/usbdata/files/GoogleDrive}"
 DRIVE_EXPORT_FORMATS="${DRIVE_EXPORT_FORMATS:-docx,csv,pdf}"       # Docs->.docx, Sheets->.csv, Slides/Drawings->.pdf (all indexable)
 DRIVE_MAX_SIZE="${DRIVE_MAX_SIZE:-50M}"                            # skip huge videos/archives; docs, PDFs, notes sync
-GABRIEL="${GABRIEL_URL:-http://127.0.0.1:8888}"
+GABRIEL="${GRACIE_URL:-http://127.0.0.1:8888}"
 DRY=""
 [ "${1:-}" = "--dry-run" ] && DRY="--dry-run"
 log(){ echo "[$(date '+%F %T')] $*"; }

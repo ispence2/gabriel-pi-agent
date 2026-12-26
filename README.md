@@ -51,7 +51,7 @@ sudo apt update && sudo apt install -y git curl lynx python3-bs4 ffmpeg
 ### 2. Clone & Configure
 ```bash
 mkdir -p ~/homelab
-git clone https://github.com/ispence2/gabriel-pi-agent.git ~/homelab/gracie
+git clone https://github.com/ispence2/gracie-pi-agent.git ~/homelab/gracie
 cd ~/homelab/gracie
 cp .env.example .env
 nano .env   # set GRACIE_OWNER, GRACIE_DEVICE_NAME, GRACIE_USB_DIR, GRACIE_TS_BASE
