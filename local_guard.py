@@ -210,6 +210,7 @@ _TOOL_HINTS = {
     "run_python": ("calculate", "python", "script", "math", "convert", "compute"),
     "net_diag": ("ping", "network", "dns", "tailscale", "wifi", "ip address"),
     "system_updates": ("update", "upgrade", "apt", "packages", "patches"),
+    "inspect_my_ui": ("ui", "interface", "colors", "theme", "oled", "violet", "amber", "how do you look"),
     "get_vitals": ("pi", "cpu", "ram", "temp", "temperature", "disk", "uptime", "vitals"),
     "memory_save": ("remember", "save this", "don't forget"),
     "search_past_chats": ("earlier", "yesterday", "last week", "we talked about", "past chat"),

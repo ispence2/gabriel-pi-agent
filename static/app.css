@@ -2068,3 +2068,84 @@ body[data-mood-level="3"] .composer-wrap{box-shadow:inset 0 1px 0 var(--accent-l
 
 /* v4.2.4: prevent iOS Chrome scroll-anchoring from jumping up mid-stream */
 #chatScroll,#messages{overflow-anchor:none}
+
+
+/* ======================= v4.3.0: Gracie's Official OLED Black + Electric Violet + Warm Amber Spec ======================= */
+:root{
+  --bg:#000000;
+  --bg2:#0a0a0c;
+  --surface:rgba(14,14,19,.82);
+  --surface2:rgba(22,22,30,.88);
+  --surface3:rgba(32,32,44,.92);
+  --violet:#8b5cf6;
+  --violet2:#9333ea;
+  --amber:#f59e0b;
+  --amber-soft:rgba(245,158,11,.15);
+  --amber-line:rgba(245,158,11,.42);
+  --amber-glow:0 0 18px rgba(245,158,11,.34);
+  --glass-border:rgba(139,92,246,.18);
+}
+html,body,#app{
+  background:#000000!important;
+}
+:root,body[data-mood="content"],body.mode-nsfw[data-mood="content"]{
+  --accent:#8b5cf6;
+  --accent2:#9333ea;
+  --accent-soft:rgba(139,92,246,.16);
+  --accent-line:rgba(139,92,246,.36);
+  --gold:#8b5cf6;
+  --gold2:#9333ea;
+  --gold-soft:rgba(139,92,246,.16);
+  --gold-line:rgba(139,92,246,.36);
+}
+.topbar,.composer,.card,.drawer,.sheet,.code pre{
+  background:rgba(10,10,14,.78)!important;
+  -webkit-backdrop-filter:saturate(170%) blur(16px)!important;
+  backdrop-filter:saturate(170%) blur(16px)!important;
+  border-color:var(--glass-border)!important;
+  transition:background .28s cubic-bezier(.22,1,.36,1),border-color .28s cubic-bezier(.22,1,.36,1),box-shadow .28s cubic-bezier(.22,1,.36,1);
+}
+.msg.assistant .bubble{
+  background:rgba(12,12,16,.88)!important;
+  border:1px solid rgba(139,92,246,.16)!important;
+  box-shadow:0 8px 28px rgba(0,0,0,.45);
+  transition:border-color .28s ease,box-shadow .28s ease;
+}
+.msg.user .bubble{
+  background:linear-gradient(135deg,#8b5cf6,#9333ea)!important;
+  color:#ffffff!important;
+  box-shadow:0 6px 22px rgba(139,92,246,.28);
+}
+/* Warm amber glow for active pulses, tool calls, streaming, and live status */
+.pill,.mind-pill{
+  color:#fde68a!important;
+  background:var(--amber-soft)!important;
+  border:1px solid var(--amber-line)!important;
+  box-shadow:var(--amber-glow);
+}
+.typing i{
+  background:var(--amber)!important;
+  box-shadow:0 0 8px rgba(245,158,11,.6);
+}
+.dot.live{
+  background:var(--amber)!important;
+  box-shadow:0 0 0 0 rgba(245,158,11,.55)!important;
+  animation:amberPulse 2.2s ease-in-out infinite!important;
+}
+@keyframes amberPulse{
+  0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,.55)}
+  50%{box-shadow:0 0 0 6px rgba(245,158,11,0)}
+}
+.msg.streaming .bubble{
+  border-color:var(--amber-line)!important;
+  box-shadow:0 0 22px rgba(245,158,11,.14)!important;
+}
+.send,.btn.gold{
+  background:linear-gradient(135deg,#8b5cf6,#9333ea)!important;
+  color:#ffffff!important;
+  box-shadow:0 4px 16px rgba(139,92,246,.32);
+}
+.send.stop{
+  background:linear-gradient(135deg,#f59e0b,#d97706)!important;
+  box-shadow:var(--amber-glow)!important;
+}

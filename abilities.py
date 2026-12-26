@@ -42,6 +42,7 @@ ABILITY_TIERS = {
     "adguard_control": "write",
     "system_updates": "write",
     "jellyfin_power": "write",
+    "inspect_my_ui": "read",
 }
 
 
@@ -157,6 +158,12 @@ ABILITY_SCHEMAS = [
         "Check for pending Raspberry Pi OS apt package updates or run a safe non-interactive sudo upgrade (preserves configs, cleans cache, reports if reboot is needed).",
         {"action": {"type": "string", "enum": ["check", "upgrade"], "description": "check (default) or upgrade"}},
         ["action"],
+    ),
+    _fn(
+        "inspect_my_ui",
+        "Inspect Gracie's own live web UI (OLED black theme, violet/amber palette tokens, glassmorphism, active components, and version) so she can verify how her interface looks.",
+        {},
+        [],
     ),
     _fn(
         "jellyfin_power",
@@ -616,6 +623,36 @@ def send_ntfy(settings, title, message):
         return False
 
 
+
+
+def inspect_my_ui(static_dir=None, settings=None):
+    """v4.3.0: Zero-RAM live UI self-inspection so Gracie can verify her own palette, layout, and version."""
+    base = static_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+    css_path = os.path.join(base, "app.css")
+    html_path = os.path.join(base, "index.html")
+    css = open(css_path, "r", encoding="utf-8", errors="ignore").read() if os.path.exists(css_path) else ""
+    html = open(html_path, "r", encoding="utf-8", errors="ignore").read() if os.path.exists(html_path) else ""
+    ver_m = re.search(r'app\.js\?v=([0-9.]+)', html)
+    theme_m = re.search(r'name="theme-color"\s+content="([^"]+)"', html)
+    tokens = {}
+    for k in ("--bg", "--bg2", "--violet", "--violet2", "--amber", "--accent", "--accent2"):
+        m = re.findall(rf'{re.escape(k)}\s*:\s*([^;}}]+)', css)
+        if m:
+            tokens[k] = m[-1].strip()
+    return {
+        "ok": True,
+        "ui_version": ver_m.group(1) if ver_m else "unknown",
+        "theme_color": theme_m.group(1) if theme_m else "",
+        "oled_black_active": tokens.get("--bg", "").lower() in ("#000", "#000000"),
+        "glassmorphism_active": "backdrop-filter" in css,
+        "palette_tokens": tokens,
+        "has_mind_card": 'id="mindCard"' in html,
+        "has_voice_mic": 'id="micBtn"' in html,
+        "theme_mode": (settings or {}).get("theme_mode", "auto"),
+        "pinned_mood": (settings or {}).get("theme_mood", "content"),
+    }
+
+
 def abilities_status(db_fn, settings, google_key_set=False):
     s = settings or {}
     return {
@@ -668,6 +705,8 @@ def dispatch_ability(name, args, settings, db_fn):
             res = adguard_control(settings, a.get("action", "status"))
         elif name == "system_updates":
             res = system_updates(a.get("action", "check"))
+        elif name == "inspect_my_ui":
+            res = inspect_my_ui(settings=settings)
         elif name == "jellyfin_power":
             res = jellyfin_power(a.get("action", "status"))
         else:

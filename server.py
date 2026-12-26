@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.2.7"
+VERSION = "4.3.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6259,6 +6259,8 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 if not p.startswith("/api/"):
                     return self._static(p)
+                if p == "/api/ui-inspect":
+                    return self._json(abilities.inspect_my_ui(static_dir=STATIC, settings=get_settings()))
                 if p == "/api/mind":
                     return self._json(memory_mind.mind_summary(db))
                 if p == "/api/autonomy":

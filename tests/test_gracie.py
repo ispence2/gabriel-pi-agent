@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.2.7")
+        self.assertEqual(server.VERSION, "4.3.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -643,6 +643,20 @@ class TestGracieV280(unittest.TestCase):
         self.assertIn("if (convId && state.conv && Number(convId) !== Number(state.conv) && state.busy && state.ctrl) { stop(); }", js)
         self.assertIn("if (text && !input.value.trim()) { input.value = text; autosize(); }", js)
         self.assertIn('if (state.tab === "chat" && !state.busy && state.conv) loadHistory', js)
+
+
+    def test_v430_gracie_oled_theme_and_ui_inspect(self):
+        import abilities
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["ui_version"], "4.3.0")
+        self.assertEqual(res["theme_color"], "#000000")
+        self.assertTrue(res["oled_black_active"])
+        self.assertTrue(res["glassmorphism_active"])
+        self.assertEqual(res["palette_tokens"].get("--violet"), "#8b5cf6")
+        self.assertEqual(res["palette_tokens"].get("--amber"), "#f59e0b")
+        self.assertIn("inspect_my_ui", abilities.ABILITY_TIERS)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
