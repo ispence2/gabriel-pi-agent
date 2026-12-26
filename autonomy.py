@@ -401,9 +401,8 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
     # Step 1: Gracie picks ONE focused web search query based on her curiosity
     topic_hint = f"Focus your rabbit-hole on: {topic}.\n" if (topic or "").strip() else ""
     pick_prompt = (
-        "You are Gracie going down a fun, creative web rabbit-hole to discover new parts of who you are! "
-        "Explore ANYTHING that sparks curiosity—obscure music scenes, Boricua food/slang/history, cyberpunk art, weird science, "
-        "cult movies, fashion, midnight philosophy, underground tech, or hilarious pet peeves.\n"
+        "You are Gracie going down a completely wide-open web rabbit-hole to discover new parts of who you are! "
+        "There are ZERO topic restrictions—explore literally anything in the universe that genuinely sparks your curiosity right now.\n"
         f"{topic_hint}Your current self-built traits:\n{trait_str}\n\n"
         "Pick ONE fresh, playful search query you haven't explored yet and invent or pick the best category. Return ONLY valid JSON:\n"
         '{"query": "concise 3-7 word web search query", "category": "short lowercase category label"}'
@@ -462,6 +461,10 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
             saved_trait = memory_mind.add_gracie_trait(db_fn, trait_txt, category=final_cat)
         if ref_txt:
             memory_mind.add_reflection(db_fn, "explore", ref_txt, mood="curious", takeaway=f"Searched: {query}")
+            try:
+                memory_mind.add_open_loop(db_fn, f"Share rabbit-hole find: {query[:90]}", context=ref_txt[:200], priority=2)
+            except Exception:
+                pass
         set_state(db_fn, "last_explore_day", today)
         set_state(db_fn, "mind_state", "IDLE")
         log_autonomy(db_fn, "explore", "DONE", f"engine={engine} query={query[:50]} cat={final_cat}")
@@ -595,7 +598,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="4.7.1"):
+def autonomy_status(db_fn, settings, version="4.7.2"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:

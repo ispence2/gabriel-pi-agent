@@ -422,3 +422,16 @@ def remove_gracie_trait(db_fn, trait_id):
     with db_fn() as c:
         cur = c.execute("DELETE FROM gracie_traits WHERE id=?", (int(trait_id),))
         return {"ok": cur.rowcount > 0, "deleted_id": int(trait_id)}
+
+
+def update_gracie_trait(db_fn, trait_id, trait, category=None):
+    t = ("" if trait is None else str(trait)).strip()[:240]
+    if not t:
+        raise ValueError("trait is required")
+    with db_fn() as c:
+        row = c.execute("SELECT * FROM gracie_traits WHERE id=?", (int(trait_id),)).fetchone()
+        if not row:
+            raise KeyError("trait not found")
+        cat = row["category"] if not category else str(category).strip().lower()[:32]
+        c.execute("UPDATE gracie_traits SET trait=?, category=? WHERE id=?", (t, cat, int(trait_id)))
+        return dict(c.execute("SELECT * FROM gracie_traits WHERE id=?", (int(trait_id),)).fetchone())
