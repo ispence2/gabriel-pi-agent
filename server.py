@@ -3044,7 +3044,7 @@ def respond(text, conversation_id=None, attachments=None):
                 calls, round_text = [], ""
                 if engine == "turbo":
                     try:
-                        force_ft = (rounds == 0 and use_tools and local_guard.wants_forced_loft_tool(message))
+                        force_ft = (rounds == 0 and use_tools and local_guard.wants_forced_loft_tool(text))
                         for kind, val in turbo_round(msgs, settings, use_tools, tools=turn_tools, force_tool=force_ft):
                             if kind == "delta":
                                 if not answer and not round_text and not mood_filter._emitted_any_text:
