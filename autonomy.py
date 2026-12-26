@@ -8,6 +8,7 @@ Implements:
 5. Gemini Turbo first with automatic on-demand 5m Ollama fallback.
 """
 import json
+import re
 import os
 import threading
 import time
@@ -523,7 +524,8 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
     )
     try:
         raw, engine = call_autonomy_llm(prompt, settings, api_key=api_key, ollama_url=ollama_url, json_mode=True)
-        d = json.loads(raw)
+        m_js = re.search(r"\{.*\}", raw or "", re.S)
+        d = json.loads(m_js.group(0) if m_js else raw)
         if not isinstance(d, dict):
             raise ValueError("non-dict free_time json")
     except Exception as e:
