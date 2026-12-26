@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.2.2")
+        self.assertEqual(server.VERSION, "4.2.3")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -588,6 +588,35 @@ class TestGracieV280(unittest.TestCase):
         au = open(os.path.join(root, "autonomy.py")).read()
         self.assertIn("if ok_pro and due_loops", au)
         self.assertNotIn("open_loop: {lp['topic']}\" , force=True", au); self.assertIn("force=False", au)
+
+
+    def test_v423_vesta_qa_hardening(self):
+        import tempfile, sqlite3, memory_mind, autonomy, server
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "q.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            with _db() as c:
+                c.execute("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))")
+            autonomy.init_autonomy_db(_db)
+            memory_mind.add_episodic_memory(_db, "Code 12345 test memory", importance=3)
+            # Non-string query must not crash with AttributeError
+            hits = memory_mind.recall_relevant_memories(_db, 12345, limit=3)
+            self.assertEqual(len(hits), 1)
+            # autonomy_status reflects passed server.VERSION
+            st = autonomy.autonomy_status(_db, {}, version=server.VERSION)
+            self.assertEqual(st["version"], server.VERSION)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        srv = open(os.path.join(root, "server.py")).read()
+        self.assertIn('if act not in ("heartbeat", "dream", "proactive", "checkin"):', srv)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

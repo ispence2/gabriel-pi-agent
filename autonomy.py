@@ -497,7 +497,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings):
+def autonomy_status(db_fn, settings, version="4.2.3"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:
@@ -505,7 +505,7 @@ def autonomy_status(db_fn, settings):
         diaries = [dict(r) for r in c.execute("SELECT id, day, summary, mood, created_at FROM diary_entries ORDER BY id DESC LIMIT 7").fetchall()]
     mind = memory_mind.mind_summary(db_fn)
     return {
-        "version": "4.2.0",
+        "version": version,
         "config": cfg,
         "quiet_now": is_quiet_hours(None, cfg["quiet_start"], cfg["quiet_end"]),
         "mind_state": st.get("mind_state") or "IDLE",

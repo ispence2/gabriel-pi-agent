@@ -144,7 +144,7 @@ def add_episodic_memory(db_fn, content, importance=3, emotion_tag=None, event_da
 
 def recall_relevant_memories(db_fn, query, limit=6, api_key="", bump_recall=True):
     """Hybrid semantic + keyword + importance + recency recall (works 100% offline too)."""
-    q = (query or "").strip()
+    q = ("" if query is None else str(query)).strip()
     with db_fn() as c:
         rows = [dict(r) for r in c.execute("SELECT * FROM memories ORDER BY id DESC LIMIT 300").fetchall()]
     if not rows:

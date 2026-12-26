@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.2.2"
+VERSION = "4.2.3"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6262,7 +6262,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/mind":
                     return self._json(memory_mind.mind_summary(db))
                 if p == "/api/autonomy":
-                    return self._json(autonomy.autonomy_status(db, get_settings()))
+                    return self._json(autonomy.autonomy_status(db, get_settings(), version=VERSION))
                 if p == "/api/abilities":
                     return self._json(abilities.abilities_status(db, get_settings(), google_key_set=bool(turbo_key())))
                 if p == "/api/reminders":
@@ -6516,11 +6516,13 @@ class Handler(BaseHTTPRequestHandler):
                         lim = max(1, min(50, int(b.get("limit") or 8)))
                     except (TypeError, ValueError):
                         return self._json({"error": "limit must be an integer 1..50"}, 400)
-                    res = memory_mind.recall_relevant_memories(db, b.get("query", ""), limit=lim, api_key=gkey, bump_recall=False)
+                    res = memory_mind.recall_relevant_memories(db, "" if b.get("query") is None else str(b.get("query")), limit=lim, api_key=gkey, bump_recall=False)
                     return self._json({"ok": True, "memories": res})
                 if p == "/api/autonomy/pulse":
                     b = self._body()
-                    act = (b.get("action") or "heartbeat").lower()
+                    act = ("" if b.get("action") is None else str(b.get("action"))).strip().lower() or "heartbeat"
+                    if act not in ("heartbeat", "dream", "proactive", "checkin"):
+                        return self._json({"error": "action must be heartbeat, dream, or proactive"}, 400)
                     if act == "dream":
                         return self._json(autonomy.run_dream_cycle(db, get_settings(), api_key=turbo_key()))
                     if act == "checkin":
