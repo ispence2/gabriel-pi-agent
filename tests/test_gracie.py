@@ -188,13 +188,13 @@ class TestGracieV280(unittest.TestCase):
 
     def test_13_pissed_stepdown_and_spanish_italics(self):
         cur = {"mood": "pissed", "strength": 86, "level": 3, "reason": "Alexa joke"}
-        s1 = mood_engine.compute_next_mood(cur, "playful", 2, "Apology 1")
+        s1 = me.compute_next_mood(cur, "playful", 2, "Apology 1")
         self.assertEqual(s1["mood"], "pissed")
         self.assertEqual(s1["strength"], 68)
-        s2 = mood_engine.compute_next_mood(s1, "playful", 2, "Kiss & apology 2")
+        s2 = me.compute_next_mood(s1, "playful", 2, "Kiss & apology 2")
         self.assertEqual(s2["mood"], "annoyed")
         self.assertEqual(s2["strength"], 50)
-        cleaned = mood_engine.strip_tool_narration("Calm down *papi*, *Me encanta* when you apologize.")
+        cleaned = me.strip_tool_narration("Calm down *papi*, *Me encanta* when you apologize.")
         self.assertEqual(cleaned, "Calm down papi, Me encanta when you apologize.")
 
 
