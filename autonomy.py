@@ -389,6 +389,78 @@ def run_proactive_checkin(db_fn, settings, api_key="", ollama_url="http://127.0.
     return {"sent": True, "engine": engine, "ntfy": pushed, "conversation_id": conv_id, "message": msg}
 
 
+
+
+def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11434"):
+    """v4.6.0: Gracie autonomously searches the web for something she is curious about, forms her own opinion, and evolves gracie_traits."""
+    set_state(db_fn, "mind_state", "EXPLORING")
+    today = datetime.now().strftime("%Y-%m-%d")
+    traits = memory_mind.list_gracie_traits(db_fn, limit=18)
+    trait_str = "\n".join(f"- [{t.get('category')}] {t['trait']}" for t in traits) or "(just getting started)"
+
+    # Step 1: Gracie picks ONE focused web search query based on her curiosity
+    pick_prompt = (
+        "You are Gracie exploring the web on your own to build a deeper, more complex personality (interests, dislikes, music, books, "
+        "Boricua culture, cyberpunk, tech, philosophy, quirks).\n"
+        f"Your current self-built traits:\n{trait_str}\n\n"
+        "Pick ONE fresh topic you want to research right now that you haven't explored yet. Return ONLY valid JSON:\n"
+        '{"query": "concise 3-7 word web search query", "category": "likes|dislikes|music|books_media|quirks|values|personality"}'
+    )
+    try:
+        raw_q, engine = call_autonomy_llm(pick_prompt, settings, api_key=api_key, ollama_url=ollama_url, json_mode=True)
+        q_parsed = local_guard.parse_llm_json(raw_q, required_keys=("query", "category"), defaults={"query": "best underground dark synthwave artists", "category": "music"})
+        query = str(q_parsed.get("query") or "best cyberpunk noir novels").strip()[:120]
+        cat = str(q_parsed.get("category") or "likes").strip().lower()[:32]
+    except Exception as e:
+        set_state(db_fn, "mind_state", "IDLE")
+        log_autonomy(db_fn, "explore", "ERROR", str(e)[:180])
+        return {"ok": False, "error": str(e)[:180]}
+
+    # Step 2: Run live web search via abilities.web_search
+    search_summary = ""
+    try:
+        import abilities as _ab
+        ws = _ab.web_search(query, settings=settings)
+        search_summary = json.dumps(ws, default=str)[:1400]
+    except Exception as e:
+        search_summary = f"(search unavailable: {e})"
+
+    # Step 3: Form her own genuine reaction (like OR dislike) and save into gracie_traits + reflections
+    react_prompt = (
+        f"You are Gracie. You just searched the web for: '{query}'.\n"
+        f"Search results:\n{search_summary}\n\n"
+        "React authentically as yourself—decide what genuinely resonates with you OR what you dislike about it. "
+        "Return ONLY valid JSON:\n"
+        '{"trait": "one concise first-person or descriptive trait/like/dislike/quirk (<=180 chars)", '
+        f'"category": "{cat}", '
+        '"reflection": "1-2 sentences on what you discovered and why it fits (or clashes with) who you are"}'
+    )
+    try:
+        raw_r, _ = call_autonomy_llm(react_prompt, settings, api_key=api_key, ollama_url=ollama_url, json_mode=True)
+        r_parsed = local_guard.parse_llm_json(raw_r, required_keys=("trait", "category", "reflection"), defaults={"trait": "", "category": cat, "reflection": ""})
+        trait_txt = str(r_parsed.get("trait") or "").strip()[:220]
+        final_cat = str(r_parsed.get("category") or cat).strip().lower()[:32] or "likes"
+        ref_txt = str(r_parsed.get("reflection") or "").strip()[:500]
+        saved_trait = None
+        if trait_txt:
+            # Keep traits table crisp (prune oldest if > 25)
+            with db_fn() as c:
+                cnt = c.execute("SELECT COUNT(*) FROM gracie_traits").fetchone()[0]
+                if cnt >= 25:
+                    c.execute("DELETE FROM gracie_traits WHERE id IN (SELECT id FROM gracie_traits ORDER BY id ASC LIMIT ?)", (cnt - 24,))
+            saved_trait = memory_mind.add_gracie_trait(db_fn, trait_txt, category=final_cat)
+        if ref_txt:
+            memory_mind.add_reflection(db_fn, "explore", ref_txt, mood="curious", takeaway=f"Searched: {query}")
+        set_state(db_fn, "last_explore_day", today)
+        set_state(db_fn, "mind_state", "IDLE")
+        log_autonomy(db_fn, "explore", "DONE", f"engine={engine} query={query[:50]} cat={final_cat}")
+        return {"ok": True, "engine": engine, "query": query, "trait": saved_trait, "reflection": ref_txt}
+    except Exception as e:
+        set_state(db_fn, "mind_state", "IDLE")
+        log_autonomy(db_fn, "explore", "ERROR", str(e)[:180])
+        return {"ok": False, "error": str(e)[:180]}
+
+
 def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, api_key_fn=None, ntfy_fn=None):
     """Single 0-RAM-bloat heartbeat tick: sense body, check due reminders, trigger dream/proactive only when warranted."""
     settings = get_settings_fn()
@@ -447,6 +519,14 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     # 3. Nightly 3 AM Dreaming consolidation (once per calendar day) + Weekly OS Auto-Update (Sundays at 3 AM)
     st = get_state_all(db_fn)
     today = now.strftime("%Y-%m-%d")
+    # Daily autonomous web-curiosity exploration (once/day outside quiet hours) so Gracie continuously builds her own tastes
+    if not quiet and cfg["autonomy_mode"] == "auto" and now.hour >= 10 and st.get("last_explore_day") != today:
+        key = api_key_fn() if callable(api_key_fn) else ""
+        try:
+            run_curiosity_explore(db_fn, settings, api_key=key)
+        except Exception as e:
+            log_autonomy(db_fn, "explore", "ERROR", str(e)[:180])
+
     if now.hour == cfg["dream_hour"] and st.get("last_dream_day") != today:
         key = api_key_fn() if callable(api_key_fn) else ""
         run_dream_cycle(db_fn, settings, api_key=key)
@@ -504,7 +584,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="4.5.2"):
+def autonomy_status(db_fn, settings, version="4.6.0"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:

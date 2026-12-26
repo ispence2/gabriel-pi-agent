@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.5.2")
+        self.assertEqual(server.VERSION, "4.6.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "4.5.2")
+        self.assertEqual(res["ui_version"], "4.6.0")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -727,6 +727,41 @@ class TestGracieV280(unittest.TestCase):
         self.assertIn("no-cache, no-store, must-revalidate", srv)
         self.assertIn("showUpdateBanner", js)
         self.assertIn("h.version !== APP_VERSION", js)
+
+
+    def test_v460_autonomous_curiosity_explore(self):
+        import tempfile, sqlite3, autonomy, memory_mind, mood_engine
+        from unittest import mock
+        from contextlib import contextmanager
+        self.assertIn("SELF-EVOLUTION:", mood_engine.GRACIE_CORE)
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "e.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            with _db() as c:
+                c.execute("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))")
+            autonomy.init_autonomy_db(_db)
+            responses = iter([
+                ('{"query": "best boricua salsa classics", "category": "music"}', "gemini"),
+                ('{"trait": "Loves classic Hector Lavoe salsa tracks while cooking or coding", "category": "music", "reflection": "That rhythm hits like home."}', "gemini"),
+            ])
+            with mock.patch("autonomy.call_autonomy_llm", side_effect=lambda *a, **kw: next(responses)):
+                with mock.patch("abilities.web_search", return_value={"ok": True, "results": [{"title": "Hector Lavoe Classics"}]}):
+                    res = autonomy.run_curiosity_explore(_db, {}, api_key="fake")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["query"], "best boricua salsa classics")
+            traits = memory_mind.list_gracie_traits(_db)
+            self.assertEqual(len(traits), 1)
+            self.assertIn("Hector Lavoe", traits[0]["trait"])
+            ctx = memory_mind.build_mind_context(_db, "music", compact=False)
+            self.assertIn("[music]", ctx)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

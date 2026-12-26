@@ -1,5 +1,5 @@
-/* Gracie PWA Service Worker v4.5.2 — network-first shell only, strictly bypasses /api/* */
-const CACHE = "gracie-shell-v4.5.2";
+/* Gracie PWA Service Worker v4.6.0 — network-first shell only, strictly bypasses /api/* */
+const CACHE = "gracie-shell-v4.6.0";
 const SHELL = ["/", "/manifest.webmanifest"];
 
 self.addEventListener("install", (ev) => {

@@ -337,9 +337,9 @@ def build_mind_context(db_fn, query, limit_mem=6, limit_loops=3, compact=False, 
         parts.append("Active open loops (follow up naturally when relevant):\n" + "\n".join(ll))
     if refs and not compact:
         parts.append(f"Latest reflection: {refs[0]['summary'][:220]}")
-    traits = list_gracie_traits(db_fn, limit=6)
+    traits = list_gracie_traits(db_fn, limit=18 if not compact else 8)
     if traits:
-        parts.append("Your self-chosen personality traits:\n" + "\n".join(f"- {tr['trait']}" for tr in traits))
+        parts.append("Your self-built identity (traits, likes, dislikes & quirks):\n" + "\n".join(f"- [{tr.get('category') or 'personality'}] {tr['trait']}" for tr in traits))
     return "\n\n".join(parts)
 
 

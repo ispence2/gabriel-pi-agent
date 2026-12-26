@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.5.2"
+VERSION = "4.6.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6558,8 +6558,10 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/autonomy/pulse":
                     b = self._body()
                     act = ("" if b.get("action") is None else str(b.get("action"))).strip().lower() or "heartbeat"
-                    if act not in ("heartbeat", "dream", "proactive", "checkin"):
+                    if act not in ("heartbeat", "dream", "proactive", "checkin", "explore"):
                         return self._json({"error": "action must be heartbeat, dream, or proactive"}, 400)
+                    if act == "explore":
+                        return self._json(autonomy.run_curiosity_explore(db, get_settings(), api_key=turbo_key()))
                     if act == "dream":
                         return self._json(autonomy.run_dream_cycle(db, get_settings(), api_key=turbo_key()))
                     if act == "checkin":

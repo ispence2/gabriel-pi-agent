@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.5.2";
+  var APP_VERSION = "4.6.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -3152,7 +3152,7 @@
             return '<button type="button" class="pill' + (mode === m ? " on" : "") + '" data-amode="' + m + '">' + m.toUpperCase() + '</button>';
           }).join("") +
           '<button type="button" class="pill" data-apulse="heartbeat">Pulse Now</button>' +
-          '<button type="button" class="pill" data-apulse="dream">Dream Now</button>' +
+          '<button type="button" class="pill" data-apulse="dream">Dream Now</button><button type="button" class="pill" data-apulse="explore">Explore Web</button>' +
         '</div>';
     }).catch(function () {});
   }
