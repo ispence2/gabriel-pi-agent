@@ -41,7 +41,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -155,6 +155,7 @@ AGENT_PERSONA = (
     "and general-knowledge questions directly WITHOUT tools. For current events, versions, prices or facts you are not sure "
     "of, use web_search (then fetch_page if needed); search each part of a two-part question separately and cite source URLs. "
     "When __OWNER__ asks about something discussed in an earlier chat, use search_past_chats. "
+    "When __OWNER__ asks about his work schedule, shifts, days off, or weekly hours, use get_work_schedule. "
     "When __OWNER__ mentions his notes, studies, lore or knowledge base, use kb_search (not web_search). Only restart a container "
     "when __OWNER__ explicitly asks. Live values in earlier messages are stale: call tools again for current status. If fetch_page "
     "is blocked, say private, local and Tailnet addresses are blocked on purpose for safety; suggest no workaround. Never invent live numbers; "
@@ -2609,6 +2610,10 @@ AGENT_TOOLS = [
         {"content": {"type": "string"}}, ["content"]),
     _fn("search_past_chats", "Search __OWNER__'s earlier Gabriel chat messages (never NSFW chats) to recall something discussed previously.",
         {"query": {"type": "string", "description": "keywords or phrase to look for in past chats"}}, ["query"]),
+    _fn("get_work_schedule", "Read __OWNER__'s saved work schedule (shifts, days off, store number, weekly hours). "
+        "Use whenever he asks when he works, if he is off on a day, or how many hours he has this week.",
+        {"week": {"type": "string", "description": "'current' (default), 'next', 'all', or a YYYY-MM-DD date"},
+         "day": {"type": "string", "description": "optional day filter: 'today', 'tomorrow', 'Mon'-'Sun', or YYYY-MM-DD"}}, []),
     _fn("routines", "__OWNER__'s scheduled routines (health check, KB re-index, study quiz, lore sync): list them with last results, or run one now when he asks.",
         {"action": {"type": "string", "enum": ["list", "run"], "description": "list (default) or run"},
          "name": {"type": "string", "description": "routine name to run, e.g. Morning Pi Health"}}, []),
@@ -2642,7 +2647,7 @@ AGENT_PERM = {"search_media": "web_access", "download_media": "web_access", "dow
               "list_files": "usb_and_maidbot", "get_maid_status": "usb_and_maidbot",
               "web_search": "web_access", "fetch_page": "web_access",
               "kb_search": "knowledge", "kb_read_doc": "knowledge", "kb_save": "knowledge", "memory_save": "memory_write",
-              "routines": "routines", "save_skill": "skills"}
+              "routines": "routines", "save_skill": "skills", "get_work_schedule": None}
 MAX_TOOL_ROUNDS = 3
 AGENT_HISTORY_TURNS = 4
 TURBO_HISTORY_MESSAGES = 28
@@ -2714,6 +2719,10 @@ def run_agent_tool(name, args, settings, user_text, conversation_id=None):
                 snippet_chars=500 if is_turbo else 180,
                 total_cap=4500 if is_turbo else 900,
             )
+        elif name == "get_work_schedule":
+            if brain_mode(settings) == "nsfw":
+                raise PermissionError("get_work_schedule is disabled in NSFW mode")
+            data = work_schedule_tool(str(_arg(args, "week", default="current")), str(_arg(args, "day", default="")))
         elif name == "routines":
             data = routines_tool(str(_arg(args, "action", default="list")), str(_arg(args, "name", "routine")), user_text)
         elif name == "search_media":
@@ -2812,6 +2821,8 @@ def tool_text_for_model(r, settings=None):
         return "saved knowledge note #%d: %s" % (d["id"], d["title"])
     if n == "memory_save":
         return "saved memory #%d" % d["id"]
+    if n == "get_work_schedule":
+        return format_schedule_for_llm(d)
     if n == "search_past_chats":
         hits = d.get("results") or []
         if not hits:
@@ -2861,6 +2872,12 @@ def tool_summary(r):
         return "%d download(s), %d active" % (len(d.get("jobs") or []), d.get("active") or 0)
     if n == "search_past_chats":
         return "%d match(es)" % len((d or {}).get("results") or [])
+    if n == "get_work_schedule":
+        scheds = (d or {}).get("schedules") or []
+        if not scheds:
+            return "no saved schedule"
+        sc = scheds[0]
+        return "%s (%s shifts)" % (sc.get("week_start") or "schedule", sum(1 for x in (sc.get("shifts") or []) if x.get("status") == "scheduled"))
     return "live data"
 
 
@@ -3342,7 +3359,8 @@ def health():
 def export_all():
     return {"exported_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "gabriel_version": VERSION,
             "settings": get_settings(), "memories": list_memories_db(), "messages": history(100000, all_threads=True), "conversations": conversations_list(), "skills": skills_list(),
-            "knowledge": kb_search("", 50, "learned") + kb_search("", 50, "web") + kb_search("", 50, "note") + kb_search("", 50, "handoff")}
+            "knowledge": kb_search("", 50, "learned") + kb_search("", 50, "web") + kb_search("", 50, "note") + kb_search("", 50, "handoff"),
+            "schedules": list_work_schedules()}
 
 # ----------------------------------------------------------------------------- v2.1: optional Turbo Brain (OpenAI-compatible cloud API)
 
@@ -4556,6 +4574,659 @@ def init_v24():
         pass
 
 
+# ----------------------------------------------------------------------------- v2.4.1: Work Schedule OCR (Phase 1B)
+
+SCHEDULES_DIR = os.environ.get("GABRIEL_SCHEDULES_DIR") or os.path.join(USB, "files", "Work", "schedules")
+SCHEDULE_UPLOAD_MAX = 15 * 1024 ** 2
+SCHEDULE_ALLOWED_MIME = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic"}
+SCHEDULE_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+SCHEDULE_DAY_MAP = {
+    "mon": "Mon", "monday": "Mon",
+    "tue": "Tue", "tues": "Tue", "tuesday": "Tue",
+    "wed": "Wed", "weds": "Wed", "wednesday": "Wed",
+    "thu": "Thu", "thur": "Thu", "thurs": "Thu", "thursday": "Thu",
+    "fri": "Fri", "friday": "Fri",
+    "sat": "Sat", "saturday": "Sat",
+    "sun": "Sun", "sunday": "Sun",
+}
+SCHEDULE_STATUSES = {"scheduled", "off", "unknown"}
+ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+SCHEDULE_RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "employee_name": {"type": "STRING", "nullable": True},
+        "store_number": {"type": "STRING", "nullable": True},
+        "week_start": {"type": "STRING", "nullable": True},
+        "week_end": {"type": "STRING", "nullable": True},
+        "total_hours": {"type": "NUMBER", "nullable": True},
+        "shifts": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "date": {"type": "STRING", "nullable": True},
+                    "day_of_week": {
+                        "type": "STRING",
+                        "enum": list(SCHEDULE_DAYS),
+                        "nullable": True,
+                    },
+                    "status": {
+                        "type": "STRING",
+                        "enum": ["scheduled", "off", "unknown"],
+                    },
+                    "start_time": {"type": "STRING", "nullable": True},
+                    "end_time": {"type": "STRING", "nullable": True},
+                    "role": {"type": "STRING", "nullable": True},
+                    "notes": {"type": "STRING", "nullable": True},
+                },
+                "required": ["date", "day_of_week", "status", "start_time", "end_time", "role", "notes"],
+            },
+        },
+        "warnings": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+    "required": ["employee_name", "store_number", "week_start", "week_end", "total_hours", "shifts", "warnings"],
+}
+
+
+def init_v241():
+    """Create work_schedules table in gabriel.db (idempotent; covered by nightly DB backups)."""
+    with db() as c:
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS work_schedules(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              week_start TEXT NOT NULL DEFAULT '',
+              week_end TEXT NOT NULL DEFAULT '',
+              employee_name TEXT NOT NULL DEFAULT '',
+              store_number TEXT NOT NULL DEFAULT '',
+              total_hours REAL,
+              shifts_json TEXT NOT NULL DEFAULT '[]',
+              warnings_json TEXT NOT NULL DEFAULT '[]',
+              image_path TEXT,
+              source_model TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+              updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+            );
+            CREATE INDEX IF NOT EXISTS work_schedules_week ON work_schedules(week_start DESC, id DESC);
+            """
+        )
+
+
+def _valid_iso_date(val):
+    s = str(val or "").strip()
+    if not s or not ISO_DATE_RE.match(s):
+        return None
+    try:
+        datetime.strptime(s, "%Y-%m-%d")
+        return s
+    except ValueError:
+        return None
+
+
+def _valid_hhmm(val):
+    s = str(val or "").strip()
+    if not s:
+        return None
+    m = HHMM_RE.match(s)
+    if not m:
+        return None
+    return "%s:%s" % (m.group(1), m.group(2))
+
+
+def _norm_day(val, iso_date=None):
+    s = str(val or "").strip().lower().rstrip(".")
+    if s in SCHEDULE_DAY_MAP:
+        return SCHEDULE_DAY_MAP[s]
+    if iso_date:
+        try:
+            return SCHEDULE_DAYS[datetime.strptime(iso_date, "%Y-%m-%d").weekday()]
+        except ValueError:
+            pass
+    return None
+
+
+def _shift_duration_hours(start_hhmm, end_hhmm):
+    if not start_hhmm or not end_hhmm:
+        return None
+    sh, sm = map(int, start_hhmm.split(":"))
+    eh, em = map(int, end_hhmm.split(":"))
+    s_min = sh * 60 + sm
+    e_min = eh * 60 + em
+    if e_min == s_min:
+        return 0.0
+    if e_min < s_min:
+        e_min += 1440
+    return round((e_min - s_min) / 60.0, 2)
+
+
+def _fmt_12h(hhmm):
+    if not hhmm:
+        return ""
+    m = HHMM_RE.match(str(hhmm))
+    if not m:
+        return str(hhmm)
+    h, mn = int(m.group(1)), int(m.group(2))
+    ampm = "AM" if h < 12 else "PM"
+    h12 = h % 12 or 12
+    return "%d:%02d %s" % (h12, mn, ampm)
+
+
+def _clean_short(val, max_len=120):
+    if val is None:
+        return None
+    s = re.sub(r"\s+", " ", str(val)).strip()[:max_len]
+    return s or None
+
+
+def validate_and_normalize_schedule(raw, is_ocr=False):
+    """Validate dates, 24h times, statuses, and weekly hours; returns normalized dict with warnings."""
+    if not isinstance(raw, dict):
+        raise ValueError("schedule payload must be an object")
+    warnings = []
+    seen_warn = set()
+
+    def add_warn(msg):
+        msg = re.sub(r"\s+", " ", str(msg or "")).strip()[:280]
+        if msg and msg.lower() not in seen_warn:
+            seen_warn.add(msg.lower())
+            warnings.append(msg)
+
+    for w in (raw.get("warnings") or []):
+        if str(w or "").startswith("Printed total (") and "differs from calculated shift hours" in str(w or ""):
+            continue
+        add_warn(w)
+
+    emp = _clean_short(raw.get("employee_name"), 100) or ""
+    store = _clean_short(raw.get("store_number"), 40) or ""
+
+    ws_raw = raw.get("week_start")
+    we_raw = raw.get("week_end")
+    week_start = _valid_iso_date(ws_raw)
+    if ws_raw and not week_start:
+        add_warn("Invalid week start date '%s' ignored." % str(ws_raw)[:32])
+    week_end = _valid_iso_date(we_raw)
+    if we_raw and not week_end:
+        add_warn("Invalid week end date '%s' ignored." % str(we_raw)[:32])
+
+    total_hours = None
+    th_raw = raw.get("total_hours")
+    if th_raw is not None and str(th_raw).strip() != "":
+        try:
+            th_val = float(th_raw)
+            if 0 <= th_val <= 168:
+                total_hours = round(th_val, 2)
+            else:
+                add_warn("Printed total hours (%s) out of range; ignored." % str(th_raw)[:16])
+        except (ValueError, TypeError):
+            add_warn("Invalid total hours value '%s' ignored." % str(th_raw)[:24])
+
+    raw_shifts = raw.get("shifts")
+    if raw_shifts is None:
+        raw_shifts = []
+    if not isinstance(raw_shifts, list):
+        raise ValueError("shifts must be a list")
+
+    shifts = []
+    calc_total = 0.0
+    for idx, sh in enumerate(raw_shifts[:14]):
+        if not isinstance(sh, dict):
+            continue
+        d_raw = sh.get("date")
+        dt = _valid_iso_date(d_raw)
+        if d_raw and not dt:
+            add_warn("Shift %d had invalid date '%s'." % (idx + 1, str(d_raw)[:24]))
+        dow = _norm_day(sh.get("day_of_week"), dt)
+        st = str(sh.get("status") or "unknown").strip().lower()
+        if st not in SCHEDULE_STATUSES:
+            st = "unknown"
+        s_raw = sh.get("start_time")
+        e_raw = sh.get("end_time")
+        start_t = _valid_hhmm(s_raw)
+        end_t = _valid_hhmm(e_raw)
+        if s_raw and not start_t:
+            add_warn("%s start time '%s' is not valid HH:MM." % (dow or dt or ("Shift %d" % (idx + 1)), str(s_raw)[:20]))
+        if e_raw and not end_t:
+            add_warn("%s end time '%s' is not valid HH:MM." % (dow or dt or ("Shift %d" % (idx + 1)), str(e_raw)[:20]))
+        if st == "off":
+            start_t = None
+            end_t = None
+        dur = _shift_duration_hours(start_t, end_t) if st == "scheduled" else None
+        if st == "scheduled" and (not start_t or not end_t) and is_ocr:
+            add_warn("%s shift is missing a clear start or end time — please check photo." % (dow or dt or ("Shift %d" % (idx + 1))))
+        if dur is not None:
+            calc_total += dur
+        shifts.append({
+            "date": dt,
+            "day_of_week": dow,
+            "status": st,
+            "start_time": start_t,
+            "end_time": end_t,
+            "role": _clean_short(sh.get("role"), 60),
+            "notes": _clean_short(sh.get("notes"), 240),
+        })
+
+    if any(x.get("date") for x in shifts):
+        shifts.sort(key=lambda x: (x.get("date") or "9999-99-99", SCHEDULE_DAYS.index(x["day_of_week"]) if x.get("day_of_week") in SCHEDULE_DAYS else 99))
+
+    valid_dates = [x["date"] for x in shifts if x.get("date")]
+    if not week_start and valid_dates:
+        week_start = min(valid_dates)
+    if not week_end and valid_dates:
+        week_end = max(valid_dates)
+
+    calc_hours = round(calc_total, 2)
+    if total_hours is not None and any(x.get("status") == "scheduled" and x.get("start_time") and x.get("end_time") for x in shifts):
+        if abs(calc_hours - total_hours) > 0.5:
+            add_warn("Printed total (%.2fh) differs from calculated shift hours (%.2fh) — double-check times." % (total_hours, calc_hours))
+
+    return {
+        "employee_name": emp,
+        "store_number": store,
+        "week_start": week_start or "",
+        "week_end": week_end or "",
+        "total_hours": total_hours,
+        "calculated_hours": calc_hours,
+        "shifts": shifts,
+        "warnings": warnings,
+    }
+
+
+def _schedule_row_to_dict(r):
+    try:
+        shifts = json.loads(r["shifts_json"] or "[]")
+        if not isinstance(shifts, list):
+            shifts = []
+    except (ValueError, TypeError):
+        shifts = []
+    try:
+        warnings = json.loads(r["warnings_json"] or "[]")
+        if not isinstance(warnings, list):
+            warnings = []
+    except (ValueError, TypeError):
+        warnings = []
+    calc = 0.0
+    for sh in shifts:
+        if isinstance(sh, dict) and sh.get("status") == "scheduled":
+            d = _shift_duration_hours(sh.get("start_time"), sh.get("end_time"))
+            if d is not None:
+                calc += d
+    has_img = bool(r["image_path"] and os.path.isfile(r["image_path"]))
+    return {
+        "id": r["id"],
+        "week_start": r["week_start"] or "",
+        "week_end": r["week_end"] or "",
+        "employee_name": r["employee_name"] or "",
+        "store_number": r["store_number"] or "",
+        "total_hours": r["total_hours"],
+        "calculated_hours": round(calc, 2),
+        "shifts": shifts,
+        "warnings": warnings,
+        "has_image": has_img,
+        "image_url": ("/api/schedules/%d/image" % r["id"]) if has_img else None,
+        "source_model": r["source_model"] or "",
+        "created_at": r["created_at"],
+        "updated_at": r["updated_at"],
+    }
+
+
+def list_work_schedules():
+    with db() as c:
+        rows = c.execute(
+            "SELECT * FROM work_schedules ORDER BY CASE WHEN week_start='' THEN 1 ELSE 0 END, week_start DESC, id DESC"
+        ).fetchall()
+    return [_schedule_row_to_dict(r) for r in rows]
+
+
+def get_work_schedule(sid):
+    sid = int(sid)
+    with db() as c:
+        r = c.execute("SELECT * FROM work_schedules WHERE id=?", (sid,)).fetchone()
+    if not r:
+        raise KeyError("schedule not found")
+    return _schedule_row_to_dict(r)
+
+
+def _save_schedule_image(blob, mime, week_start):
+    ext = SCHEDULE_ALLOWED_MIME.get(mime, ".jpg")
+    slug = _valid_iso_date(week_start) or time.strftime("%Y-%m-%d")
+    fn = "schedule-%s-%s%s" % (slug, secrets.token_hex(4), ext)
+    os.makedirs(SCHEDULES_DIR, mode=0o750, exist_ok=True)
+    dest = os.path.join(SCHEDULES_DIR, fn)
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    with os.fdopen(fd, "wb") as f:
+        f.write(blob)
+    return dest
+
+
+def _remove_schedule_image(path):
+    if not path:
+        return
+    try:
+        base = os.path.realpath(SCHEDULES_DIR)
+        real = os.path.realpath(path)
+        if os.path.commonpath([base, real]) == base and os.path.isfile(real):
+            os.remove(real)
+    except (OSError, ValueError):
+        pass
+
+
+def create_work_schedule(raw, image_path=None, source_model="manual", is_ocr=False):
+    norm = validate_and_normalize_schedule(raw, is_ocr=is_ocr)
+    with db() as c:
+        cur = c.execute(
+            "INSERT INTO work_schedules(week_start, week_end, employee_name, store_number, total_hours, "
+            "shifts_json, warnings_json, image_path, source_model) VALUES(?,?,?,?,?,?,?,?,?)",
+            (norm["week_start"], norm["week_end"], norm["employee_name"], norm["store_number"],
+             norm["total_hours"], json.dumps(norm["shifts"]), json.dumps(norm["warnings"]),
+             image_path, str(source_model or "manual")[:80]),
+        )
+        sid = cur.lastrowid
+    return get_work_schedule(sid)
+
+
+def update_work_schedule(sid, patch):
+    sid = int(sid)
+    existing = get_work_schedule(sid)
+    merged = {
+        "employee_name": patch["employee_name"] if "employee_name" in patch else existing["employee_name"],
+        "store_number": patch["store_number"] if "store_number" in patch else existing["store_number"],
+        "week_start": patch["week_start"] if "week_start" in patch else existing["week_start"],
+        "week_end": patch["week_end"] if "week_end" in patch else existing["week_end"],
+        "total_hours": patch["total_hours"] if "total_hours" in patch else existing["total_hours"],
+        "shifts": patch["shifts"] if "shifts" in patch else existing["shifts"],
+        "warnings": patch["warnings"] if "warnings" in patch else existing["warnings"],
+    }
+    norm = validate_and_normalize_schedule(merged, is_ocr=False)
+    with db() as c:
+        c.execute(
+            "UPDATE work_schedules SET week_start=?, week_end=?, employee_name=?, store_number=?, "
+            "total_hours=?, shifts_json=?, warnings_json=?, updated_at=datetime('now','localtime') WHERE id=?",
+            (norm["week_start"], norm["week_end"], norm["employee_name"], norm["store_number"],
+             norm["total_hours"], json.dumps(norm["shifts"]), json.dumps(norm["warnings"]), sid),
+        )
+    return get_work_schedule(sid)
+
+
+def delete_work_schedule(sid):
+    sid = int(sid)
+    with db() as c:
+        r = c.execute("SELECT image_path FROM work_schedules WHERE id=?", (sid,)).fetchone()
+        if not r:
+            raise KeyError("schedule not found")
+        c.execute("DELETE FROM work_schedules WHERE id=?", (sid,))
+    _remove_schedule_image(r["image_path"])
+    return sid
+
+
+def _schedule_ocr_prompt():
+    owner_name = OWNER.strip() or "Owner"
+    tokens = [t for t in re.split(r"\s+", owner_name) if len(t) >= 2 and t.lower() != "owner"]
+    roster_hint = (
+        "If this is a multi-employee roster, extract ONLY %s's row (matching %s)."
+        % (owner_name, " / ".join(tokens))
+        if tokens
+        else "If this is a multi-employee roster, extract ONLY the owner's row."
+    )
+    return (
+        "You are reading a photo or screenshot of a retail/store work schedule. "
+        + roster_hint + " "
+        "Return strict JSON matching the provided schema:\n"
+        "- Use ISO dates YYYY-MM-DD whenever visible; otherwise null.\n"
+        "- Normalize day_of_week to one of: Mon, Tue, Wed, Thu, Fri, Sat, Sun (or null).\n"
+        "- Use 24-hour HH:MM format for start_time and end_time (e.g. '08:00', '16:30').\n"
+        "- For days marked OFF / unavailable / blank day off, set status='off', start_time=null, end_time=null.\n"
+        "- If a cell is blurry, glare-covered, cropped, or uncertain, do NOT guess: set the uncertain field to null "
+        "(use status='unknown' if unsure whether scheduled or off) and add a short explanation in warnings.\n"
+        "- Extract store_number and printed total_hours if visible.\n"
+        "- If the image is NOT a work schedule at all, return shifts: [] and add a clear warning explaining "
+        "that it does not look like a work schedule."
+    )
+
+
+def _strip_json_fences(text):
+    t = str(text or "").strip()
+    fence = chr(96) * 3
+    if t.startswith(fence):
+        t = re.sub(r"^" + fence + r"(?:json)?\s*", "", t, flags=re.I)
+        t = re.sub(r"\s*" + fence + r"$", "", t)
+    return t.strip()
+
+
+def _schedule_gemini_endpoint(settings):
+    base = str((settings or {}).get("turbo_base_url") or "").strip().rstrip("/")
+    model = str((settings or {}).get("turbo_model") or "").strip()
+    if not (model.startswith("gemini-") and TURBO_MODEL_RE.match(model)):
+        model = GEMINI_DEFAULT_MODEL
+    if "generativelanguage.googleapis.com" in base:
+        native_base = re.sub(r"/openai/?$", "", base)
+        return "%s/models/%s:generateContent" % (native_base, urllib.parse.quote(model, safe="-._")), model, True
+    if base and model:
+        return "%s/chat/completions" % base, model, False
+    return "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % urllib.parse.quote(GEMINI_DEFAULT_MODEL, safe="-._"), GEMINI_DEFAULT_MODEL, True
+
+
+def parse_schedule_image(image_bytes, mime_type, settings=None):
+    """Parse a work schedule image via Gemini Vision Structured Outputs (zero external deps)."""
+    import base64
+    if not image_bytes:
+        raise ValueError("empty image upload")
+    if len(image_bytes) > SCHEDULE_UPLOAD_MAX:
+        raise ValueError("image too large (max 15 MB)")
+    if mime_type not in SCHEDULE_ALLOWED_MIME:
+        raise ValueError("unsupported image type (use JPEG, PNG, WEBP, or HEIC)")
+    settings = settings or get_settings()
+    key = turbo_key()
+    if not key:
+        raise ValueError("Gemini API key is not configured. Add your API key in Settings -> Turbo Brain to use Work Schedule OCR.")
+
+    b64 = base64.b64encode(image_bytes).decode("ascii")
+    url, model, is_native_gemini = _schedule_gemini_endpoint(settings)
+    prompt = _schedule_ocr_prompt()
+
+    if is_native_gemini:
+        payload = {
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {"inlineData": {"mimeType": mime_type, "data": b64}},
+                ],
+            }],
+            "generationConfig": {
+                "temperature": 0.1,
+                "responseMimeType": "application/json",
+                "responseSchema": SCHEDULE_RESPONSE_SCHEMA,
+            },
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": key,
+            "User-Agent": "Gabriel/" + VERSION,
+        }
+    else:
+        payload = {
+            "model": model,
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (mime_type, b64)}},
+                ],
+            }],
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + key,
+            "User-Agent": "Gabriel/" + VERSION,
+        }
+
+    body = json.dumps(payload).encode("utf-8")
+    raw_resp = None
+    for attempt in (1, 2):
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                raw_resp = resp.read().decode("utf-8", "replace")
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 503 and attempt == 1:
+                time.sleep(1.5)
+                continue
+            err_txt = ""
+            try:
+                err_body = json.loads(e.read().decode("utf-8", "replace"))
+                err_txt = ((err_body.get("error") or {}).get("message") if isinstance(err_body.get("error"), dict) else str(err_body.get("error") or ""))[:200]
+            except Exception:  # noqa: BLE001
+                err_txt = ""
+            raise ValueError("Vision OCR failed (HTTP %d)%s" % (e.code, (": " + err_txt) if err_txt else "")) from None
+        except Exception as e:  # noqa: BLE001
+            raise ValueError("Could not reach Gemini Vision API: %s" % str(e)[:160]) from None
+
+    try:
+        envelope = json.loads(raw_resp or "{}")
+    except ValueError:
+        raise ValueError("Vision OCR returned malformed response JSON.")
+
+    if is_native_gemini:
+        cands = envelope.get("candidates") or []
+        if not cands:
+            raise ValueError("Vision OCR returned no candidates.")
+        parts = ((cands[0].get("content") or {}).get("parts")) or []
+        text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
+    else:
+        choices = envelope.get("choices") or []
+        if not choices:
+            raise ValueError("Vision OCR returned no choices.")
+        text = str(((choices[0].get("message") or {}).get("content")) or "")
+
+    text = _strip_json_fences(text)
+    try:
+        parsed_raw = json.loads(text)
+    except ValueError:
+        raise ValueError("Vision OCR did not return valid JSON.")
+
+    norm = validate_and_normalize_schedule(parsed_raw, is_ocr=True)
+    norm["source_model"] = model
+    return norm
+
+
+def parse_schedule_upload_request(handler, q):
+    """Accept raw image/* binary, multipart form, or JSON {name, data} up to 15 MB."""
+    ctype = (handler.headers.get("Content-Type") or "").lower()
+    if ctype.startswith("image/"):
+        try:
+            length = int(handler.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            raise ValueError("empty image upload")
+        if length > SCHEDULE_UPLOAD_MAX:
+            raise ValueError("image too large (max 15 MB)")
+        raw = b""
+        while len(raw) < length:
+            chunk = handler.rfile.read(min(262144, length - len(raw)))
+            if not chunk:
+                break
+            raw += chunk
+        return q.get("name", ["schedule"])[0], raw
+    return parse_upload_request(handler, q)
+
+
+def work_schedule_tool(week="current", day=""):
+    """Tool helper for get_work_schedule: read saved schedules from gabriel.db."""
+    all_scheds = list_work_schedules()
+    if not all_scheds:
+        return {"schedules": [], "note": "No work schedules saved yet."}
+    wk = str(week or "current").strip().lower()
+    dy = str(day or "").strip().lower()
+    today = datetime.now().date()
+    today_iso = today.isoformat()
+    tomorrow_iso = (today + timedelta(days=1)).isoformat()
+
+    target_date = None
+    target_dow = None
+    if dy == "today":
+        target_date = today_iso
+    elif dy == "tomorrow":
+        target_date = tomorrow_iso
+    elif _valid_iso_date(dy):
+        target_date = dy
+    elif dy.rstrip(".") in SCHEDULE_DAY_MAP:
+        target_dow = SCHEDULE_DAY_MAP[dy.rstrip(".")]
+
+    chosen = []
+    if wk == "all":
+        chosen = all_scheds[:4]
+    elif _valid_iso_date(wk):
+        chosen = [sc for sc in all_scheds if (sc["week_start"] and sc["week_end"] and sc["week_start"] <= wk <= sc["week_end"])
+                  or any(sh.get("date") == wk for sh in sc["shifts"])]
+    elif wk == "next":
+        future = sorted([sc for sc in all_scheds if sc["week_start"] and sc["week_start"] > today_iso],
+                        key=lambda x: x["week_start"])
+        chosen = future[:1] if future else all_scheds[:1]
+    else:
+        ref = target_date or today_iso
+        exact = [sc for sc in all_scheds if (sc["week_start"] and sc["week_end"] and sc["week_start"] <= ref <= sc["week_end"])
+                 or any(sh.get("date") == ref for sh in sc["shifts"])]
+        chosen = exact[:1] if exact else all_scheds[:1]
+
+    if target_date or target_dow:
+        filtered = []
+        for sc in chosen:
+            hits = [sh for sh in sc["shifts"]
+                    if (target_date and sh.get("date") == target_date)
+                    or (target_dow and sh.get("day_of_week") == target_dow)]
+            if hits:
+                sc_copy = dict(sc, shifts=hits)
+                filtered.append(sc_copy)
+        if filtered:
+            chosen = filtered
+    return {"schedules": chosen, "today": today_iso, "filter_day": day or None, "filter_week": week or "current"}
+
+
+def format_schedule_for_llm(data):
+    scheds = (data or {}).get("schedules") or []
+    if not scheds:
+        return "No saved work schedule found."
+    lines = []
+    for sc in scheds:
+        hdr = "Week %s to %s" % (sc.get("week_start") or "?", sc.get("week_end") or "?")
+        if sc.get("store_number"):
+            hdr += " (Store #%s)" % sc["store_number"]
+        hrs = sc.get("total_hours") if sc.get("total_hours") is not None else sc.get("calculated_hours")
+        if hrs is not None:
+            hdr += " — %.2f hrs" % float(hrs)
+            if sc.get("total_hours") is not None and abs(float(sc["total_hours"]) - float(sc.get("calculated_hours") or 0)) > 0.5:
+                hdr += " (calculated: %.2f)" % float(sc.get("calculated_hours") or 0)
+        lines.append(hdr)
+        for sh in sc.get("shifts") or []:
+            lbl = "%s %s" % (sh.get("day_of_week") or "", sh.get("date") or "")
+            lbl = lbl.strip() or "Day"
+            st = sh.get("status")
+            if st == "off":
+                desc = "OFF"
+            elif st == "scheduled" and sh.get("start_time") and sh.get("end_time"):
+                dur = _shift_duration_hours(sh["start_time"], sh["end_time"])
+                desc = "%s - %s (%.2fh)" % (_fmt_12h(sh["start_time"]), _fmt_12h(sh["end_time"]), dur or 0)
+            elif st == "scheduled":
+                desc = "Scheduled (time missing — check photo)"
+            else:
+                desc = "UNKNOWN (check photo)"
+            if sh.get("role"):
+                desc += " [%s]" % sh["role"]
+            if sh.get("notes"):
+                desc += " — %s" % sh["notes"]
+            lines.append("  - %s: %s" % (lbl, desc))
+        for w in (sc.get("warnings") or [])[:3]:
+            lines.append("  ! Warning: %s" % w)
+    return "\n".join(lines)[:2400]
+
+
+
 def init_v23():
     os.makedirs(UPLOADS_DIR, mode=0o700, exist_ok=True)
     try:
@@ -4824,16 +5495,24 @@ def chat_search(q, limit=40, mode=None):
 
 
 def search_past_chats(query, mode_kind="gabriel", exclude_cid=None, limit=4, snippet_chars=180, total_cap=900):
-    """Mode-isolated past-chat FTS5 search for agent recall (Gabriel never sees NSFW chats)."""
+    """Mode-isolated past-chat FTS5 search for agent recall (Gabriel never sees NSFW chats or the active thread)."""
     if mode_kind not in ("gabriel", "nsfw"):
         mode_kind = "gabriel"
     q = re.sub(r"\s+", " ", str(query or "")).strip()[:160]
     if not q:
         return {"query": q, "results": [], "mode": mode_kind}
-    raw = chat_search(q, limit=max(10, limit * 3), mode=mode_kind)
+    excl = None
+    if exclude_cid is not None and str(exclude_cid).strip() != "":
+        try:
+            excl = int(exclude_cid)
+        except (ValueError, TypeError):
+            excl = None
+    raw = chat_search(q, limit=max(16, limit * 4), mode=mode_kind)
     results, used = [], 0
     for r in raw:
         if r.get("mode") != mode_kind:
+            continue
+        if excl is not None and int(r.get("conversation_id") or -1) == excl:
             continue
         snip = r["snippet"]
         if len(snip) > snippet_chars:
@@ -5295,6 +5974,34 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(ollama_runtime())
                 if p == "/api/routines":
                     return self._json(routines_list())
+                if p == "/api/schedules":
+                    return self._json({"schedules": list_work_schedules()})
+                m = re.match(r"^/api/schedules/(\d+)$", p)
+                if m:
+                    return self._json({"schedule": get_work_schedule(m.group(1))})
+                m = re.match(r"^/api/schedules/(\d+)/image$", p)
+                if m:
+                    with db() as c:
+                        r = c.execute("SELECT image_path FROM work_schedules WHERE id=?", (int(m.group(1)),)).fetchone()
+                    if not r or not r["image_path"]:
+                        return self._json({"error": "schedule image not found"}, 404)
+                    base = os.path.realpath(SCHEDULES_DIR)
+                    real = os.path.realpath(r["image_path"])
+                    if os.path.commonpath([base, real]) != base or not os.path.isfile(real):
+                        return self._json({"error": "schedule image not found"}, 404)
+                    with open(real, "rb") as f:
+                        data = f.read()
+                    mime = _sniff_image(data) or "application/octet-stream"
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Content-Disposition", "inline")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox")
+                    self.send_header("Cache-Control", "private, max-age=3600")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return None
                 if p == "/api/skills":
                     return self._json({"skills": skills_list()})
                 if p == "/api/skills/match":
@@ -5331,6 +6038,28 @@ class Handler(BaseHTTPRequestHandler):
                     b = self._body()
                     src = b.get("source") if b.get("source") in ("learned", "web", "note") else "note"
                     return self._json({"item": kb_save(b.get("title"), b.get("content"), b.get("tags", ""), src)}, 201)
+                if p == "/api/schedules":
+                    return self._json({"ok": True, "schedule": create_work_schedule(self._body())}, 201)
+                if p == "/api/schedules/ocr":
+                    name, blob = parse_schedule_upload_request(self, q)
+                    if not blob:
+                        return self._json({"ok": False, "error": "empty image upload"}, 400)
+                    if len(blob) > SCHEDULE_UPLOAD_MAX:
+                        return self._json({"ok": False, "error": "image too large (max 15 MB)"}, 400)
+                    mime = _sniff_image(blob)
+                    if mime not in SCHEDULE_ALLOWED_MIME:
+                        return self._json({"ok": False, "error": "unsupported image format — upload a JPEG, PNG, WEBP, or HEIC photo"}, 400)
+                    parsed = parse_schedule_image(blob, mime, get_settings())
+                    if not parsed.get("shifts"):
+                        msg = "; ".join(parsed.get("warnings") or []) or "This image does not look like a work schedule."
+                        return self._json({"ok": False, "error": msg, "warnings": parsed.get("warnings") or []}, 422)
+                    img_path = None
+                    try:
+                        img_path = _save_schedule_image(blob, mime, parsed.get("week_start"))
+                    except OSError:
+                        parsed.setdefault("warnings", []).append("Schedule saved, but the original image could not be stored on disk.")
+                    rec = create_work_schedule(parsed, image_path=img_path, source_model=parsed.get("source_model") or "gemini", is_ocr=False)
+                    return self._json({"ok": True, "schedule": rec}, 201)
                 if p == "/api/chat/upload":
                     name, blob = parse_upload_request(self, q)
                     return self._json(store_chat_upload(name, blob), 201)
@@ -5446,12 +6175,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not found"}, 404)
 
             if method == "PUT":
+                m = re.match(r"^/api/schedules/(\d+)$", p)
+                if m:
+                    return self._json({"ok": True, "schedule": update_work_schedule(m.group(1), self._body())})
                 m = re.match(r"^/api/memories/(\d+)$", p)
                 if m:
                     return self._json({"memory": update_memory(m.group(1), self._body().get("content"))})
                 return self._json({"error": "not found"}, 404)
 
             if method == "DELETE":
+                m = re.match(r"^/api/schedules/(\d+)$", p)
+                if m:
+                    return self._json({"deleted": delete_work_schedule(m.group(1))})
                 m = re.match(r"^/api/conversations/(\d+)$", p)
                 if m:
                     return self._json(conversation_delete(m.group(1)))
@@ -5659,6 +6394,7 @@ def main():
     init_v22()
     init_v23()
     init_v24()
+    init_v241()
     db_maintain()
     match_skill("warm up the skills router")   # compile trigger patterns before the first chat
     srv = ThreadingHTTPServer((HOST, PORT), Handler)

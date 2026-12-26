@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.4.0";
+  var APP_VERSION = "2.4.1";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -257,7 +257,7 @@
     if (av && prevT !== t) { av.classList.remove("enter"); void av.offsetWidth; av.classList.add("enter"); }
     $("#viewTitle").textContent = TITLES[t];
     $("#newChatBtn").classList.toggle("hidden", t !== "chat");
-    $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files");
+    $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files" && t !== "schedule");
     document.body.classList.toggle("on-chat", t === "chat");
     if (t === "chat") setTimeout(updateJump, 0); else $("#jumpBtn").classList.add("hidden");
     $("#enginePill").classList.toggle("hidden", t !== "chat" || !state.engine);
@@ -266,12 +266,13 @@
     clearInterval(state.bodyTimer);
     if (t === "system") { loadSysTab(); state.bodyTimer = setInterval(function () { if (!document.hidden) loadSysTab(true); }, 15000); }
     if (t === "files") loadFilesTab();
+    if (t === "schedule") loadSchedules();
     if (t === "memory") loadMemTab();
     if (t === "settings") loadSettings();
     if (t === "chat") scrollChat(true);
   }
   $$(".drawer-item").forEach(function (b) { b.addEventListener("click", function () { setTab(b.dataset.tab); }); });
-  $("#refreshBtn").addEventListener("click", function () { if (state.tab === "system") loadSysTab(); else loadFilesTab(); });
+  $("#refreshBtn").addEventListener("click", function () { if (state.tab === "system") loadSysTab(); else if (state.tab === "schedule") loadSchedules(); else loadFilesTab(); });
 
 
   // ---------- status
@@ -1706,7 +1707,7 @@
   $("#setTempUnit").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-v]"); if (!b) return;
     var v = b.dataset.v;
-    saveSettings({ temp_unit: v }, "Temperature unit set to °" + v).then(function () { if (state.tab === "system") loadSystem(true); });
+    saveSettings({ temp_unit: v }, "Temperature unit set to °" + v).then(function () { if (state.tab === "system") loadSysTab(true); });
   });
   $("#ntfyEnabled").addEventListener("change", function (e) { saveSettings({ ntfy_enabled: e.target.checked }, "Push alerts " + (e.target.checked ? "on" : "off")); });
   $("#ntfyCopy").addEventListener("click", function () {
@@ -1750,6 +1751,7 @@
       if (closeModeMenu()) { $("#enginePill").focus(); return; }
       if (!$("#lightbox").classList.contains("hidden")) { closeLightbox(); return; }
       if (state.threadsOpen && thr.editing !== null && document.activeElement && document.activeElement.closest(".thr-edit")) { thr.editing = null; renderThreads(); return; }
+      if (!$("#schedEditSheet").classList.contains("hidden")) { closeSchedEdit(); return; }
       if (!$("#fpSheet").classList.contains("hidden")) { closeFilePreview(); return; }
       if (state.drawerOpen) { closeDrawer(); return; }
       if (state.threadsOpen) { closeThreads(); return; }
@@ -1763,7 +1765,6 @@
       e.preventDefault();
       if (state.tab !== "chat") setTab("chat");
       openDrawer(); setTimeout(function () { var ds = $("#drawerChatSearch"); if (ds) ds.focus(); }, 60);
-      setTimeout(function () { var cs = $("#chatSearch"); if (cs) cs.focus({ preventScroll: true }); }, 60);
       return;
     }
     if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -2241,8 +2242,377 @@
       }
       sheet.addEventListener("touchend", end); sheet.addEventListener("touchcancel", end);
     }
-    wire($("#sheet"), closeSheet); wire($("#threadsSheet"), closeThreads); wire($("#mupSheet"), closeMup); wire($("#fpSheet"), closeFilePreview);
+    wire($("#sheet"), closeSheet); wire($("#threadsSheet"), closeThreads); wire($("#mupSheet"), closeMup); wire($("#fpSheet"), closeFilePreview); wire($("#schedEditSheet"), closeSchedEdit);
   })();
+
+
+  // ---------- v2.4.1: Work Schedule OCR (Phase 1B)
+  var sched = { list: [], activeId: null, parsing: false, confirmDel: null, editMode: null, editIdx: -1, editStatus: "scheduled" };
+  var SCHED_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+  function fmtDateShort(iso) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
+    var p = iso.split("-"), d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+  function fmtWeekRange(sc) {
+    var a = fmtDateShort(sc.week_start), b = fmtDateShort(sc.week_end);
+    if (a && b && sc.week_start !== sc.week_end) {
+      var yr = sc.week_end ? ", " + sc.week_end.slice(0, 4) : "";
+      return a + " – " + b + yr;
+    }
+    return a || b || ("Schedule #" + sc.id);
+  }
+  function fmt12h(hhmm) {
+    if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return hhmm || "";
+    var p = hhmm.split(":"), h = Number(p[0]), m = p[1];
+    var am = h < 12 ? "AM" : "PM", h12 = h % 12 || 12;
+    return h12 + ":" + m + " " + am;
+  }
+  function shiftHours(sh) {
+    if (!sh || sh.status !== "scheduled" || !sh.start_time || !sh.end_time) return null;
+    if (!/^\d{2}:\d{2}$/.test(sh.start_time) || !/^\d{2}:\d{2}$/.test(sh.end_time)) return null;
+    var a = sh.start_time.split(":"), b = sh.end_time.split(":");
+    var sm = Number(a[0]) * 60 + Number(a[1]), em = Number(b[0]) * 60 + Number(b[1]);
+    if (em === sm) return 0;
+    if (em < sm) em += 1440;
+    return Math.round(((em - sm) / 60) * 100) / 100;
+  }
+  function fmtHrs(v) {
+    if (v == null || isNaN(v)) return "0h";
+    var n = Math.round(Number(v) * 100) / 100;
+    return (n % 1 === 0 ? String(n) : n.toFixed(2).replace(/0$/, "")) + "h";
+  }
+  function setSchedStatus(kind, htmlMsg) {
+    var el = $("#schedStatus");
+    if (!el) return;
+    if (!kind) { el.className = "sched-status hidden"; el.innerHTML = ""; return; }
+    el.className = "sched-status " + kind;
+    el.innerHTML = htmlMsg;
+  }
+  function activeSchedule() {
+    for (var i = 0; i < sched.list.length; i++) if (sched.list[i].id === sched.activeId) return sched.list[i];
+    return sched.list[0] || null;
+  }
+  function loadSchedules() {
+    return api("/api/schedules").then(function (j) {
+      sched.list = j.schedules || [];
+      if (!sched.list.length) sched.activeId = null;
+      else if (!sched.list.some(function (x) { return x.id === sched.activeId; })) sched.activeId = sched.list[0].id;
+      renderSchedules();
+    }).catch(function (e) {
+      setSchedStatus("error", "<span>Couldn't load schedules: " + esc(e.message) + "</span>");
+    });
+  }
+  function renderSchedules() {
+    var weeksEl = $("#schedWeeks"), contentEl = $("#schedContent");
+    if (!weeksEl || !contentEl) return;
+    if (!sched.list.length) {
+      weeksEl.classList.add("hidden");
+      weeksEl.innerHTML = "";
+      contentEl.innerHTML = '<div class="card sched-shell">' +
+        '<div class="sched-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/><path d="M8 14h3M8 17h6"/></svg></div>' +
+        "<h2>No schedules saved yet</h2>" +
+        "<p>Upload a photo of your weekly work schedule to extract your shifts automatically with Gemini Vision, or tap <b>+ Add Week</b> to enter one by hand.</p>" +
+        '<div class="muted small">All schedules live in gabriel.db and are included in nightly backups.</div>' +
+        "</div>";
+      return;
+    }
+    if (sched.list.length > 1) {
+      weeksEl.classList.remove("hidden");
+      weeksEl.innerHTML = sched.list.map(function (sc) {
+        var on = sc.id === sched.activeId;
+        var lbl = fmtDateShort(sc.week_start) || ("Week #" + sc.id);
+        return '<button type="button" role="tab" aria-selected="' + (on ? "true" : "false") + '" class="sched-week-pill' + (on ? " on" : "") + '" data-wid="' + sc.id + '">' + esc(lbl) + "</button>";
+      }).join("");
+    } else {
+      weeksEl.classList.add("hidden");
+      weeksEl.innerHTML = "";
+    }
+
+    var sc = activeSchedule();
+    var shifts = sc.shifts || [];
+    var workDays = shifts.filter(function (x) { return x.status === "scheduled"; }).length;
+    var dispHrs = sc.total_hours != null ? sc.total_hours : sc.calculated_hours;
+    var hrsText = fmtHrs(dispHrs) + " total";
+    if (sc.total_hours != null && Math.abs(Number(sc.total_hours) - Number(sc.calculated_hours || 0)) > 0.5) {
+      hrsText += " (calc " + fmtHrs(sc.calculated_hours) + ")";
+    }
+    var chips = '<span class="sched-chip em">' + esc(workDays + (workDays === 1 ? " shift" : " shifts")) + "</span>" +
+      '<span class="sched-chip">' + esc(hrsText) + "</span>";
+    if (sc.store_number) chips += '<span class="sched-chip">Store #' + esc(sc.store_number) + "</span>";
+    if (sc.employee_name) chips += '<span class="sched-chip">' + esc(sc.employee_name) + "</span>";
+
+    var delBtn = sched.confirmDel === sc.id
+      ? '<button type="button" class="btn small danger" id="schedDelConfirm">Confirm Delete</button><button type="button" class="btn small ghost" id="schedDelCancel">Keep</button>'
+      : '<button type="button" class="btn small danger" id="schedDelBtn">Delete Week</button>';
+
+    var sumHtml = '<div class="card sched-summary">' +
+      '<div class="sched-sum-top"><div class="sched-sum-range">' + esc(fmtWeekRange(sc)) + "</div></div>" +
+      '<div class="sched-sum-meta">' + chips + "</div>" +
+      '<div class="sched-sum-actions">' +
+        '<button type="button" class="btn small" id="schedEditWeekBtn">Edit Week</button>' +
+        (sc.has_image && sc.image_url ? '<button type="button" class="btn small" id="schedViewPhotoBtn">View Photo</button>' : "") +
+        delBtn +
+      "</div></div>";
+
+    var warnHtml = "";
+    if (sc.warnings && sc.warnings.length) {
+      warnHtml = '<div class="sched-warns"><b>Heads up — double-check these notes:</b><ul>' +
+        sc.warnings.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") +
+        "</ul></div>";
+    }
+
+    var daysHtml = '<div class="sched-days">' + shifts.map(function (sh, idx) {
+      var st = sh.status === "scheduled" || sh.status === "off" ? sh.status : "unknown";
+      var dayLabel = sh.day_of_week || ("Day " + (idx + 1));
+      var dtLabel = fmtDateShort(sh.date);
+      var timeTxt = "Check photo";
+      var badgeTxt = "Check photo";
+      var durTxt = "";
+      if (st === "off") { timeTxt = "Day Off"; badgeTxt = "Off"; }
+      else if (st === "scheduled") {
+        if (sh.start_time && sh.end_time) {
+          timeTxt = fmt12h(sh.start_time) + " – " + fmt12h(sh.end_time);
+          var dh = shiftHours(sh);
+          if (dh != null) durTxt = fmtHrs(dh);
+        } else { timeTxt = "Time missing — tap to set"; }
+        badgeTxt = sh.role || "Scheduled";
+      } else if (sh.start_time || sh.end_time) {
+        timeTxt = (sh.start_time ? fmt12h(sh.start_time) : "?") + " – " + (sh.end_time ? fmt12h(sh.end_time) : "?");
+      }
+      return '<button type="button" class="sched-day ' + st + '" data-sidx="' + idx + '">' +
+        '<div class="sched-day-l">' +
+          '<div class="sched-day-head"><span class="sched-day-name">' + esc(dayLabel) + "</span>" +
+          (dtLabel ? '<span class="sched-day-date">' + esc(dtLabel) + "</span>" : "") + "</div>" +
+          '<div class="sched-day-time">' + esc(timeTxt) + "</div>" +
+          (sh.notes ? '<div class="sched-day-note">' + esc(sh.notes) + "</div>" : "") +
+        "</div>" +
+        '<div class="sched-day-r"><span class="sched-badge ' + st + '">' + esc(badgeTxt) + "</span>" +
+        (durTxt ? '<span class="sched-dur">' + esc(durTxt) + "</span>" : "") +
+        "</div></button>";
+    }).join("") + "</div>";
+
+    contentEl.innerHTML = sumHtml + warnHtml + daysHtml;
+  }
+
+  function setEditStatus(st) {
+    sched.editStatus = st;
+    $$("#seStatus button").forEach(function (b) { b.classList.toggle("on", b.dataset.st === st); });
+    $("#seTimeRow").classList.toggle("hidden", st === "off");
+  }
+  function openSchedShiftEdit(idx) {
+    var sc = activeSchedule();
+    if (!sc || !sc.shifts || !sc.shifts[idx]) return;
+    var sh = sc.shifts[idx];
+    sched.editMode = "shift";
+    sched.editIdx = idx;
+    $("#schedEditTitle").textContent = "Edit " + (sh.day_of_week || "Shift");
+    $("#schedEditSub").textContent = fmtDateShort(sh.date) || fmtWeekRange(sc);
+    $("#schedShiftFields").classList.remove("hidden");
+    $("#schedWeekFields").classList.add("hidden");
+    $("#seDate").value = sh.date || "";
+    $("#seDay").value = sh.day_of_week || "";
+    setEditStatus(sh.status === "off" || sh.status === "unknown" ? sh.status : "scheduled");
+    $("#seStart").value = sh.start_time || "";
+    $("#seEnd").value = sh.end_time || "";
+    $("#seRole").value = sh.role || "";
+    $("#seNotes").value = sh.notes || "";
+    $("#schedEditSave").textContent = "Save Shift";
+    rememberFocus();
+    $("#schedEditBackdrop").classList.remove("hidden");
+    $("#schedEditSheet").classList.remove("hidden");
+    focusDialog($("#schedEditSheet"));
+  }
+  function openSchedWeekEdit(isNew) {
+    var sc = isNew ? null : activeSchedule();
+    sched.editMode = isNew ? "new-week" : "week";
+    sched.editIdx = -1;
+    $("#schedEditTitle").textContent = isNew ? "Add Schedule Week" : "Edit Week Details";
+    $("#schedEditSub").textContent = isNew ? "Creates 7 editable day cards" : fmtWeekRange(sc);
+    $("#schedShiftFields").classList.add("hidden");
+    $("#schedWeekFields").classList.remove("hidden");
+    if (isNew) {
+      var now = new Date();
+      var day = now.getDay(), diff = now.getDate() - day + (day === 0 ? -6 : 1);
+      var mon = new Date(now.getFullYear(), now.getMonth(), diff);
+      var sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+      var iso = function (d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+      $("#swStart").value = iso(mon);
+      $("#swEnd").value = iso(sun);
+      $("#swStore").value = "";
+      $("#swHours").value = "";
+      $("#swEmp").value = "";
+      $("#schedEditSave").textContent = "Create Week";
+    } else {
+      $("#swStart").value = sc.week_start || "";
+      $("#swEnd").value = sc.week_end || "";
+      $("#swStore").value = sc.store_number || "";
+      $("#swHours").value = sc.total_hours != null ? String(sc.total_hours) : "";
+      $("#swEmp").value = sc.employee_name || "";
+      $("#schedEditSave").textContent = "Save Week";
+    }
+    rememberFocus();
+    $("#schedEditBackdrop").classList.remove("hidden");
+    $("#schedEditSheet").classList.remove("hidden");
+    focusDialog($("#schedEditSheet"));
+  }
+  function closeSchedEdit() {
+    if ($("#schedEditSheet").classList.contains("hidden")) return;
+    $("#schedEditSheet").classList.add("hidden");
+    $("#schedEditBackdrop").classList.add("hidden");
+    restoreFocus();
+  }
+  function makeBlankWeekShifts(startIso) {
+    var out = [], base = null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(startIso || "")) {
+      var p = startIso.split("-");
+      base = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    }
+    for (var i = 0; i < 7; i++) {
+      var dStr = null, dow = SCHED_DAYS[i];
+      if (base) {
+        var d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+        dStr = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+        dow = SCHED_DAYS[(d.getDay() + 6) % 7];
+      }
+      out.push({ date: dStr, day_of_week: dow, status: "off", start_time: null, end_time: null, role: null, notes: null });
+    }
+    return out;
+  }
+
+  $("#schedUploadBtn").addEventListener("click", function () { if (!sched.parsing) $("#schedFile").click(); });
+  $("#schedAddWeekBtn").addEventListener("click", function () { openSchedWeekEdit(true); });
+  $("#schedFile").addEventListener("change", function (e) {
+    var f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > 15 * 1024 * 1024) {
+      setSchedStatus("error", "<span>Image is larger than 15 MB. Please upload a smaller photo.</span>");
+      return;
+    }
+    sched.parsing = true;
+    $("#schedUploadBtn").disabled = true;
+    $("#schedUploadLabel").textContent = "Reading…";
+    setSchedStatus("parsing", '<span class="sched-spinner" aria-hidden="true"></span><span>Reading schedule with Gemini Vision…</span>');
+    var fd = new FormData();
+    fd.append("file", f, f.name || "schedule.jpg");
+    fetch("/api/schedules/ocr", { method: "POST", body: fd }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, data: j }; });
+    }).then(function (res) {
+      if (!res.ok || !res.data.ok) {
+        setSchedStatus("error", "<span>" + esc(res.data.error || "Could not read that schedule image.") + "</span>");
+        return;
+      }
+      var rec = res.data.schedule;
+      sched.activeId = rec.id;
+      sched.confirmDel = null;
+      if (rec.warnings && rec.warnings.length) {
+        setSchedStatus("warn", "<span>Schedule imported with " + rec.warnings.length + " note(s) to check below.</span>");
+      } else {
+        setSchedStatus("", "");
+      }
+      toast("Schedule imported");
+      return loadSchedules();
+    }).catch(function (err) {
+      setSchedStatus("error", "<span>Upload failed: " + esc(err.message) + "</span>");
+    }).then(function () {
+      sched.parsing = false;
+      $("#schedUploadBtn").disabled = false;
+      $("#schedUploadLabel").textContent = "Upload Schedule Photo";
+    });
+  });
+
+  $("#schedWeeks").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-wid]");
+    if (!b) return;
+    sched.activeId = Number(b.dataset.wid);
+    sched.confirmDel = null;
+    renderSchedules();
+  });
+  $("#schedContent").addEventListener("click", function (e) {
+    var dayBtn = e.target.closest("button[data-sidx]");
+    if (dayBtn) { openSchedShiftEdit(Number(dayBtn.dataset.sidx)); return; }
+    if (e.target.closest("#schedEditWeekBtn")) { openSchedWeekEdit(false); return; }
+    if (e.target.closest("#schedViewPhotoBtn")) {
+      var sc = activeSchedule();
+      if (sc && sc.image_url) { rememberFocus(); $("#lightboxImg").src = sc.image_url; $("#lightbox").classList.remove("hidden"); focusDialog($("#lightbox")); }
+      return;
+    }
+    if (e.target.closest("#schedDelBtn")) { sched.confirmDel = activeSchedule().id; renderSchedules(); return; }
+    if (e.target.closest("#schedDelCancel")) { sched.confirmDel = null; renderSchedules(); return; }
+    if (e.target.closest("#schedDelConfirm")) {
+      var target = activeSchedule();
+      if (!target) return;
+      api("/api/schedules/" + target.id, { method: "DELETE" }).then(function () {
+        sched.confirmDel = null;
+        toast("Schedule deleted");
+        return loadSchedules();
+      }).catch(function (err) { toast("Delete failed: " + err.message); });
+    }
+  });
+
+  $("#seStatus").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-st]");
+    if (b) setEditStatus(b.dataset.st);
+  });
+  $("#schedEditClose").addEventListener("click", closeSchedEdit);
+  $("#schedEditBackdrop").addEventListener("click", closeSchedEdit);
+  $("#schedEditSave").addEventListener("click", function () {
+    var btn = $("#schedEditSave");
+    btn.disabled = true;
+    var p;
+    if (sched.editMode === "new-week") {
+      var ws = $("#swStart").value || "";
+      var hrsVal = $("#swHours").value.trim();
+      p = api("/api/schedules", {
+        method: "POST",
+        body: {
+          week_start: ws,
+          week_end: $("#swEnd").value || "",
+          store_number: $("#swStore").value.trim(),
+          employee_name: $("#swEmp").value.trim(),
+          total_hours: hrsVal === "" ? null : Number(hrsVal),
+          shifts: makeBlankWeekShifts(ws),
+        },
+      }).then(function (j) { sched.activeId = j.schedule.id; toast("Week created"); });
+    } else if (sched.editMode === "week") {
+      var sc = activeSchedule();
+      var hv = $("#swHours").value.trim();
+      p = api("/api/schedules/" + sc.id, {
+        method: "PUT",
+        body: {
+          week_start: $("#swStart").value || "",
+          week_end: $("#swEnd").value || "",
+          store_number: $("#swStore").value.trim(),
+          employee_name: $("#swEmp").value.trim(),
+          total_hours: hv === "" ? null : Number(hv),
+        },
+      }).then(function () { toast("Week updated"); });
+    } else {
+      var sc2 = activeSchedule();
+      var copy = (sc2.shifts || []).map(function (x) { return Object.assign({}, x); });
+      var st = sched.editStatus;
+      copy[sched.editIdx] = {
+        date: $("#seDate").value || null,
+        day_of_week: $("#seDay").value || null,
+        status: st,
+        start_time: st === "off" ? null : ($("#seStart").value || null),
+        end_time: st === "off" ? null : ($("#seEnd").value || null),
+        role: $("#seRole").value.trim() || null,
+        notes: $("#seNotes").value.trim() || null,
+      };
+      p = api("/api/schedules/" + sc2.id, { method: "PUT", body: { shifts: copy } }).then(function () { toast("Shift saved"); });
+    }
+    p.then(function () {
+      closeSchedEdit();
+      return loadSchedules();
+    }).catch(function (err) {
+      toast("Save failed: " + err.message);
+    }).then(function () {
+      btn.disabled = false;
+    });
+  });
 
   // ---------- boot
   loadHealth(); setInterval(function () { if (!document.hidden) loadHealth(); }, 30000);
