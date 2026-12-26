@@ -1,7 +1,5 @@
-"""Automated regression test suite for Gracie v2.8.3 (<3s, zero external deps)."""
-import json
+"""Automated regression test suite for Gracie v2.9.0 (<3s, zero external deps)."""
 import os
-import sqlite3
 import sys
 import tempfile
 import threading
@@ -48,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "2.8.3")
+        self.assertEqual(server.VERSION, "2.9.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -116,14 +114,14 @@ class TestGracieFlagship(unittest.TestCase):
             self.assertEqual(n_msg, n_doc)
 
     def test_07_etag_304_security_headers_and_sw(self):
-        with urllib.request.urlopen(self._url("/app.js?v=2.8.3"), timeout=5) as r:
+        with urllib.request.urlopen(self._url("/app.js?v=2.9.0"), timeout=5) as r:
             self.assertEqual(r.status, 200)
             etag = r.headers.get("ETag")
             self.assertTrue(etag)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
             self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-        req304 = urllib.request.Request(self._url("/app.js?v=2.8.3"), headers={"If-None-Match": etag})
+        req304 = urllib.request.Request(self._url("/app.js?v=2.9.0"), headers={"If-None-Match": etag})
         try:
             urllib.request.urlopen(req304, timeout=5)
             self.fail("Expected HTTP 304")
@@ -197,6 +195,18 @@ class TestGracieV280(unittest.TestCase):
         self.assertEqual(s2["strength"], 50)
         cleaned = me.strip_mood_tags("Calm down *papi*, *Me encanta* when you apologize.")
         self.assertEqual(cleaned, "Calm down papi, Me encanta when you apologize.")
+
+    def test_14_db_closing_and_modular_imports(self):
+        import sqlite3 as _sq
+        import db_layer
+        import pi_metrics
+        with server.db() as c:
+            self.assertEqual(c.execute("SELECT 1").fetchone()[0], 1)
+        with self.assertRaises(_sq.ProgrammingError):
+            c.execute("SELECT 1")
+        self.assertEqual(pi_metrics.c_to_f(0), 32.0)
+        self.assertEqual(pi_metrics.fmt_uptime(3661), "1h 1m")
+        self.assertTrue(hasattr(db_layer, "open_db"))
 
 
 if __name__ == "__main__":

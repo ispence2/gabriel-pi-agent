@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.8.3";
+  var APP_VERSION = "2.9.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -21,7 +21,6 @@
   }
   var toastT;
   function toast(msg) { var t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove("show"); }, 2200); }
-  function gb(n) { return (n / 1073741824).toFixed(1); }
   function pctClass(p) { return p >= 90 ? "bad" : p >= 75 ? "warn" : ""; }
   function svg(path) { return '<svg viewBox="0 0 24 24">' + path + "</svg>"; }
   var ICON_CHEV = svg('<path d="m9 6 6 6-6 6"/>');
@@ -2212,15 +2211,6 @@
 
   // ---------- threads drawer
   var thr = { list: [], editing: null, confirmDel: null, timer: null, query: "" };
-  function openThreads() {
-    rememberFocus();
-    state.threadsOpen = true;
-    $("#threadsSheet").classList.add("open"); $("#threadsSheet").setAttribute("aria-hidden", "false");
-    $("#threadsBackdrop").classList.remove("hidden");
-    thr.editing = null; thr.confirmDel = null;
-    focusDialog($("#threadsSheet"));
-    loadThreads();
-  }
   function closeThreads() {
     state.threadsOpen = false;
     $("#threadsSheet").classList.remove("open"); $("#threadsSheet").setAttribute("aria-hidden", "true");

@@ -26,7 +26,10 @@ import time
 import urllib.error
 import urllib.request
 import mood_engine
+import db_layer
+import pi_metrics
 import voice_tts
+from pi_metrics import c_to_f, cpu_percent, disk, fmt_uptime, gib, human, ips, meminfo, read, run
 import secrets
 import shutil
 import ssl
@@ -43,7 +46,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.8.3"
+VERSION = "2.9.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -187,90 +190,16 @@ SEED_MEMORIES = [
     "__DEVICE__ runs __OWNER__'s Docker homelab apps, Tailscale HTTPS, Taildrop, and Maid Bot (which auto-sorts files dropped on the USB drive).",
 ]
 # ----------------------------------------------------------------------------- database
-
-_DB_PRAGMAS = ("PRAGMA synchronous=NORMAL", "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-16000",
-               "PRAGMA mmap_size=67108864", "PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON")
-
-
 def db():
-    c = sqlite3.connect(DB_PATH, timeout=15)
-    c.row_factory = sqlite3.Row
-    for pr in _DB_PRAGMAS:          # perf: per-connection tuning (WAL itself is persistent, set in init_db)
-        try:
-            c.execute(pr)
-        except sqlite3.Error:
-            pass
-    return c
+    return db_layer.open_db(DB_PATH)
 
 
 def db_maintain():
-    """perf: refresh planner stats, fold the WAL back into the DB, keep the DB files private (600)."""
-    try:
-        c = db()
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("ANALYZE")
-        c.execute("PRAGMA optimize")
-        c.commit()
-        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        c.close()
-    except sqlite3.Error as e:
-        print("db_maintain: %s" % e, flush=True)
-    for suf in ("", "-wal", "-shm"):
-        try:
-            os.chmod(DB_PATH + suf, 0o600)
-        except OSError:
-            pass
+    return db_layer.maintain_db(DB_PATH)
 
 
 def init_db():
-    with db() as c:
-        c.execute("PRAGMA journal_mode=WAL")
-        c.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS messages(
-              id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL, content TEXT NOT NULL,
-              tools_used TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
-            CREATE TABLE IF NOT EXISTS memories(
-              id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL,
-              created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
-            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS knowledge(
-              id INTEGER PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL, path TEXT, tags TEXT,
-              content TEXT NOT NULL, created_at TEXT, updated_at TEXT);
-            CREATE UNIQUE INDEX IF NOT EXISTS knowledge_path ON knowledge(path) WHERE path IS NOT NULL;
-            CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(title, tags, content, content='knowledge', content_rowid='id');
-            CREATE TRIGGER IF NOT EXISTS knowledge_ai AFTER INSERT ON knowledge BEGIN
-              INSERT INTO knowledge_fts(rowid, title, tags, content) VALUES (new.id, new.title, new.tags, new.content); END;
-            CREATE TRIGGER IF NOT EXISTS knowledge_ad AFTER DELETE ON knowledge BEGIN
-              INSERT INTO knowledge_fts(knowledge_fts, rowid, title, tags, content) VALUES ('delete', old.id, old.title, old.tags, old.content); END;
-            CREATE TRIGGER IF NOT EXISTS knowledge_au AFTER UPDATE ON knowledge BEGIN
-              INSERT INTO knowledge_fts(knowledge_fts, rowid, title, tags, content) VALUES ('delete', old.id, old.title, old.tags, old.content);
-              INSERT INTO knowledge_fts(rowid, title, tags, content) VALUES (new.id, new.title, new.tags, new.content); END;
-            CREATE TABLE IF NOT EXISTS knowledge_chunks(
-              id INTEGER PRIMARY KEY, kid INTEGER NOT NULL, part INTEGER NOT NULL, parts INTEGER NOT NULL, content TEXT NOT NULL);
-            CREATE INDEX IF NOT EXISTS knowledge_chunks_kid ON knowledge_chunks(kid);
-            CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(content, content='knowledge_chunks', content_rowid='id');
-            CREATE TRIGGER IF NOT EXISTS knowledge_chunks_ai AFTER INSERT ON knowledge_chunks BEGIN
-              INSERT INTO knowledge_chunks_fts(rowid, content) VALUES (new.id, new.content); END;
-            CREATE TRIGGER IF NOT EXISTS knowledge_chunks_ad AFTER DELETE ON knowledge_chunks BEGIN
-              INSERT INTO knowledge_chunks_fts(knowledge_chunks_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
-            CREATE TRIGGER IF NOT EXISTS knowledge_ad_chunks AFTER DELETE ON knowledge BEGIN
-              DELETE FROM knowledge_chunks WHERE kid = old.id; END;
-            CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, content='messages', content_rowid='id');
-            CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-              INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
-            CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-              INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
-            CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
-              INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
-              INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
-            """
-        )
-        if not c.execute("SELECT 1 FROM settings WHERE key='_seeded'").fetchone():
-            if c.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0:
-                c.executemany("INSERT INTO memories(content) VALUES(?)", [(m,) for m in SEED_MEMORIES])
-            c.execute("INSERT OR REPLACE INTO settings VALUES('_seeded', 'true')")
-
+    return db_layer.init_core_schema(DB_PATH, SEED_MEMORIES)
 
 # v2.3.7: NSFW mode gets its own, completely separate base persona. It is NOT Gracie and never sees Gracie's persona,
 # custom instructions or memories; Gracie (Default/Turbo) never sees NSFW chats.
@@ -540,20 +469,8 @@ def history(limit=200, conversation_id=None, all_threads=False):
 
 # ----------------------------------------------------------------------------- helpers
 
-def run(args, timeout=10):
-    try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-        return p.returncode, p.stdout, p.stderr
-    except Exception as e:  # noqa: BLE001
-        return 1, "", str(e)
 
 
-def read(path):
-    try:
-        with open(path, "r", errors="replace") as f:
-            return f.read()
-    except OSError:
-        return ""
 
 
 def ollama_json(path, payload=None, timeout=10):
@@ -566,88 +483,22 @@ def ollama_json(path, payload=None, timeout=10):
         return None
 
 
-def gib(n):
-    return round(n / 1024 ** 3, 1)
 
 
-def human(n):
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1024 or unit == "TB":
-            return ("%d %s" % (n, unit)) if unit == "B" else ("%.1f %s" % (n, unit))
-        n /= 1024.0
-    return str(n)
 
 
-def fmt_uptime(sec):
-    sec = int(sec)
-    d, sec = divmod(sec, 86400)
-    h, sec = divmod(sec, 3600)
-    m = sec // 60
-    parts = (["%dd" % d] if d else []) + (["%dh" % h] if h or d else []) + ["%dm" % m]
-    return " ".join(parts)
 
 
 _CPU_LOCK = threading.Lock()
 _CPU_PREV = {"t": 0.0, "tot": 0, "idle": 0, "pct": 0.0}
 
 
-def cpu_percent():
-    """CPU busy % since the previous reading (the System tab polls every 15 s), so no blocking sleep.
-    Falls back to a short 0.25 s sample on the first call or after a long idle gap."""
-    def snap():
-        v = [int(x) for x in read("/proc/stat").splitlines()[0].split()[1:]]
-        return sum(v), v[3] + v[4]
-    with _CPU_LOCK:
-        now = time.monotonic()
-        prev = dict(_CPU_PREV)
-        if prev["t"] and now - prev["t"] < 0.25:
-            return prev["pct"]
-        if not prev["t"] or now - prev["t"] > 60:
-            prev["tot"], prev["idle"] = snap()
-            time.sleep(0.25)
-            now = time.monotonic()
-        t2, i2 = snap()
-        dt = t2 - prev["tot"]
-        pct = round(100.0 * (1 - (i2 - prev["idle"]) / dt), 1) if dt else prev["pct"]
-        _CPU_PREV.update(t=now, tot=t2, idle=i2, pct=pct)
-        return pct
 
 
-def meminfo():
-    m = {}
-    for line in read("/proc/meminfo").splitlines():
-        k, v = line.split(":", 1)
-        m[k] = int(v.split()[0]) * 1024
-    return m
 
 
-def disk(path):
-    try:
-        s = os.statvfs(path)
-    except OSError:
-        return None
-    total = s.f_blocks * s.f_frsize
-    avail = s.f_bavail * s.f_frsize
-    used = (s.f_blocks - s.f_bfree) * s.f_frsize
-    pct = round(100.0 * used / (used + avail), 1) if used + avail else 0.0
-    return {"path": path, "total": total, "used": used, "avail": avail, "percent": pct,
-            "total_gib": gib(total), "used_gib": gib(used), "avail_gib": gib(avail),
-            "mounted": os.path.ismount(path) or path == "/"}
 
 
-def ips():
-    rc, out, _ = run(["ip", "-4", "-o", "addr", "show", "scope", "global"], 5)
-    lan, ts = [], []
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) < 4:
-            continue
-        ifc, addr = parts[1], parts[3].split("/")[0]
-        if ifc.startswith("tailscale"):
-            ts.append(addr)
-        elif ifc.startswith(("wlan", "eth", "en", "wl")):
-            lan.append(addr)
-    return (lan[0] if lan else None), (ts[0] if ts else None)
 
 
 def ollama_status():
@@ -662,8 +513,6 @@ def ollama_status():
 
 # ----------------------------------------------------------------------------- body tools
 
-def c_to_f(c):
-    return None if c is None else round(c * 9.0 / 5.0 + 32.0, 1)
 
 
 def get_temp_unit(settings=None):
@@ -1481,64 +1330,6 @@ APP_STATUS_RE = re.compile(r"\b(check|status|running|up|down|working|health|heal
 SPACE_RE = re.compile(r"\b(space|free|left|full|capacity|room|how much)\b", re.I)
 
 
-def plan_tools(text):
-    t = text.lower().strip()
-    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:(?:gracie|gabriel)[,:]?\s+)?(?:please\s+)?remember(?:\s+that)?[:,]?\s+(.+)$", text, re.I | re.S)
-    if m and not re.match(r"^(what|when|if|how|why|who|me)\b", m.group(1).strip(), re.I):
-        return [("remember_fact", {"content": m.group(1).strip().rstrip(".!")})]
-    m = re.match(r"^\s*(?:please\s+|hey\s+)?(?:(?:gracie|gabriel)[,:]?\s+)?(?:please\s+)?forget(?:\s+that|\s+about)?[:,]?\s+(.+)$", text, re.I | re.S)
-    if m:
-        return [("forget_fact", {"query": m.group(1).strip().rstrip(".!")})]
-
-    calls = []
-    names = set()
-    if re.search(r"\b(logs?|restart|reboot|bounce|containers?|docker)\b", t):
-        names = container_names()
-
-    def mention():
-        for n in sorted(names, key=len, reverse=True):
-            if re.search(r"(?<![\w-])" + re.escape(n.lower()) + r"(?![\w-])", t):
-                return n
-        return None
-
-    if re.search(r"\b(restart|reboot|bounce)\b", t) and not re.search(r"\b(should (i|we)|do (i|we) need|is it worth|why)\b", t):
-        n = mention()
-        if n:
-            return [("restart_container", {"name": n})]
-        calls.append(("get_containers", {}))
-    if re.search(r"\blogs?\b", t):
-        n = mention()
-        if n:
-            calls.append(("get_container_logs", {"name": n}))
-        elif not calls:
-            calls.append(("get_containers", {}))
-    if re.search(r"\b(containers?|docker|stacks?)\b", t) and not calls:
-        calls.append(("get_containers", {}))
-    if re.search(r"\b(apps?|applications?|immich|jellyfin|vaultwarden|home ?assistant|adguard|photos? backup|password vault)\b", t) \
-            and APP_STATUS_RE.search(t) and not any(c[0] in ("get_container_logs", "restart_container") for c in calls):
-        calls.append(("get_apps", {}))
-    if re.search(r"\bmaid\b", t):
-        calls.append(("get_maid_bot_status", {}))
-    if re.search(r"\b(vitals?|temps?|temperature|hot|cpu|ram|swap|load|uptime|health|healthy|disk|storage|space|"
-                 r"ip|ips|network|stats|drive|full|throttl\w*|your body|how are you feeling|how do you feel)\b"
-                 r"|\bmemory (usage|use|used|free)\b|\bhow much memory\b", t):
-        calls.append(("get_pi_vitals", {}))
-    if re.search(r"\b(usb|files?|folders?|browse|photos|music|movies|taildrop|inbox)\b", t) and not re.search(r"\bmaid\b", t) \
-            and not (SPACE_RE.search(t) and re.search(r"\b(usb|drive|storage|disk)\b", t)):
-        calls.append(("browse_usb_files", {"path": guess_usb_path(text)}))
-    if re.search(r"\b(tailnet|tailscale|taildrop|devices?|who'?s on|who is on|connected|peers?|iphone|laptop)\b", t) \
-            and not re.search(r"\b(services?|systemd|tailscaled)\b", t):
-        calls.append(("get_tailnet_status", {}))
-    if re.search(r"\b(services?|systemd|tailscaled|is \w+ (running|up|active))\b", t) and not any(c[0] == "get_tailnet_status" for c in calls):
-        calls.append(("check_services", {}))
-    if re.search(r"\b(memories|what do you remember|what do you know about me|list (your |my )?memor\w*)\b", t):
-        calls.append(("list_memories", {}))
-    seen, out = set(), []
-    for c in calls:
-        if c[0] not in seen:
-            seen.add(c[0])
-            out.append(c)
-    return out
 
 # ----------------------------------------------------------------------------- deterministic readouts
 
@@ -1573,27 +1364,6 @@ def throttle_text(f):
     return "%s (never throttled)" % f if f == "0x0" else "%s" % f
 
 
-def wants_from_text(text):
-    """Which vitals a pure lookup asked for; None = full readout."""
-    t = (text or "").lower()
-    if re.search(r"\b(vitals?|stats|health|healthy|everything|overall|status|feeling|feel|body|uptime|ip|ips|network)\b", t):
-        return None
-    w = set()
-    if re.search(r"\b(hot|temps?|temperature|warm|cool|thermal|heat|throttl\w*)\b", t):
-        w.add("temp")
-    if re.search(r"\bram\b|\bmemory (usage|use|used|free)\b|\bhow much memory\b|\bfree memory\b", t):
-        w.add("ram")
-    if re.search(r"\bswap\b", t):
-        w.add("swap")
-    if re.search(r"\b(cpu|load|busy|processor)\b", t):
-        w.add("cpu")
-    if re.search(r"\b(usb|drive|external)\b", t):
-        w.add("usb")
-    if re.search(r"\b(sd|sd card|microsd)\b", t):
-        w.add("sd")
-    if re.search(r"\b(disk|storage|space|full)\b", t) and not w & {"usb", "sd"}:
-        w |= {"usb", "sd"}
-    return w or None
 
 
 def vitals_readout(d, want=None, settings=None):
@@ -1667,12 +1437,6 @@ def compact_kv(r, settings=None):
     return txt[:1500]
 
 
-def apps_background():
-    return (OWNER + "'s apps already installed on " + DEVICE + ": " + "; ".join("%s (%s)" % (a[1], a[2]) for a in APPS) +
-            ". Also running: you (Gracie, on Ollama), Maid Bot (auto-sorts USB files), Tailscale with Taildrop. "
-            "RAM is limited (8 GB shared by these apps and your model), so lightweight Docker apps fit best. "
-            "Do not suggest apps that duplicate what he already has (Pi-hole = AdGuard Home, Plex/Emby = Jellyfin, "
-            "Bitwarden = Vaultwarden, PhotoPrism/Google Photos = Immich, openHAB = Home Assistant).")
 
 
 def bar_pct(p):
@@ -1739,18 +1503,6 @@ def summarize(r, settings=None):
 
 # ----------------------------------------------------------------------------- LLM
 
-def build_system(settings, mode=None):
-    mode = mode or brain_mode(settings)
-    base, extra = mode_persona(settings, mode)
-    parts = [BASE_PERSONA if mode != "nsfw" else base]
-    if extra:
-        parts.append(OWNER + "'s custom instructions:\n" + extra)
-    if mode == "nsfw":
-        return "\n\n".join(parts)
-    mems = list_memories_db()
-    if mems:
-        parts.append("Your saved memories:\n" + "\n".join("- " + m["content"] for m in reversed(mems)))
-    return "\n\n".join(parts)
 
 
 def llm_options(settings, num_predict=None):
@@ -1759,40 +1511,8 @@ def llm_options(settings, num_predict=None):
             "repeat_penalty": 1.12, "min_p": 0.06}
 
 
-def stream_llm(messages, settings, num_predict=None):
-    """Yields text deltas from Ollama /api/chat; final yield is a dict of stats."""
-    payload = {"model": settings["model"], "messages": messages, "stream": True, "keep_alive": -1,
-               "options": llm_options(settings, num_predict)}
-    req = urllib.request.Request(OLLAMA + "/api/chat", data=json.dumps(payload).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with LLM_LOCK:
-        with urllib.request.urlopen(req, timeout=600) as resp:
-            for raw in resp:
-                if not raw.strip():
-                    continue
-                chunk = json.loads(raw.decode())
-                if chunk.get("error"):
-                    raise RuntimeError(chunk["error"])
-                txt = (chunk.get("message") or {}).get("content", "")
-                if txt:
-                    yield txt
-                if chunk.get("done"):
-                    ed = chunk.get("eval_duration") or 0
-                    yield {"eval_count": chunk.get("eval_count"),
-                           "tok_per_s": round(chunk.get("eval_count", 0) / (ed / 1e9), 2) if ed else None,
-                           "total_s": round((chunk.get("total_duration") or 0) / 1e9, 1),
-                           "load_s": round((chunk.get("load_duration") or 0) / 1e9, 1)}
 
 
-def recent_context(exclude_id):
-    """Last few complete user->assistant exchanges (unanswered/aborted user turns are dropped)."""
-    rows = [m for m in history(HISTORY_TURNS * 2 + 6, all_threads=True) if m["id"] != exclude_id]
-    pairs = []
-    for i, m in enumerate(rows):
-        if m["role"] == "assistant" and i > 0 and rows[i - 1]["role"] == "user" and m["content"].strip():
-            pairs.append({"role": "user", "content": rows[i - 1]["content"][:800]})
-            pairs.append({"role": "assistant", "content": m["content"][:800]})
-    return pairs[-HISTORY_TURNS * 2:]
 
 
 # ----------------------------------------------------------------------------- v2.0 Phase 2: web search & page fetch (stdlib only)
@@ -2039,13 +1759,6 @@ STOPWORDS = set("a an and are as at be by can do does for from how i in is it me
                 "this to use uses used what when where which who why with you your about knowledge base kb note notes find look up".split())
 
 
-def _kb_row(r, full=False):
-    d = dict(r)
-    if not full:
-        c = d.pop("content", "") or ""
-        d["preview"] = re.sub(r"\s+", " ", c[:220]).strip()
-        d["chars"] = len(c)
-    return d
 
 
 def kb_save(title, content, tags="", source="learned", path=None):
@@ -4934,16 +4647,6 @@ def _fmt_12h(hhmm):
     return "%d:%02d %s" % (h12, mn, ampm)
 
 
-def _fmt_12h_compact(hhmm):
-    if not hhmm:
-        return ""
-    m = HHMM_RE.match(str(hhmm))
-    if not m:
-        return str(hhmm)
-    h, mn = int(m.group(1)), int(m.group(2))
-    am = "a" if h < 12 else "p"
-    h12 = h % 12 or 12
-    return ("%d%s" % (h12, am)) if mn == 0 else ("%d:%02d%s" % (h12, mn, am))
 
 
 def _clean_short(val, max_len=120):
@@ -5511,8 +5214,6 @@ def _schedule_vision_candidates(settings):
     return [("%s/models/%s:generateContent" % (native_base, urllib.parse.quote(m, safe="-._")), m, True) for m in models]
 
 
-def _schedule_gemini_endpoint(settings):
-    return _schedule_vision_candidates(settings)[0]
 
 
 def parse_schedule_image(image_bytes, mime_type, settings=None):
