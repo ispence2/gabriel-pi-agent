@@ -257,8 +257,8 @@ def detect_loft_roleplay(reply_text, tools_used):
 
 
 _FORCE_LOFT_USER_RE = re.compile(
-    r"(?i)\b(?:build|craft|buy|purchase|brew|make)\s+(?:the|a|an|that|yourself|you)?\s*(?:clock|nixie|cafecito|coffee|arcade|cat|bed|lamp|poster|vinyl|synth|pdt|mirror|rug|bookshelf|fridge|hammock|telescope|koi|guitar|candle|lights|tape|box|crown|plant|bonsai|item)\b|"
-    r"\b(?:switch|cycle|turn|change)\s+(?:the\s+)?(?:loft\s+)?(?:lights|lighting|music|synth|tv|channel|song|track|book|computer)\b"
+    r"(?i)\b(?:build|craft|invent|buy|purchase|brew|make)\s+(?:the|a|an|that|yourself|you)?\s*(?:clock|nixie|cafecito|coffee|arcade|cat|bed|lamp|poster|vinyl|synth|pdt|mirror|rug|bookshelf|fridge|hammock|telescope|koi|guitar|candle|lights|tape|box|crown|plant|bonsai|item|something|anything|custom)\b|"
+    r"\b(?:switch|cycle|turn|change|watch|read|play|spin|open|use|check)\s+(?:on\s+)?(?:the\s+|your\s+|a\s+)?(?:loft\s+)?(?:lights|lighting|music|synth|tv|channel|song|track|vinyl|book|computer|clock)\b"
 )
 
 def wants_forced_loft_tool(user_text):
