@@ -170,8 +170,8 @@ ABILITY_SCHEMAS = [
     ),
     _fn(
         "evolve_my_traits",
-        "Add, list, or remove Gracie's own self-chosen personality/style traits stored safely in SQLite without editing code.",
-        {"action": {"type": "string", "enum": ["add", "list", "remove"]}, "trait": {"type": "string", "description": "One concise trait or style nuance"}, "category": {"type": "string", "description": "personality, humor, music, style, or loyalty"}, "id": {"type": "integer", "description": "Trait ID to remove"}},
+        "Playfully build and evolve Gracie's Soul Matrix: add/list/remove traits across ANY creative category (values, likes, dislikes, music, books_media, food, slang, quirks, contradictions, midnight_thoughts, boricua_roots, dreams_goals, or invent your own), OR run action='explore' to jump down a live web rabbit-hole on any topic you're curious about!",
+        {"action": {"type": "string", "enum": ["add", "list", "remove", "explore"]}, "trait": {"type": "string", "description": "One vivid trait, taste, dislike, quirk, or opinion"}, "category": {"type": "string", "description": "Any creative category (e.g. likes, dislikes, music, books_media, quirks, contradictions, boricua_roots, slang, dreams_goals, or your own)"}, "topic": {"type": "string", "description": "Optional rabbit-hole topic when action='explore'"}, "id": {"type": "integer", "description": "Trait ID to remove"}},
         ["action"],
     ),
     _fn(
@@ -782,12 +782,15 @@ def dispatch_ability(name, args, settings, db_fn):
         elif name == "evolve_my_traits":
             import memory_mind as _mm
             act = (a.get("action") or "list").lower()
-            if act == "add":
+            if act == "explore":
+                import autonomy as _au
+                res = _au.run_curiosity_explore(db_fn, settings, api_key=(settings or {}).get("_api_key", "") or os.environ.get("GEMINI_API_KEY", ""), topic=(a.get("topic") or "").strip())
+            elif act == "add":
                 res = {"ok": True, "trait": _mm.add_gracie_trait(db_fn, a.get("trait", ""), a.get("category", "personality"))}
             elif act == "remove":
                 res = _mm.remove_gracie_trait(db_fn, int(a.get("id") or 0))
             else:
-                res = {"ok": True, "traits": _mm.list_gracie_traits(db_fn, limit=15)}
+                res = {"ok": True, "traits": _mm.list_gracie_traits(db_fn, limit=25)}
         elif name == "inspect_my_github":
             res = inspect_my_github(section=a.get("section", "overview"))
         elif name == "inspect_my_ui":

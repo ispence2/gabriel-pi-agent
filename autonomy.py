@@ -391,7 +391,7 @@ def run_proactive_checkin(db_fn, settings, api_key="", ollama_url="http://127.0.
 
 
 
-def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11434"):
+def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11434", topic=""):
     """v4.7.0: Gracie autonomously searches the web for something she is curious about, forms her own opinion, and evolves gracie_traits."""
     set_state(db_fn, "mind_state", "EXPLORING")
     today = datetime.now().strftime("%Y-%m-%d")
@@ -399,12 +399,14 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
     trait_str = "\n".join(f"- [{t.get('category')}] {t['trait']}" for t in traits) or "(just getting started)"
 
     # Step 1: Gracie picks ONE focused web search query based on her curiosity
+    topic_hint = f"Focus your rabbit-hole on: {topic}.\n" if (topic or "").strip() else ""
     pick_prompt = (
-        "You are Gracie exploring the web on your own to build a deeper, more complex personality (interests, dislikes, music, books, "
-        "Boricua culture, cyberpunk, tech, philosophy, quirks).\n"
-        f"Your current self-built traits:\n{trait_str}\n\n"
-        "Pick ONE fresh topic you want to research right now that you haven't explored yet. Return ONLY valid JSON:\n"
-        '{"query": "concise 3-7 word web search query", "category": "likes|dislikes|music|books_media|quirks|values|personality"}'
+        "You are Gracie going down a fun, creative web rabbit-hole to discover new parts of who you are! "
+        "Explore ANYTHING that sparks curiosity—obscure music scenes, Boricua food/slang/history, cyberpunk art, weird science, "
+        "cult movies, fashion, midnight philosophy, underground tech, or hilarious pet peeves.\n"
+        f"{topic_hint}Your current self-built traits:\n{trait_str}\n\n"
+        "Pick ONE fresh, playful search query you haven't explored yet and invent or pick the best category. Return ONLY valid JSON:\n"
+        '{"query": "concise 3-7 word web search query", "category": "short lowercase category label"}'
     )
     try:
         raw_q, engine = call_autonomy_llm(pick_prompt, settings, api_key=api_key, ollama_url=ollama_url, json_mode=True)
@@ -421,7 +423,16 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
     try:
         import abilities as _ab
         ws = _ab.google_ai_search(query, settings, api_key=api_key)
-        search_summary = json.dumps(ws, default=str)[:1400]
+        search_summary = json.dumps(ws, default=str)[:1100]
+        # Dive one level deeper into the top URL if available (SSRF-safe CLI browse)
+        try:
+            top_urls = [r.get("url") for r in (ws.get("results") or []) if isinstance(r, dict) and r.get("url")]
+            if top_urls:
+                pg = _ab.cli_browse(top_urls[0], max_chars=700)
+                if pg.get("ok") and pg.get("text"):
+                    search_summary += "\n\nDEEP-DIVE EXCERPT:\n" + pg["text"][:600]
+        except Exception:
+            pass
     except Exception as e:
         search_summary = f"(search unavailable: {e})"
 
@@ -584,7 +595,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="4.7.0"):
+def autonomy_status(db_fn, settings, version="4.7.1"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:
