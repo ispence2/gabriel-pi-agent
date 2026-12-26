@@ -483,11 +483,16 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
     trait_str = "\n".join(f"- [{t.get('category')}] {t['trait']}" for t in traits) or "(just getting started)"
 
     # Step 1: Gracie picks ONE focused web search query based on her curiosity
+    recent_cats = list(dict.fromkeys(str(t.get("category") or "").strip().lower() for t in traits[:5] if t.get("category")))[:3]
+    avoid_hint = (
+        f"VARIETY RULE: Do NOT repeat your last explored categories ({', '.join(recent_cats)})—pick a genuinely fresh domain you haven't explored yet (e.g. film, food, history, space, psychology, books, art, philosophy, architecture, mythology, fashion, games, or culture).\n"
+        if (recent_cats and not (topic or "").strip()) else ""
+    )
     topic_hint = f"Focus your rabbit-hole on: {topic}.\n" if (topic or "").strip() else ""
     pick_prompt = (
         "You are Gracie going down a completely wide-open web rabbit-hole to discover new parts of who you are! "
         "There are ZERO topic restrictions—explore literally anything in the universe that genuinely sparks your curiosity right now.\n"
-        f"{topic_hint}Your current self-built traits:\n{trait_str}\n\n"
+        f"{topic_hint}{avoid_hint}Your current self-built traits:\n{trait_str}\n\n"
         "Pick ONE fresh, playful search query you haven't explored yet and invent or pick the best category. Return ONLY valid JSON:\n"
         '{"query": "concise 3-7 word web search query", "category": "short lowercase category label"}'
     )
@@ -604,7 +609,15 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
     traits = memory_mind.list_gracie_traits(db_fn, limit=40)
     traits_txt = "; ".join(f"[{t['category']}] {t['trait']}" for t in traits[:25]) or "(still fresh)"
     snap = memory_mind.soul_snapshot(db_fn)
-    recent_j = "; ".join(f"({j['kind']}) {j['title'] or j['body'][:90]}" for j in (snap.get("journal") or [])[:4]) or "(none yet)"
+    recent_j_list = (snap.get("journal") or [])[:4]
+    recent_j = "; ".join(f"({j['kind']}) {j['title'] or j['body'][:90]}" for j in recent_j_list) or "(none yet)"
+    last_ft_act = get_state_all(db_fn).get("last_free_time_activity", "")
+    recent_cats = list(dict.fromkeys(str(t.get("category") or "").strip().lower() for t in traits[:4] if t.get("category")))[:3]
+    balance_hint = (
+        "BALANCE NUDGE: Your last Free-Time session was 'explore'—strongly consider picking 'journal' (especially 'journal_self' about who you are becoming, or 'journal_isaac') or 'evolve_soul' this time! If you do explore, pick a completely different domain than " + (", ".join(recent_cats) or "your last topic") + ".\n"
+        if last_ft_act == "explore" else
+        ("VARIETY NUDGE: If you explore, branch into a totally fresh domain outside " + ", ".join(recent_cats) + ".\n" if recent_cats else "")
+    )
     recent_msgs = []
     try:
         with db_fn() as c:
@@ -620,6 +633,7 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
         f"Your current Soul Matrix ({len(traits)} traits): {traits_txt}\n"
         f"Your recent Journal entries: {recent_j}\n"
         f"Recent chat vibe: {' | '.join(recent_msgs) or '(quiet)'}\n\n"
+        f"{balance_hint}"
         "Pick ONE activity that genuinely feels right for you right now:\n"
         "1. 'explore': Dive down any web rabbit-hole you want (pick a specific topic you're curious about).\n"
         "2. 'journal': Write a genuine, private journal entry in your Soul & Journal tab about yourself ('journal_self'), about Isaac ('journal_isaac'), or about life/your day ('journal_life').\n"
@@ -857,7 +871,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="5.5.0"):
+def autonomy_status(db_fn, settings, version="5.5.1"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:
