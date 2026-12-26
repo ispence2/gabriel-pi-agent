@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.5.1";
+  var APP_VERSION = "2.6.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -261,21 +261,38 @@
 
   // ---------- navigation: 4 tabs + Settings gear (v1.2.0: one place per job)
   var TITLES = { chat: "Gracie", files: "Files", schedule: "Schedule", system: "System", memory: "Memory", settings: "Settings" };
-  var MOOD_KEYS = ["content", "caring", "excited", "thoughtful", "playful", "passionate"];
-  var MOOD_LABELS = { content: "Content", caring: "Caring", excited: "Excited", thoughtful: "Thoughtful", playful: "Playful", passionate: "Passionate" };
-  var activeMood = "content";
+  var MOOD_KEYS = ["content", "caring", "playful", "excited", "thoughtful", "calm", "focused", "proud", "annoyed", "pissed", "hurt", "flirty", "teasing", "seductive", "passionate", "afterglow"];
+  var MOOD_LABELS = {
+    content: "Content", caring: "Caring", playful: "Playful", excited: "Excited",
+    thoughtful: "Thoughtful", calm: "Calm", focused: "Focused", proud: "Proud",
+    annoyed: "Annoyed", pissed: "Pissed", hurt: "Hurt", flirty: "Flirty",
+    teasing: "Teasing", seductive: "Seductive", passionate: "Passionate", afterglow: "Afterglow"
+  };
+  var MOOD_THEME_COLORS = {
+    content: "#0C1124", caring: "#190C1C", playful: "#1B0B24", excited: "#1F110B",
+    thoughtful: "#0A1024", calm: "#08171B", focused: "#0B131D", proud: "#18140A",
+    annoyed: "#1C120A", pissed: "#1D090C", hurt: "#0C101E", flirty: "#1E0B1A",
+    teasing: "#1F0A1D", seductive: "#1A0A14", passionate: "#1E080F", afterglow: "#181016"
+  };
+  var activeMood = "content", activeMoodLevel = 1;
   function validMood(m) { return MOOD_KEYS.indexOf(m) >= 0 ? m : "content"; }
   function themeMode() { return (state.settings && state.settings.theme_mode === "pinned") ? "pinned" : "auto"; }
-  function applyMood(mood, force) {
+  function applyMood(mood, force, level) {
     var m = validMood(mood);
-    if (!force && themeMode() === "pinned") m = validMood(state.settings && state.settings.theme_mood);
+    var lv = (level === 1 || level === 2 || level === 3) ? level : activeMoodLevel || 1;
+    if (!force && themeMode() === "pinned") { m = validMood(state.settings && state.settings.theme_mood); lv = 2; }
     activeMood = m;
+    activeMoodLevel = lv;
     document.documentElement.setAttribute("data-mood", m);
     document.body.setAttribute("data-mood", m);
+    document.documentElement.setAttribute("data-mood-level", String(lv));
+    document.body.setAttribute("data-mood-level", String(lv));
+    var tc = document.querySelector('meta[name="theme-color"]');
+    if (tc && MOOD_THEME_COLORS[m]) tc.setAttribute("content", MOOD_THEME_COLORS[m]);
     var ind = $("#moodInd"), lbl = $("#moodLabel");
     if (ind && lbl) {
-      lbl.textContent = MOOD_LABELS[m] || "Content";
-      var showInd = state.tab === "chat" && curMode() !== "nsfw" && themeMode() === "auto";
+      lbl.textContent = (MOOD_LABELS[m] || "Content") + (lv >= 3 ? " · Intense" : "");
+      var showInd = state.tab === "chat" && themeMode() === "auto";
       ind.classList.toggle("hidden", !showInd);
     }
   }
@@ -502,7 +519,7 @@
     var qs = "/api/history?limit=200" + (convId ? "&conversation_id=" + encodeURIComponent(convId) : (state.conv ? "&conversation_id=" + state.conv : ""));
     return api(qs).then(function (j) {
       if (seq !== histSeq) return;
-      if (j.conversation) { state.conv = j.conversation.id; state.convTitle = j.conversation.title; state.convMode = j.conversation.mode === "nsfw" ? "nsfw" : "gabriel"; state.convCount = j.conversation.message_count || 0; }
+      if (j.conversation) { state.conv = j.conversation.id; state.convTitle = j.conversation.title; state.convMode = j.conversation.mode === "nsfw" ? "nsfw" : "gabriel"; state.convCount = j.conversation.message_count || 0; } if (j.conversation && j.conversation.mood && themeMode() === "auto") applyMood(j.conversation.mood, false, j.conversation.mood_level || 1);
       try { if (state.conv) localStorage.setItem("gabriel.conv", String(state.conv)); } catch (e) {}
       var sc = $("#chatScroll"), keepTop = opts.keepScroll ? sc.scrollTop : null;
       msgs.innerHTML = "";
@@ -617,7 +634,7 @@
               } else if (ev.type === "skill" || ev.type === "context") {
                 head.appendChild(ctxNote(ev.type, ev.text));
               } else if (ev.type === "mood") {
-                if (ev.mood && curMode() !== "nsfw" && themeMode() === "auto") applyMood(ev.mood);
+                if (ev.mood && themeMode() === "auto") applyMood(ev.mood, false, ev.level || 2);
               } else if (ev.type === "notice") {
                 var nt = document.createElement("div"); nt.className = "notice"; nt.textContent = ev.text; head.appendChild(nt);
               } else if (ev.type === "delta") { acc += ev.text; queue(); if (pill && !toolCount) { pill.remove(); pill = null; } }

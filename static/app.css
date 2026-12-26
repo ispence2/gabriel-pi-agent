@@ -1872,3 +1872,161 @@ body[data-mood="passionate"]{
 }
 .code{background:#080B1A;border-color:var(--line2)}
 .drawer-brand img,.empty img{border-radius:22%;border:1px solid var(--accent-line);box-shadow:0 0 22px var(--mood-glow)}
+
+
+/* ======================= v2.6.0: Full-UI 16-Mood Seamless Immersion + Stateful Mood Engine ======================= */
+/* Remove static NSFW color lock so Gracie's live mood shifts seamlessly in NSFW mode too */
+body.mode-nsfw .mood-ind{display:inline-flex!important}
+body.mode-nsfw .composer{border-color:var(--accent-line)!important}
+body.mode-nsfw .composer:focus-within{border-color:var(--accent)!important}
+
+/* Seamless 700ms ease transition across the ENTIRE chat shell */
+html,body,#app,.app-main,.topbar,.drawer,.composer-wrap,.composer,.send,.msg.user .bubble,.msg.assistant .bubble,.pill,.engine-pill,.mood-ind,.mood-dot,.drawer-item,.mood-pill,.btn.gold,.pills button.on,.switch input:checked+span,.card{
+  transition:background 700ms ease,background-color 700ms ease,border-color 700ms ease,color 700ms ease,box-shadow 700ms ease!important;
+}
+
+/* 16 Full-UI Mood Palettes (every base dark & high-contrast for crisp readability on iPhone 16) */
+:root,body[data-mood="content"],body.mode-nsfw[data-mood="content"]{
+  --bg:#0C1124;--bg2:#121732;--surface:#191E40;--surface2:#232852;
+  --line:rgba(182,148,238,.14);--line2:rgba(182,148,238,.24);
+  --accent:#9D4EDD;--accent2:#F6A962;--accent-soft:rgba(157,78,221,.20);--accent-line:rgba(196,120,255,.42);
+  --mood-glow:rgba(157,78,221,.28);--mood-glow2:rgba(246,169,98,.18);
+  --user-bg:linear-gradient(135deg,#8A3FFC,#C44FA8);--user-fg:#FFFFFF;
+  --gold:#F6A962;--gold2:#E89048;--gold-soft:rgba(246,169,98,.16);--gold-line:rgba(246,169,98,.40);
+}
+body[data-mood="caring"],body.mode-nsfw[data-mood="caring"]{
+  --bg:#190C1C;--bg2:#221127;--surface:#2C1733;--surface2:#381E42;
+  --line:rgba(244,143,177,.16);--line2:rgba(244,143,177,.28);
+  --accent:#EC5D99;--accent2:#F9B491;--accent-soft:rgba(236,93,153,.22);--accent-line:rgba(236,93,153,.46);
+  --mood-glow:rgba(236,93,153,.30);--mood-glow2:rgba(249,180,145,.18);
+  --user-bg:linear-gradient(135deg,#D9468F,#B83276);--user-fg:#FFFFFF;--gold:#F9B491;--gold2:#EC5D99;
+}
+body[data-mood="playful"],body.mode-nsfw[data-mood="playful"]{
+  --bg:#1B0B24;--bg2:#251032;--surface:#301642;--surface2:#3D1D54;
+  --line:rgba(217,70,239,.18);--line2:rgba(217,70,239,.30);
+  --accent:#D946EF;--accent2:#F6A962;--accent-soft:rgba(217,70,239,.22);--accent-line:rgba(217,70,239,.46);
+  --mood-glow:rgba(217,70,239,.32);--mood-glow2:rgba(246,169,98,.18);
+  --user-bg:linear-gradient(135deg,#C026D3,#9333EA);--user-fg:#FFFFFF;--gold:#F6A962;--gold2:#D946EF;
+}
+body[data-mood="excited"],body.mode-nsfw[data-mood="excited"]{
+  --bg:#1F110B;--bg2:#2A170F;--surface:#361F15;--surface2:#45281B;
+  --line:rgba(251,146,60,.18);--line2:rgba(251,146,60,.30);
+  --accent:#F59E0B;--accent2:#FB7185;--accent-soft:rgba(245,158,11,.22);--accent-line:rgba(245,158,11,.46);
+  --mood-glow:rgba(245,158,11,.30);--mood-glow2:rgba(251,113,133,.20);
+  --user-bg:linear-gradient(135deg,#EA580C,#E11D48);--user-fg:#FFFFFF;--gold:#FBBF24;--gold2:#F59E0B;
+}
+body[data-mood="thoughtful"],body.mode-nsfw[data-mood="thoughtful"]{
+  --bg:#0A1024;--bg2:#101834;--surface:#172146;--surface2:#202D5A;
+  --line:rgba(129,140,248,.16);--line2:rgba(129,140,248,.28);
+  --accent:#6366F1;--accent2:#A5B4FC;--accent-soft:rgba(99,102,241,.22);--accent-line:rgba(99,102,241,.46);
+  --mood-glow:rgba(99,102,241,.30);--mood-glow2:rgba(165,180,252,.16);
+  --user-bg:linear-gradient(135deg,#4F46E5,#6366F1);--user-fg:#FFFFFF;--gold:#A5B4FC;--gold2:#818CF8;
+}
+body[data-mood="calm"],body.mode-nsfw[data-mood="calm"]{
+  --bg:#08171B;--bg2:#0D2127;--surface:#132C34;--surface2:#1B3A44;
+  --line:rgba(45,212,191,.16);--line2:rgba(45,212,191,.28);
+  --accent:#2DD4BF;--accent2:#67E8F9;--accent-soft:rgba(45,212,191,.18);--accent-line:rgba(45,212,191,.42);
+  --mood-glow:rgba(45,212,191,.26);--mood-glow2:rgba(103,232,249,.16);
+  --user-bg:linear-gradient(135deg,#0D9488,#0284C7);--user-fg:#FFFFFF;--gold:#67E8F9;--gold2:#2DD4BF;
+}
+body[data-mood="focused"],body.mode-nsfw[data-mood="focused"]{
+  --bg:#0B131D;--bg2:#111D2C;--surface:#18283B;--surface2:#21354D;
+  --line:rgba(96,165,250,.16);--line2:rgba(96,165,250,.28);
+  --accent:#38BDF8;--accent2:#93C5FD;--accent-soft:rgba(56,189,248,.18);--accent-line:rgba(56,189,248,.42);
+  --mood-glow:rgba(56,189,248,.26);--mood-glow2:rgba(147,197,253,.14);
+  --user-bg:linear-gradient(135deg,#0284C7,#2563EB);--user-fg:#FFFFFF;--gold:#93C5FD;--gold2:#38BDF8;
+}
+body[data-mood="proud"],body.mode-nsfw[data-mood="proud"]{
+  --bg:#18140A;--bg2:#221D0E;--surface:#2D2614;--surface2:#3B321B;
+  --line:rgba(250,204,21,.18);--line2:rgba(250,204,21,.30);
+  --accent:#EAB308;--accent2:#FDE047;--accent-soft:rgba(234,179,8,.20);--accent-line:rgba(234,179,8,.46);
+  --mood-glow:rgba(234,179,8,.28);--mood-glow2:rgba(253,224,71,.16);
+  --user-bg:linear-gradient(135deg,#CA8A04,#D97706);--user-fg:#FFFFFF;--gold:#FDE047;--gold2:#EAB308;
+}
+body[data-mood="annoyed"],body.mode-nsfw[data-mood="annoyed"]{
+  --bg:#1C120A;--bg2:#26180E;--surface:#332114;--surface2:#422B1B;
+  --line:rgba(249,115,22,.20);--line2:rgba(249,115,22,.34);
+  --accent:#F97316;--accent2:#FDBA74;--accent-soft:rgba(249,115,22,.22);--accent-line:rgba(249,115,22,.48);
+  --mood-glow:rgba(249,115,22,.30);--mood-glow2:rgba(239,68,68,.16);
+  --user-bg:linear-gradient(135deg,#C2410C,#B45309);--user-fg:#FFFFFF;--gold:#FDBA74;--gold2:#F97316;
+}
+body[data-mood="pissed"],body.mode-nsfw[data-mood="pissed"]{
+  --bg:#1D090C;--bg2:#290C11;--surface:#381118;--surface2:#491720;
+  --line:rgba(239,68,68,.22);--line2:rgba(239,68,68,.38);
+  --accent:#EF4444;--accent2:#FCA5A5;--accent-soft:rgba(239,68,68,.24);--accent-line:rgba(239,68,68,.52);
+  --mood-glow:rgba(239,68,68,.36);--mood-glow2:rgba(249,115,22,.20);
+  --user-bg:linear-gradient(135deg,#DC2626,#991B1B);--user-fg:#FFFFFF;--gold:#FCA5A5;--gold2:#EF4444;
+}
+body[data-mood="hurt"],body.mode-nsfw[data-mood="hurt"]{
+  --bg:#0C101E;--bg2:#12172A;--surface:#192038;--surface2:#222B4A;
+  --line:rgba(148,163,184,.18);--line2:rgba(148,163,184,.30);
+  --accent:#8B9DC3;--accent2:#C4B5FD;--accent-soft:rgba(139,157,195,.20);--accent-line:rgba(139,157,195,.42);
+  --mood-glow:rgba(124,142,190,.26);--mood-glow2:rgba(167,139,250,.14);
+  --user-bg:linear-gradient(135deg,#475569,#6366F1);--user-fg:#FFFFFF;--gold:#C4B5FD;--gold2:#8B9DC3;
+}
+body[data-mood="flirty"],body.mode-nsfw[data-mood="flirty"]{
+  --bg:#1E0B1A;--bg2:#2A0F25;--surface:#381532;--surface2:#481C40;
+  --line:rgba(236,72,153,.20);--line2:rgba(236,72,153,.34);
+  --accent:#EC4899;--accent2:#F472B6;--accent-soft:rgba(236,72,153,.24);--accent-line:rgba(236,72,153,.48);
+  --mood-glow:rgba(236,72,153,.32);--mood-glow2:rgba(192,38,211,.20);
+  --user-bg:linear-gradient(135deg,#DB2777,#A21CAF);--user-fg:#FFFFFF;--gold:#F9A8D4;--gold2:#EC4899;
+}
+body[data-mood="teasing"],body.mode-nsfw[data-mood="teasing"]{
+  --bg:#1F0A1D;--bg2:#2C0E29;--surface:#3B1437;--surface2:#4C1B47;
+  --line:rgba(232,121,249,.20);--line2:rgba(232,121,249,.34);
+  --accent:#E879F9;--accent2:#FB7185;--accent-soft:rgba(232,121,249,.22);--accent-line:rgba(232,121,249,.48);
+  --mood-glow:rgba(232,121,249,.32);--mood-glow2:rgba(251,113,133,.20);
+  --user-bg:linear-gradient(135deg,#C026D3,#E11D48);--user-fg:#FFFFFF;--gold:#F0ABFC;--gold2:#E879F9;
+}
+body[data-mood="seductive"],body.mode-nsfw[data-mood="seductive"]{
+  --bg:#1A0A14;--bg2:#250E1D;--surface:#331428;--surface2:#421B34;
+  --line:rgba(225,29,72,.20);--line2:rgba(244,114,182,.32);
+  --accent:#BE185D;--accent2:#F6A962;--accent-soft:rgba(190,24,93,.24);--accent-line:rgba(244,114,182,.48);
+  --mood-glow:rgba(190,24,93,.34);--mood-glow2:rgba(246,169,98,.18);
+  --user-bg:linear-gradient(135deg,#9D174D,#BE123C);--user-fg:#FFFFFF;--gold:#F6A962;--gold2:#F472B6;
+}
+body[data-mood="passionate"],body.mode-nsfw[data-mood="passionate"]{
+  --bg:#1E080F;--bg2:#2B0C16;--surface:#3A111F;--surface2:#4B1729;
+  --line:rgba(225,29,72,.24);--line2:rgba(251,113,133,.38);
+  --accent:#E11D48;--accent2:#FB7185;--accent-soft:rgba(225,29,72,.26);--accent-line:rgba(225,29,72,.52);
+  --mood-glow:rgba(225,29,72,.38);--mood-glow2:rgba(246,169,98,.20);
+  --user-bg:linear-gradient(135deg,#E11D48,#9F1239);--user-fg:#FFFFFF;--gold:#FDA4AF;--gold2:#E11D48;
+}
+body[data-mood="afterglow"],body.mode-nsfw[data-mood="afterglow"]{
+  --bg:#181016;--bg2:#221720;--surface:#2E202B;--surface2:#3B2938;
+  --line:rgba(244,180,196,.18);--line2:rgba(244,180,196,.30);
+  --accent:#D88CA6;--accent2:#F6C69B;--accent-soft:rgba(216,140,166,.20);--accent-line:rgba(216,140,166,.44);
+  --mood-glow:rgba(216,140,166,.28);--mood-glow2:rgba(246,198,155,.18);
+  --user-bg:linear-gradient(135deg,#B85D82,#C97A63);--user-fg:#FFFFFF;--gold:#F6C69B;--gold2:#D88CA6;
+}
+
+/* Full-shell live mood gradients (topbar, chat backdrop, composer) */
+.topbar{
+  background:radial-gradient(ellipse 85% 140% at 22% 0%,var(--mood-glow),transparent 68%),radial-gradient(ellipse 65% 120% at 85% 0%,var(--mood-glow2),transparent 70%),var(--bg2)!important;
+}
+.app-main{
+  background:radial-gradient(ellipse 90% 50% at 50% 0%,var(--mood-glow),transparent 58%),radial-gradient(ellipse 70% 45% at 80% 100%,var(--mood-glow2),transparent 60%),var(--bg)!important;
+}
+.composer-wrap{
+  background:radial-gradient(ellipse 80% 130% at 50% 100%,var(--mood-glow),transparent 70%),radial-gradient(ellipse 55% 100% at 82% 100%,var(--mood-glow2),transparent 72%),var(--bg)!important;
+}
+body[data-mood-level="3"] .topbar{box-shadow:0 8px 28px -12px var(--mood-glow)!important}
+body[data-mood-level="3"] .composer-wrap{box-shadow:inset 0 1px 0 var(--accent-line),0 -8px 28px -16px var(--mood-glow)!important}
+
+/* Settings 16-mood swatch colors */
+.mood-pill[data-mood="content"] .mp-sw{background:linear-gradient(135deg,#9D4EDD,#F6A962)}
+.mood-pill[data-mood="caring"] .mp-sw{background:linear-gradient(135deg,#EC5D99,#F9B491)}
+.mood-pill[data-mood="playful"] .mp-sw{background:linear-gradient(135deg,#D946EF,#F6A962)}
+.mood-pill[data-mood="excited"] .mp-sw{background:linear-gradient(135deg,#F59E0B,#FB7185)}
+.mood-pill[data-mood="thoughtful"] .mp-sw{background:linear-gradient(135deg,#6366F1,#A5B4FC)}
+.mood-pill[data-mood="calm"] .mp-sw{background:linear-gradient(135deg,#2DD4BF,#67E8F9)}
+.mood-pill[data-mood="focused"] .mp-sw{background:linear-gradient(135deg,#38BDF8,#93C5FD)}
+.mood-pill[data-mood="proud"] .mp-sw{background:linear-gradient(135deg,#EAB308,#FDE047)}
+.mood-pill[data-mood="annoyed"] .mp-sw{background:linear-gradient(135deg,#F97316,#FDBA74)}
+.mood-pill[data-mood="pissed"] .mp-sw{background:linear-gradient(135deg,#EF4444,#991B1B)}
+.mood-pill[data-mood="hurt"] .mp-sw{background:linear-gradient(135deg,#8B9DC3,#C4B5FD)}
+.mood-pill[data-mood="flirty"] .mp-sw{background:linear-gradient(135deg,#EC4899,#A21CAF)}
+.mood-pill[data-mood="teasing"] .mp-sw{background:linear-gradient(135deg,#E879F9,#FB7185)}
+.mood-pill[data-mood="seductive"] .mp-sw{background:linear-gradient(135deg,#BE185D,#F6A962)}
+.mood-pill[data-mood="passionate"] .mp-sw{background:linear-gradient(135deg,#E11D48,#FB7185)}
+.mood-pill[data-mood="afterglow"] .mp-sw{background:linear-gradient(135deg,#D88CA6,#F6C69B)}
