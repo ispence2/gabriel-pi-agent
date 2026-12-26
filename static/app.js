@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.2.5";
+  var APP_VERSION = "4.2.6";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -542,6 +542,7 @@
   var histSeq = 0;
   function loadHistory(convId, focusId, opts) {
     opts = opts || {};
+    if (convId && state.conv && Number(convId) !== Number(state.conv) && state.busy && state.ctrl) { stop(); }
     var seq = ++histSeq;   // v2.3.3: rapid chat switches can't render an older response over a newer one
     var qs = "/api/history?limit=200" + (convId ? "&conversation_id=" + encodeURIComponent(convId) : (state.conv ? "&conversation_id=" + state.conv : ""));
     return api(qs).then(function (j) {
@@ -679,7 +680,10 @@
       })
       .catch(function (e) {
         if (e.name === "AbortError") { acc += (acc ? "\n\n" : "") + "_Stopped._"; }
-        else { acc += (acc ? "\n\n" : "") + "_Couldn't reach Gracie: " + e.message + "_"; }
+        else {
+          acc += (acc ? "\n\n" : "") + "_Couldn't reach Gracie: " + e.message + "_";
+          if (text && !input.value.trim()) { input.value = text; autosize(); }
+        }
       })
       .then(function () {
         finished = true;
@@ -687,7 +691,7 @@
         row.classList.remove("streaming");
         if (forked && state.conv) setTimeout(function () { loadHistory(state.conv); }, 400);   // v2.3.7: show only the new, separate chat
         if (!acc.trim() && !head.children.length) row.remove();
-        if (!retryAtts) loadHistory(null, null, { keepScroll: !stick });   // sync ids + saved attachment chips (v2.3.3: keeps your place if you scrolled up)
+        if (!retryAtts && (atts.length > 0 || forked)) loadHistory(null, null, { keepScroll: !stick });   // v4.2.6: skip full DOM rebuild on normal text replies (no blink/flicker)
         refreshMsgActions();
         loadHealth();
         if (!stick) updateJump();
@@ -3006,7 +3010,7 @@
   var savedConv = null;
   try { savedConv = localStorage.getItem("gabriel.conv"); } catch (e) {}
   loadHistory(savedConv ? Number(savedConv) : null);
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadHealth(); if (state.tab === "system") loadSysTab(true); } });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadHealth(); if (state.tab === "system") loadSysTab(true); if (state.tab === "chat" && !state.busy && state.conv) loadHistory(state.conv, null, { keepScroll: !stick }); } });
 
   // ---------- v2.7.0: Resilient PWA Service Worker + Online/Offline Reconnect Banner
   (function () {

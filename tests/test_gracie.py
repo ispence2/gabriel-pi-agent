@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.2.5")
+        self.assertEqual(server.VERSION, "4.2.6")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -634,6 +634,15 @@ class TestGracieV280(unittest.TestCase):
         self.assertIn("if (stick) { autoScrollUntil = Date.now() + 350; cs.scrollTop = cs.scrollHeight; }", js)
         self.assertIn("data:audio/wav;base64,", js)
         self.assertIn('requestAnimationFrame(function () { if (stick) scrollChat(true); })', js)
+
+
+    def test_v426_no_flicker_and_foreground_sync(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        js = open(os.path.join(root, "static", "app.js")).read()
+        self.assertIn("if (!retryAtts && (atts.length > 0 || forked)) loadHistory", js)
+        self.assertIn("if (convId && state.conv && Number(convId) !== Number(state.conv) && state.busy && state.ctrl) { stop(); }", js)
+        self.assertIn("if (text && !input.value.trim()) { input.value = text; autosize(); }", js)
+        self.assertIn('if (state.tab === "chat" && !state.busy && state.conv) loadHistory', js)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
