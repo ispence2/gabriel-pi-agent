@@ -139,8 +139,6 @@ class TestGracieFlagship(unittest.TestCase):
         self.assertAlmostEqual(opts["min_p"], 0.06)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class TestGracieV280(unittest.TestCase):
@@ -181,3 +179,7 @@ class TestGracieV280(unittest.TestCase):
         finally:
             if os.path.exists(wp):
                 os.remove(wp)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
