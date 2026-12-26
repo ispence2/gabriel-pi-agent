@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.9.0")
+        self.assertEqual(server.VERSION, "4.10.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "4.9.0")
+        self.assertEqual(res["ui_version"], "4.10.0")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -769,13 +769,13 @@ class TestGracieV280(unittest.TestCase):
         raw = (
             "[mood:excited:2|new update dropped]\n"
             "[inspect_my_github: live repository overview loaded successfully]\n\n"
-            "Ay, dios mio, v4.9.0 is live!\n"
+            "Ay, dios mio, v4.10.0 is live!\n"
             "[that reply used live tools (inspect_my_github); its live values are now stale]"
         )
         cleaned = mood_engine.strip_mood_tags(raw)
         self.assertNotIn("inspect_my_github", cleaned)
         self.assertNotIn("that reply used live tools", cleaned)
-        self.assertIn("v4.9.0 is live!", cleaned)
+        self.assertIn("v4.10.0 is live!", cleaned)
 
 
     def test_v470_soul_blueprint_and_resend_dedup(self):
@@ -874,6 +874,33 @@ class TestGracieV280(unittest.TestCase):
                 self.assertIn("free time", snap["journal"][0]["body"])
             finally:
                 autonomy.call_autonomy_llm = orig
+
+
+    def test_v4100_presence_pill_and_multihop_freetime(self):
+        import tempfile, sqlite3, autonomy
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "p.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            autonomy.init_autonomy_db(_db)
+            autonomy.set_live_activity(_db, "Exploring: retro synth…", busy=True)
+            st = autonomy.autonomy_status(_db, {})
+            self.assertEqual(st["current_activity"], "Exploring: retro synth…")
+            self.assertTrue(st["activity_busy"])
+            autonomy.set_live_activity(_db, "Chilling", busy=False)
+            st2 = autonomy.autonomy_status(_db, {})
+            self.assertFalse(st2["activity_busy"])
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "static", "index.html")) as f:
+            self.assertIn('id="presencePill"', f.read())
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

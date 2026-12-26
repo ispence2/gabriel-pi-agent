@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.9.0"
+VERSION = "4.10.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -3237,7 +3237,9 @@ def health():
     except Exception:  # noqa: BLE001
         kb = None
     s = get_settings()
-    return {"ok": db_ok and o["reachable"], "version": VERSION, "db": db_ok, "ollama": o,
+    return {"ok": db_ok and o["reachable"], "version": VERSION,
+                        "current_activity": (autonomy.get_state_all(db).get("current_activity") or "Chilling"),
+                        "activity_busy": (autonomy.get_state_all(db).get("activity_busy") == "1"), "db": db_ok, "ollama": o,
             "model": s["model"], "engine": engine_info(s), "brain_mode": brain_mode(s), "nsfw_model": s.get("nsfw_model"),
             "mode_label": BRAIN_MODES[brain_mode(s)], "knowledge": kb,
             "scheduler": {"last_tick": SCHED_STATE["last_tick"]}, "skills": skills_count(), "auto_context": bool(s.get("auto_context", True)), "temp_unit": get_temp_unit(s)}

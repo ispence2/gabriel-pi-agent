@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.9.0";
+  var APP_VERSION = "4.10.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -368,6 +368,17 @@
 
 
   // ---------- status
+  
+  function updatePresencePill(h) {
+    var pill = $("#presencePill"), txt = $("#presenceText");
+    if (!pill || !txt || !h) return;
+    var act = h.current_activity || "Chilling";
+    var busy = !!h.activity_busy;
+    txt.textContent = act;
+    pill.classList.toggle("busy", busy);
+    pill.title = busy ? ("Gracie is busy: " + act) : ("Gracie is " + act);
+  }
+
   function loadHealth() {
     api("/api/health").then(function (h) {
       var loaded = (h.ollama.loaded || []).map(function (m) { return m.name; });
@@ -376,6 +387,7 @@
       $("#statusText").textContent = !h.ollama.reachable ? "Brain offline" : loaded.length ? "Online" : "Online · brain asleep";
       if (h.engine && h.engine.label) renderEngine(h.engine);
       if (h.version && h.version !== APP_VERSION) showUpdateBanner(h.version);
+      updatePresencePill(h);
     }).catch(function () { $("#statusDot").className = "dot bad"; $("#statusText").textContent = "Can't reach BlackPi2"; });
   }
   function showUpdateBanner(newVer) {
@@ -635,7 +647,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v4.9.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v4.10.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3198,7 +3210,7 @@
     }
   });
 
-  // ---------- v4.9.0: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v4.10.0: Gracie's Read-Only Soul & Journal Tab
   function loadSoulTab() {
     var wrap = $("#soulWrap");
     if (!wrap) return;
@@ -3266,4 +3278,5 @@
   }
 
   setTimeout(loadMindCard, 1200);
+  setInterval(loadHealth, 30000);
 })();

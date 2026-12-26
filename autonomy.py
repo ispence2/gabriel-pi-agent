@@ -474,6 +474,10 @@ def run_curiosity_explore(db_fn, settings, api_key="", ollama_url="http://127.0.
 
 
 
+def set_live_activity(db_fn, text="Chilling", busy=False):
+    set_state(db_fn, "current_activity", str(text or "Chilling")[:80])
+    set_state(db_fn, "activity_busy", "1" if busy else "0")
+
 def _parse_dt(s):
     if not s:
         return None
@@ -482,10 +486,12 @@ def _parse_dt(s):
     except Exception:
         return None
 
-def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11434"):
+def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.0.1:11434", max_hops=4):
     """Autonomous free-time session while Isaac is away (work/errands): Gracie decides for herself
     whether to explore the web, write in her personal journal, evolve her Soul Matrix, or just rest."""
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    started_chat_at = get_state_all(db_fn).get("last_user_chat_at", "")
+    set_live_activity(db_fn, "Deciding what to do…", busy=True)
     traits = memory_mind.list_gracie_traits(db_fn, limit=40)
     traits_txt = "; ".join(f"[{t['category']}] {t['trait']}" for t in traits[:25]) or "(still fresh)"
     snap = memory_mind.soul_snapshot(db_fn)
@@ -529,6 +535,7 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
         if not isinstance(d, dict):
             raise ValueError("non-dict free_time json")
     except Exception as e:
+        set_live_activity(db_fn, "Chilling", busy=False)
         log_autonomy(db_fn, "free_time", "ERROR", str(e)[:180])
         return {"ok": False, "error": str(e)[:180]}
 
@@ -540,9 +547,36 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
 
     if act == "explore":
         topic = str(d.get("topic") or "").strip()[:140]
-        res = run_curiosity_explore(db_fn, settings, api_key=api_key, ollama_url=ollama_url, topic=topic)
-        log_autonomy(db_fn, "free_time", "EXPLORE", f"engine={engine} topic={topic or res.get('query','')[:90]}")
-        return {"ok": True, "activity": "explore", "engine": engine, "explore": res}
+        hops = []
+        cur_topic = topic
+        for hop_i in range(max(1, min(5, int(max_hops or 4)))):
+            # Yield immediately if Isaac sent a chat message so he never feels any lag
+            if hop_i > 0 and get_state_all(db_fn).get("last_user_chat_at", "") != started_chat_at:
+                break
+            label = f"Exploring: {cur_topic[:36]}…" if cur_topic else "Exploring the web…"
+            set_live_activity(db_fn, label, busy=True)
+            res = run_curiosity_explore(db_fn, settings, api_key=api_key, ollama_url=ollama_url, topic=cur_topic)
+            hops.append(res)
+            if not res.get("ok"):
+                break
+            # Ask Gracie if she wants to go deeper down a follow-up rabbit hole or wrap up
+            try:
+                nxt_prompt = (
+                    f"You just explored '{res.get('query', cur_topic)}' and learned: {res.get('takeaway', '')[:300]}\n"
+                    f"Hop {hop_i + 1} of {max_hops}. Do you want to follow a deeper rabbit hole right now, or are you satisfied?\n"
+                    'Return strict JSON ONLY: {"keep_going": true|false, "next_topic": "specific follow-up topic if true"}'
+                )
+                nraw, _ = call_autonomy_llm(nxt_prompt, settings, api_key=api_key, ollama_url=ollama_url, json_mode=True)
+                nm = re.search(r"\{.*\}", nraw or "", re.S)
+                nd = json.loads(nm.group(0) if nm else nraw, strict=False)
+                if not nd.get("keep_going") or not str(nd.get("next_topic") or "").strip():
+                    break
+                cur_topic = str(nd.get("next_topic")).strip()[:140]
+            except Exception:
+                break
+        set_live_activity(db_fn, "Chilling", busy=False)
+        log_autonomy(db_fn, "free_time", "EXPLORE", f"engine={engine} hops={len(hops)} topic={topic[:90]}")
+        return {"ok": True, "activity": "explore", "engine": engine, "hops": len(hops), "explore": hops[-1] if hops else {}}
 
     if act == "journal":
         jk = str(d.get("journal_kind") or "journal_life").strip().lower()
@@ -553,6 +587,7 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
         mood = str(d.get("mood") or "chill").strip()[:32]
         if body:
             memory_mind.add_reflection(db_fn, jk, body, mood=mood, takeaway=title)
+        set_live_activity(db_fn, "Chilling", busy=False)
         log_autonomy(db_fn, "free_time", "JOURNAL", f"engine={engine} kind={jk} title={title[:80]}")
         return {"ok": True, "activity": "journal", "engine": engine, "kind": jk, "title": title, "entry": body}
 
@@ -569,9 +604,11 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
         body = str(d.get("journal_entry") or "").strip()[:1000]
         if body:
             memory_mind.add_reflection(db_fn, "journal_self", body, mood=str(d.get("mood") or "focused")[:32], takeaway=str(d.get("journal_title") or f"Evolved {cat}")[:120])
+        set_live_activity(db_fn, "Chilling", busy=False)
         log_autonomy(db_fn, "free_time", "EVOLVE_SOUL", f"engine={engine} cat={cat} trait={tr[:80]}")
         return {"ok": True, "activity": "evolve_soul", "engine": engine, "trait": added}
 
+    set_live_activity(db_fn, "Chilling", busy=False)
     log_autonomy(db_fn, "free_time", "REST", f"engine={engine}")
     return {"ok": True, "activity": "rest", "engine": engine}
 
@@ -705,7 +742,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="4.9.0"):
+def autonomy_status(db_fn, settings, version="4.10.0"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:
@@ -723,6 +760,8 @@ def autonomy_status(db_fn, settings, version="4.9.0"):
         "last_dream_day": st.get("last_dream_day"),
         "last_free_time_at": st.get("last_free_time_at"),
         "last_free_time_activity": st.get("last_free_time_activity"),
+        "current_activity": st.get("current_activity") or "Chilling",
+        "activity_busy": st.get("activity_busy") == "1",
         "active_goal": st.get("active_goal") or "",
         "diaries": diaries,
         "recent_log": logs,
