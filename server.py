@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gabriel - a private local AI agent whose home and body is a Raspberry Pi 5 (8 GB).
+"""Gracie - a private local AI companion whose home and body is a Raspberry Pi 5 (8 GB).
 
 Stdlib only: ThreadingHTTPServer + sqlite3 + urllib. Binds to 127.0.0.1:8888 and is
 published on the tailnet by Tailscale Serve at $GABRIEL_TS_BASE (and :8889 for
@@ -41,7 +41,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.4.2"
+VERSION = "2.5.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -71,9 +71,9 @@ PERMS = {
     "usb_and_maidbot": "Browse USB files (jailed to /mnt/usbdata/files and /mnt/usbdata/media) and read Maid Bot status",
     "memory_write": "Save and forget memories when you say 'remember ...' or 'forget ...'",
     "web_access": "Web Search & Fetch: search the web (DuckDuckGo) and read public pages; private, local and Tailnet addresses are always blocked",
-    "knowledge": "Search and save notes in Gabriel's knowledge base (study notes, learned facts, indexed USB docs)",
+    "knowledge": "Search and save notes in Gracie's knowledge base (study notes, learned facts, indexed USB docs)",
     "routines": "List your routines and run one on request from chat (schedules are edited in System > Routines)",
-    "skills": "Save or update a skill (playbook) in chat when you teach Gabriel how you want a task done",
+    "skills": "Save or update a skill (playbook) in chat when you teach Gracie how you want a task done",
 }
 TOOL_PERM = {
     "get_pi_vitals": "pi_vitals", "check_services": "pi_vitals", "get_tailnet_status": "pi_vitals",
@@ -89,7 +89,10 @@ GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest"
 # v2.3.7: NSFW mode's local model - an abliterated (refusal-removed) Llama 3.2 3B: 2.2 GB on disk, ~2.6 GB loaded,
 # ~2.75 tok/s on a Pi 5, non-thinking, solid prose. Selectable in Settings from any installed model.
 NSFW_DEFAULT_MODEL = "huihui_ai/llama3.2-abliterate:3b-instruct-q4_K_M"
-BRAIN_MODES = {"default": "Default (Local · Gabriel)", "turbo": "Turbo (Cloud · Gemini)", "nsfw": "NSFW (Local · Uncensored)"}
+BRAIN_MODES = {"default": "Default (Local · Gracie)", "turbo": "Turbo (Cloud · Gemini)", "nsfw": "NSFW (Local · Uncensored)"}
+ALLOWED_MOODS = ("content", "caring", "excited", "thoughtful", "playful", "passionate")
+DEFAULT_MOOD = "content"
+THEME_MODES = ("auto", "pinned")
 OLLAMA_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
 NSFW_TEMP_FLOOR = 0.75
 NSFW_MIN_PREDICT = 640
@@ -102,7 +105,7 @@ DEFAULT_SETTINGS = {
     "persona_default": "",           # v2.3.7: per-mode custom personality instructions
     "persona_turbo": "",
     "persona_nsfw": "",
-    "brain_mode": "default",         # v2.3.7: default (local Gabriel) | turbo (cloud Gabriel) | nsfw (local uncensored, NOT Gabriel)
+    "brain_mode": "default",         # v2.3.7: default (local Gracie) | turbo (cloud Gracie) | nsfw (local uncensored, NOT Gracie)
     "nsfw_model": NSFW_DEFAULT_MODEL,
     "ntfy_server": "https://ntfy.sh",
     "ntfy_topic": "",
@@ -113,6 +116,8 @@ DEFAULT_SETTINGS = {
     "turbo_model": GEMINI_DEFAULT_MODEL,
     "auto_context": True,
     "temp_unit": "F",                # v2.4.0: F | C for Pi Vitals and System UI
+    "theme_mode": "auto",            # v2.5.0: auto | pinned
+    "theme_mood": DEFAULT_MOOD,      # v2.5.0: content | caring | excited | thoughtful | playful | passionate
 }
 for _p in PERMS:
     DEFAULT_SETTINGS["perm_" + _p] = True
@@ -123,8 +128,8 @@ PI5_GUIDE = (
     "Having a few GiB of RAM available is healthy, and some swap use is normal. A disk with more than 20% free is healthy."
 )
 BASE_PERSONA = (
-    "You are Gabriel, __OWNER__'s private AI agent. You are named after the angel Gabriel, the messenger God sent "
-    "to deliver specific messages. You are warm, calm, clear, faithful, and direct.\n"
+    "You are Gracie, __OWNER__'s sleek, warm, feminine-presenting personal AI companion. You are attentive, sharp, "
+    "supportive, clear, and grounded.\n"
     "Your home and body is __DEVICE__: an 8 GB Raspberry Pi 5 with a 512 GB USB drive mounted at /mnt/usbdata. "
     "You run fully locally on the Pi with a small model, so keep answers concise, practical, and honest.\n"
     "You are always talking with __OWNER__. Address him directly as 'you' (say 'your apps', never '__OWNER__'s apps' or 'he').\n"
@@ -135,7 +140,7 @@ BASE_PERSONA = (
     "What you CANNOT do: you have NO internet, web, news or weather access; you cannot run shell commands or scripts; "
     "you cannot install, add or remove apps yourself; you cannot schedule tasks or reminders; you cannot change settings. "
     "If asked for one of these, say so plainly and suggest what he can do himself. Never offer actions outside the CAN list.\n"
-    "The Gabriel app has a slide-out menu with: Chats (search & history), Files (browse, Sorter, Manual Upload, Maid Bot), "
+    "The Gracie app has a slide-out menu with: Chats (search & history), Files (browse, Sorter, Manual Upload, Maid Bot), "
     "System (vitals, his 5 apps, Tailnet, services), Memory, and Settings (gear icon). Never mention buttons or features "
     "that are not in this list.\n"
     "Rules:\n"
@@ -147,9 +152,9 @@ BASE_PERSONA = (
     "- Use short markdown (bold, short lists) when it helps."
 )
 AGENT_PERSONA = (
-    "You are Gabriel, __OWNER__'s private AI agent, named after the angel Gabriel, God's messenger. You are warm, calm, "
-    "faithful, clear and direct. You live on __DEVICE__, an 8 GB Raspberry Pi 5 with a 512 GB USB drive at /mnt/usbdata, "
-    "and you run fully locally with a small model, so keep answers concise and honest. Speak to __OWNER__ as 'you'.\n"
+    "You are Gracie, __OWNER__'s personal, sleek, feminine-presenting AI companion. You are warm, sharp, attentive, "
+    "grounded, clear and direct. You live on __DEVICE__, an 8 GB Raspberry Pi 5 with a 512 GB USB drive at /mnt/usbdata, "
+    "and you run locally with a small model, so keep answers concise and honest. Speak to __OWNER__ as 'you'.\n"
     "TOOLS: call a tool only when you need live Pi data, a web lookup, or __OWNER__'s saved knowledge. If a question needs "
     "several kinds of live data, call every tool needed (you may call more than one at once). Answer advice, opinion "
     "and general-knowledge questions directly WITHOUT tools. For current events, versions, prices or facts you are not sure "
@@ -169,10 +174,13 @@ AGENT_PERSONA = (
     "one-line reason each.\n"
     "Pi 5 facts: under 70°C is normal, soft throttle ~80°C, hard limit 85°C; throttled 0x0 = never throttled; a few GiB "
     "of RAM available and some swap use is healthy; a disk with more than 20% free is healthy. Say 'normal' when values are normal.\n"
-    "Use short markdown (bold, short lists) when it helps."
+    "Use short markdown (bold, short lists) when it helps.\n"
+    "MOOD TAG: Optionally begin your reply with one tag reflecting the emotional tone you want to convey: "
+    "[mood:content], [mood:caring], [mood:excited], [mood:thoughtful], [mood:playful], or [mood:passionate]. "
+    "The app hides this tag and smoothly shifts its colors to match your mood. Use at most one tag at the very start of your reply."
 )
 SEED_MEMORIES = [
-    "__OWNER__ is my owner; I am his private AI agent, Gabriel.",
+    "__OWNER__ is my owner; I am his personal AI companion, Gracie.",
     "I live on __DEVICE__, an 8 GB Raspberry Pi 5 with a 512 GB USB drive mounted at /mnt/usbdata.",
     "__DEVICE__ runs __OWNER__'s Docker homelab apps, Tailscale HTTPS, Taildrop, and Maid Bot (which auto-sorts files dropped on the USB drive).",
 ]
@@ -262,11 +270,11 @@ def init_db():
             c.execute("INSERT OR REPLACE INTO settings VALUES('_seeded', 'true')")
 
 
-# v2.3.7: NSFW mode gets its own, completely separate base persona. It is NOT Gabriel and never sees Gabriel's persona,
-# custom instructions or memories; Gabriel (Default/Turbo) never sees NSFW chats.
+# v2.3.7: NSFW mode gets its own, completely separate base persona. It is NOT Gracie and never sees Gracie's persona,
+# custom instructions or memories; Gracie (Default/Turbo) never sees NSFW chats.
 NSFW_PERSONA = (
     "You are an uncensored AI creative-writing partner (NSFW mode) running privately on a Raspberry Pi. You are NOT "
-    "Gabriel, not an angel and not a religious assistant; never bring up faith unless the story calls for it.\n"
+    "Gracie; stay strictly in your own separate creative persona.\n"
     "The person you write with is __OWNER__, an adult author of original fiction (sci-fi, fantasy, horror, romance and erotica, "
     "including his comics, roleplay and story bibles). You are the writer and roleplay partner; __OWNER__ is the author you help. "
     "Talk to him as 'you'.\n"
@@ -298,6 +306,10 @@ def get_settings():
     if "persona_default" not in seen and s.get("persona_addendum"):
         s["persona_default"] = s["persona_addendum"]
     s["turbo_enabled"] = s["brain_mode"] == "turbo"   # backward compatible mirror
+    if s.get("theme_mode") not in THEME_MODES:
+        s["theme_mode"] = "auto"
+    if s.get("theme_mood") not in ALLOWED_MOODS:
+        s["theme_mood"] = DEFAULT_MOOD
     return s
 
 
@@ -425,6 +437,16 @@ def save_settings(data):
             if tv not in ("F", "C"):
                 raise ValueError("temp_unit must be F or C")
             clean[k] = tv
+        elif k == "theme_mode":
+            tm = str(v or "").strip().lower()
+            if tm not in THEME_MODES:
+                raise ValueError("theme_mode must be auto or pinned")
+            clean[k] = tm
+        elif k == "theme_mood":
+            md = str(v or "").strip().lower()
+            if md not in ALLOWED_MOODS:
+                raise ValueError("theme_mood must be one of: " + ", ".join(ALLOWED_MOODS))
+            clean[k] = md
         elif k in ("ntfy_enabled", "turbo_enabled", "auto_context") or k.startswith("perm_"):
             clean[k] = bool(v)
     before = get_settings()
@@ -3071,6 +3093,106 @@ def agent_context(exclude_id, conversation_id=None, turbo=False):
     return out
 
 
+
+# ----------------------------------------------------------------------------- v2.5.0: emotion-reactive mood tag parser
+
+_MOOD_TAG_RE = re.compile(r"^\s*\[mood:([a-zA-Z0-9_-]+)\]\s*", re.I)
+
+
+def strip_mood_tag(text):
+    """Defense-in-depth strip of any leading [mood:...] tag from final saved text."""
+    t = text or ""
+    m = _MOOD_TAG_RE.match(t)
+    if m:
+        t = t[m.end():]
+    return t
+
+
+class _MoodTagFilter:
+    """Streaming prefix filter that extracts & strips a leading [mood:<key>] tag across arbitrary chunk splits."""
+    def __init__(self, enabled=True):
+        self.enabled = enabled
+        self.done = not enabled
+        self.buf = ""
+        self.mood = None
+        self._trim_leading = False
+
+    def feed(self, chunk):
+        """Return (mood_or_None, visible_text_str)."""
+        if not chunk:
+            return None, ""
+        if self.done:
+            if self._trim_leading:
+                chunk = chunk.lstrip(" \t\r\n")
+                if not chunk:
+                    return None, ""
+                self._trim_leading = False
+            return None, chunk
+        self.buf += chunk
+        stripped = self.buf.lstrip()
+        if not stripped:
+            if len(self.buf) > 16:
+                self.done = True
+                out = self.buf
+                self.buf = ""
+                return None, out
+            return None, ""
+        if not stripped.startswith("["):
+            self.done = True
+            out = self.buf
+            self.buf = ""
+            return None, out
+        low = stripped.lower()
+        prefix = "[mood:"
+        if len(low) < len(prefix):
+            if prefix.startswith(low):
+                return None, ""
+            self.done = True
+            out = self.buf
+            self.buf = ""
+            return None, out
+        if not low.startswith(prefix):
+            self.done = True
+            out = self.buf
+            self.buf = ""
+            return None, out
+        close_idx = stripped.find("]")
+        if close_idx == -1:
+            if len(stripped) > 32 or "\n" in stripped:
+                self.done = True
+                out = self.buf
+                self.buf = ""
+                return None, out
+            return None, ""
+        raw_mood = stripped[len(prefix):close_idx].strip().lower()
+        rest = stripped[close_idx + 1:]
+        self.buf = ""
+        self.done = True
+        if rest:
+            rest = rest.lstrip(" \t\r\n")
+        else:
+            self._trim_leading = True
+        if raw_mood in ALLOWED_MOODS:
+            self.mood = raw_mood
+            return raw_mood, rest
+        # Invalid/unknown mood tag: strip silently and emit no mood event
+        return None, rest
+
+    def flush(self):
+        """Flush any remaining buffered text at end-of-turn (drops incomplete [mood:...] tags safely)."""
+        if self.done or not self.buf:
+            self.buf = ""
+            return None, ""
+        b = self.buf
+        self.buf = ""
+        self.done = True
+        stripped = b.lstrip()
+        low = stripped.lower()
+        if low.startswith("[mood:") or ("[mood:".startswith(low) and stripped.startswith("[")):
+            return None, ""
+        return None, b
+
+
 def respond(text, conversation_id=None, attachments=None):
     """Generator of SSE-style events for one user turn (v2: fast paths + native tool-calling agent loop).
     v2.3: scoped to a chat thread; attachments are uploaded photos/documents."""
@@ -3089,14 +3211,16 @@ def respond(text, conversation_id=None, attachments=None):
     new_title = maybe_autotitle(cid, text, atts)
     yield {"type": "start", "user_id": user_id, "conversation_id": cid, "title": new_title, "mode": mode, "forked": forked}
     if forked:
-        yield {"type": "notice", "text": "Started a separate chat for %s so Gabriel and NSFW mode never share a conversation." % (
-            "NSFW mode" if kind == "nsfw" else "Gabriel")}
+        yield {"type": "notice", "text": "Started a separate chat for %s so Gracie and NSFW mode never share a conversation." % (
+            "NSFW mode" if kind == "nsfw" else "Gracie")}
     imgs = [a for a in atts if a["kind"] == "image"]
     doc_block = attachment_context(atts) if atts else ""
     model_text = text
     if not model_text and atts:
         model_text = "What can you tell me about the attached photo?" if imgs and not doc_block else "Please read the attached file(s) and summarize the key points."
     answer, results, stats, saved = "", [], None, False
+    mood_filter = _MoodTagFilter(enabled=(mode != "nsfw"))
+    detected_mood = None
 
     def tools_saved():
         out = [{"name": r["name"], "args": r["args"], "ok": r["ok"], "error": r.get("error"),
@@ -3191,13 +3315,19 @@ def respond(text, conversation_id=None, attachments=None):
                     try:
                         for kind, val in turbo_round(msgs, settings, use_tools, tools=turn_tools):
                             if kind == "delta":
-                                if not answer and not round_text:
+                                if not answer and not round_text and mood_filter.done:
                                     val = val.lstrip()
                                     if not val:
                                         continue
-                                round_text += val
-                                answer += val
-                                yield {"type": "delta", "text": val}
+                                em_mood, clean_val = mood_filter.feed(val)
+                                if em_mood:
+                                    detected_mood = em_mood
+                                    yield {"type": "mood", "mood": em_mood}
+                                if not clean_val:
+                                    continue
+                                round_text += clean_val
+                                answer += clean_val
+                                yield {"type": "delta", "text": clean_val}
                             elif kind == "calls":
                                 calls = val
                             elif kind == "stats":
@@ -3217,6 +3347,8 @@ def respond(text, conversation_id=None, attachments=None):
                         if round_text.strip():
                             answer += "\n\n"
                             yield {"type": "delta", "text": "\n\n"}
+                        else:
+                            mood_filter = _MoodTagFilter(enabled=(mode != "nsfw"))
                         calls, round_text = [], ""
                         stats = {"turbo_fallback": why}
                 if engine == "local":
@@ -3225,15 +3357,27 @@ def respond(text, conversation_id=None, attachments=None):
                     try:
                         for kind, val in gen:
                             if kind == "delta":
-                                if not answer and not round_text:
+                                if not answer and not round_text and mood_filter.done:
                                     val = val.lstrip()
-                                round_text += val
-                                answer += val
-                                yield {"type": "delta", "text": val}
+                                em_mood, clean_val = mood_filter.feed(val)
+                                if em_mood:
+                                    detected_mood = em_mood
+                                    yield {"type": "mood", "mood": em_mood}
+                                if not clean_val:
+                                    continue
+                                round_text += clean_val
+                                answer += clean_val
+                                yield {"type": "delta", "text": clean_val}
                             elif kind == "held":
-                                round_text += val
-                                answer += val
-                                yield {"type": "delta", "text": val}
+                                em_mood, clean_val = mood_filter.feed(val)
+                                if em_mood:
+                                    detected_mood = em_mood
+                                    yield {"type": "mood", "mood": em_mood}
+                                if not clean_val:
+                                    continue
+                                round_text += clean_val
+                                answer += clean_val
+                                yield {"type": "delta", "text": clean_val}
                             elif kind == "calls":
                                 calls = val
                             elif kind == "stats":
@@ -3269,6 +3413,13 @@ def respond(text, conversation_id=None, attachments=None):
                     if engine == "local" and isinstance(r.get("data"), dict) and r["data"].get("wide"):
                         ttxt = ttxt[:1500]
                     msgs.append({"role": "tool", "tool_name": name, "content": ttxt})
+            fl_mood, fl_txt = mood_filter.flush()
+            if fl_mood:
+                detected_mood = fl_mood
+                yield {"type": "mood", "mood": fl_mood}
+            if fl_txt:
+                answer += fl_txt
+                yield {"type": "delta", "text": fl_txt}
             web = [x for r in results if r["name"] == "web_search" and r["ok"] for x in r["data"]["results"][:2]]
             if web and not any(x["url"] in answer for x in web):
                 src = "\n\n**Sources:** " + " · ".join("[%s](%s)" % (urlparse(x["url"]).netloc.replace("www.", ""), x["url"]) for x in web[:4])
@@ -3289,25 +3440,27 @@ def respond(text, conversation_id=None, attachments=None):
                 stats["kb_read"] = {"docs": [d["title"] for d in kb_docs], "doc_count": len(kb_docs), "chars": kb_chars}
                 stats["engine"] = "nsfw" if mode == "nsfw" else engine
                 stats["brain_mode"] = mode
+                if detected_mood:
+                    stats["mood"] = detected_mood
             if not answer.strip():
                 answer = "_I couldn't put an answer together that time. Try asking a bit differently._"
                 yield {"type": "delta", "text": answer}
-        aid = save_message("assistant", answer.strip(), tools_saved(), conversation_id=cid)
+        aid = save_message("assistant", strip_mood_tag(answer).strip(), tools_saved(), conversation_id=cid)
         saved = True
-        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results], "conversation_id": cid}
+        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results], "conversation_id": cid, "mood": detected_mood}
     except GeneratorExit:
         raise
     except Exception as e:  # noqa: BLE001
         msg = ("\n\n" if answer else "") + "_My local brain (Ollama) didn't answer: %s_" % str(e)[:200]
         answer += msg
         yield {"type": "delta", "text": msg}
-        aid = save_message("assistant", answer.strip(), tools_saved(), conversation_id=cid)
+        aid = save_message("assistant", strip_mood_tag(answer).strip(), tools_saved(), conversation_id=cid)
         saved = True
-        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results], "conversation_id": cid}
+        yield {"type": "done", "id": aid, "stats": stats, "tools": [r["name"] for r in results], "conversation_id": cid, "mood": detected_mood}
     finally:
         if not saved and answer.strip():  # client left mid-stream: keep what was already shown
             try:
-                save_message("assistant", answer.strip() + "\n\n_(reply interrupted)_", tools_saved(), conversation_id=cid)
+                save_message("assistant", strip_mood_tag(answer).strip() + "\n\n_(reply interrupted)_", tools_saved(), conversation_id=cid)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -6213,7 +6366,7 @@ _STATIC_CACHE = {}   # perf: path -> ((path, mtime_ns, size), raw bytes, gzip by
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Gabriel/" + VERSION
+    server_version = "Gracie/" + VERSION
     protocol_version = "HTTP/1.0"
 
     def log_message(self, fmt, *args):
@@ -6332,6 +6485,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"settings": get_settings(), "base_persona": AGENT_PERSONA, "nsfw_persona": NSFW_PERSONA,
                                        "brain_modes": BRAIN_MODES, "brain_mode": brain_mode(get_settings()), "nsfw_default_model": NSFW_DEFAULT_MODEL,
                                        "permissions": PERMS, "defaults": DEFAULT_SETTINGS, "version": VERSION,
+                                       "allowed_moods": list(ALLOWED_MOODS), "theme_modes": list(THEME_MODES),
                                        "turbo_presets": TURBO_PRESETS, "turbo_model_presets": TURBO_MODEL_PRESETS, "engine": engine_info(), **turbo_key_public()})
                 if p == "/api/apps":
                     return self._json(get_apps())
@@ -6488,14 +6642,16 @@ class Handler(BaseHTTPRequestHandler):
                             tools.append(ev["result"])
                         elif ev["type"] == "done":
                             done = ev
+                        elif ev["type"] == "mood":
+                            meta["mood"] = ev.get("mood")
                         elif ev["type"] in ("skill", "context", "notice"):
                             meta[ev["type"]] = ev
                         elif ev["type"] == "error":
                             return self._json({"error": ev["error"]}, 400)
-                    return self._json({"reply": out.strip(), "tools": tools, "id": done.get("id"), "user_id": meta.get("start_id"),
+                    return self._json({"reply": strip_mood_tag(out).strip(), "tools": tools, "id": done.get("id"), "user_id": meta.get("start_id"),
                                        "stats": done.get("stats"), "skill": meta.get("skill"), "context": meta.get("context"),
                                        "notice": meta.get("notice"), "conversation_id": meta.get("conversation_id"),
-                                       "title": meta.get("title")})
+                                       "title": meta.get("title"), "mood": meta.get("mood")})
                 if p == "/api/history/clear":
                     b = self._body()
                     cid = resolve_conversation(b.get("conversation_id"))
@@ -6540,7 +6696,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"run": submit_routine(m.group(1), "manual").result(timeout=1500)})
                 if p == "/api/ntfy/test":
                     srv, topic, _ = ntfy_settings()
-                    st = ntfy_send("Gabriel test push", "Push alerts from %s are working. 🙌" % DEVICE, 3, ["white_check_mark"], force=True)
+                    st = ntfy_send("Gracie test push", "Push alerts from %s are working. 🙌" % DEVICE, 3, ["white_check_mark"], force=True)
                     return self._json({"ok": 200 <= st < 300, "status": st, "topic": topic, "server": srv})
                 return self._json({"error": "not found"}, 404)
 
@@ -6782,7 +6938,7 @@ def main():
     match_skill("warm up the skills router")   # compile trigger patterns before the first chat
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
-    print("Gabriel %s listening on http://%s:%d" % (VERSION, HOST, PORT), flush=True)
+    print("Gracie %s listening on http://%s:%d" % (VERSION, HOST, PORT), flush=True)
     threading.Thread(target=lambda: warm_model(), daemon=True).start()
     threading.Thread(target=scheduler_loop, name="routines", daemon=True).start()
     srv.serve_forever()

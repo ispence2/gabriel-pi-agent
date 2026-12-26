@@ -1,4 +1,4 @@
-# Gabriel - Private Local AI Agent for Raspberry Pi 5
+# Gracie (formerly Gabriel) - Private Local AI Companion for Raspberry Pi 5
 
 > A private AI agent that lives on a Raspberry Pi 5 and treats the Pi as its body: it chats through a local LLM, reads its own live vitals, manages Docker containers, browses the USB drive, remembers facts, and ships as an installable iPhone-first PWA over Tailscale HTTPS.
 
@@ -17,6 +17,18 @@
 - **Tuned for an 8 GB Pi 5:** `qwen2.5:3b` stays loaded permanently (`keep_alive=-1`) at 4K context and **3 CPU threads**, which benchmarked at **3.2-3.6 tok/s vs 2.7 tok/s on 4 threads** because it leaves a core free for the rest of the homelab.
 - **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file access is path-jailed (uploads only into the USB roots, the notes root is read-only); every tool is behind a permission toggle.
 - **One place per job:** a chat-first PWA with a color-coded slide-out drawer (**Chats**, **Files**, **Schedule**, **System**, **Memory**, **Settings**) and collapsible desktop sidebar, designed for the iPhone first with Home Screen install, safe-area insets, and dark mode.
+
+## What's new in v2.5.0 (Gracie Rebrand, Emotion-Reactive Mood Themes & iPhone 16 Chrome-iOS Precision Fix)
+
+- **Original Gracie rebrand:** Visible UI, personas (`Default` & `Turbo`), empty-state greeting, drawer header, about note, and PWA manifest (`name: "Gracie"`, `theme_color: "#0F172A"`) are rebranded to **Gracie** — sleek, warm, feminine-presenting personal AI companion — while keeping all underlying file paths, `gabriel.db`, systemd service (`gabriel.service`), and `/api/*` routes 100% backwards-compatible.
+- **Emotion-reactive mood theme system:** Deep midnight slate shell (`#0B1120` / `#0F172A` / `#162033`) paired with **Royal Purple** (`#9333EA`) & **Warm Amber Gold** (`#F59E0B`) by default (`content`), plus 5 additional live mood palettes (`caring` `#EC4899`, `excited` `#F59E0B`, `thoughtful` `#6366F1`, `playful` `#C026D3`, `passionate` `#E11D48`) transitioning smoothly over `600ms ease` with subtle ambient glow on topbar & composer. NSFW mode stays isolated with its own rose/crimson styling.
+- **Zero-leak mood tag streaming parser (`_MoodTagFilter`):** Gracie optionally opens replies with `[mood:<key>]`; the backend parses and strips the tag across arbitrary SSE chunk splits (and resets cleanly on Turbo fallback), emitting `{"type": "mood", "mood": "<key>"}` over SSE and including `mood` in `/api/chat` + `stats` without ever leaking `[mood:...]` into chat bubbles or SQLite. Invalid tags are silently stripped and ignored.
+- **Appearance & Mood settings:** New Settings card with **Auto Mood | Pinned** toggle and 6 color-swatch pills that preview live and persist `theme_mode` / `theme_mood` via `/api/settings`. Chat topbar shows a subtle live mood dot/label in Auto Mood.
+- **iPhone 16 (`393×852`) + Chrome-iOS (`393×710`) precision sizing & swipe-first controls:**
+  - `#app` defaults to `100dvh` and only overrides `--app-height` with `visualViewport.height` while the keyboard is actively open (`vv.height < window.innerHeight - 100`), eliminating dead gaps behind Chrome's bottom toolbar.
+  - Consistent `var(--sb)` safe-area usage with `0px` fallbacks everywhere outside `:root`.
+  - Compact `51px` single-row topbar, refined `14.5px`/`15px` mobile typography (keeping all inputs/textareas strictly `16px` to prevent iOS focus zoom), sleek `34–38px` secondary chips/pills/buttons, and full `>=44px` primary nav/send buttons.
+  - Chrome-iOS-safe swipe-first drawer: right-swipe inside the main body (`startX >= 28`, `dx > 55`, `|dx| > 1.8*|dy|`) opens the drawer without fighting Chrome's `0–24px` Back/Forward edge gesture; skips horizontal scrollers; swipe-left closes drawer; swipe-down dismisses bottom sheets.
 
 ## What's new in v2.4.2 (Full-Roster Work Schedule OCR + Coworkers)
 

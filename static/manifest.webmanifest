@@ -1,13 +1,13 @@
 {
-  "name": "Gabriel",
-  "short_name": "Gabriel",
-  "description": "A private local AI agent living on your Raspberry Pi",
+  "name": "Gracie",
+  "short_name": "Gracie",
+  "description": "Your personal AI companion living on your Raspberry Pi",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0b0b0d",
-  "theme_color": "#0b0b0d",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
   "icons": [
     {
       "src": "/icon-180.png",
