@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.2.6";
+  var APP_VERSION = "4.2.7";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -693,6 +693,7 @@
         if (!acc.trim() && !head.children.length) row.remove();
         if (!retryAtts && (atts.length > 0 || forked)) loadHistory(null, null, { keepScroll: !stick });   // v4.2.6: skip full DOM rebuild on normal text replies (no blink/flicker)
         refreshMsgActions();
+        if (stick) { scrollChat(true); requestAnimationFrame(function () { if (stick) scrollChat(true); }); }
         loadHealth();
         if (!stick) updateJump();
       });
