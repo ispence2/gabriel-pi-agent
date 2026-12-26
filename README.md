@@ -10,13 +10,30 @@
 
 ## Highlights
 
-- **Zero dependencies:** one Python file using only the standard library (`ThreadingHTTPServer`, `sqlite3`, `urllib`). No pip, no virtualenv, no framework.
+- **Clean modular stdlib core:** cohesive Python modules (`server.py`, `db_layer.py`, `pi_metrics.py`, `mood_engine.py`, `voice_tts.py`, `abilities.py`, `media_dl.py`) built on Python 3.13 stdlib (`ThreadingHTTPServer`, `sqlite3`, `urllib`) with optional Piper TTS and BeautifulSoup/Lynx CLI browsing.
 - **Tiny footprint:** about **33-35 MB RSS** in production on a Pi 5, capped by systemd (`MemoryHigh=200M`).
 - **Smart routing (v1.2.1):** simple lookups (apps, temperature, RAM, USB space, Maid Bot) are answered instantly from live data without waiting on the LLM (**~33-42 s -> under 0.5 s**); judgment questions ("is my Pi too hot?") get live data plus Pi 5 thresholds; advice questions ("what apps should I add?") go to the model with the app list as quiet background instead of a status dump.
 - **Grounded answers:** tool results are fetched *before* the model speaks, the prompt carries an explicit CAN / CANNOT list, and partial replies are saved if a stream drops, so the model never invents temperatures, RAM, disk, or container numbers.
-- **Tuned for an 8 GB Pi 5:** `qwen2.5:3b` stays loaded permanently (`keep_alive=-1`) at 4K context and **3 CPU threads**, which benchmarked at **3.2-3.6 tok/s vs 2.7 tok/s on 4 threads** because it leaves a core free for the rest of the homelab.
+- **Tuned for an 8 GB Pi 5 (on-demand RAM):** Ollama loads local models on demand with `keep_alive: 5m` (`OLLAMA_KV_CACHE_TYPE=q8_0`, `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_MAX_LOADED_MODELS=1`), keeping **5+ GiB RAM free at rest** while leaving cores free for the homelab.
 - **Security first:** binds to `127.0.0.1` only, published to the tailnet with Tailscale Serve (HTTPS, tailnet-only); file access is path-jailed (uploads only into the USB roots, the notes root is read-only); every tool is behind a permission toggle.
 - **One place per job:** a chat-first PWA with a color-coded slide-out drawer (**Chats**, **Files**, **Schedule**, **System**, **Memory**, **Settings**) and collapsible desktop sidebar, designed for the iPhone first with Home Screen install, safe-area insets, and dark mode.
+
+## What's new in v3.0.2 (Full Abilities Engine, Modular Architecture, Piper Voice & On-Demand RAM)
+
+- **Modular architecture (`v2.9.0`–`v3.0.2`):** Extracted dedicated, zero-circular-import modules out of `server.py`:
+  - `db_layer.py` — auto-closing `_ClosingConnection` SQLite wrapper (`WAL`, `foreign_keys=ON`, `chmod 600`), eliminating all unclosed descriptor `ResourceWarning`s.
+  - `pi_metrics.py` — thread-safe Raspberry Pi / Linux hardware telemetry (`cpu_percent`, `meminfo`, `disk`, `ips`, `fmt_uptime`, `c_to_f`).
+  - `mood_engine.py` — unified Gracie personality across `Default`, `Turbo`, and `NSFW`, 16 full-UI emotion palettes with `700ms` transitions, rolling `MoodStreamScrubber`, Novelty Guard, and smooth `pissed -> annoyed` cooldown inertia.
+  - `voice_tts.py` — local offline **Piper TTS** (`POST /api/tts`, `GET /api/tts/<id>.wav` with `HTTP 206` byte-range streaming for iOS Chrome), auto-routing English and Spanish voices, plus **Listen / Stop** buttons and **Auto-Speak** toggle.
+  - `abilities.py` — **Full Abilities Engine** with 3-tier safety classification and SQLite `tool_audit_log`:
+    - **Google Search + Google AI Mode** (via Gemini native `google_search` grounding with automatic DuckDuckGo fallback).
+    - **Fast CLI Browser (`cli_browse`):** headless `/usr/bin/lynx` + BeautifulSoup4 reader (`read`, `links`, `tables`, `lynx` modes) with SSRF loopback/private-IP blocking.
+    - **Scoped USB Studio (`/mnt/usbdata/files`):** path-jailed `usb_read_file` & `usb_write_file` (create/overwrite/append, 2 MB cap).
+    - **Sandboxed Python Compute (`run_python`):** isolated temp dir, 8s timeout, 256 MB RAM cap.
+    - **Personal Ops & Homelab Hands:** SQLite `manage_reminders` & `manage_lists`, `ntfy` push hook, live `docker_stats`, allowlisted `net_diag`, and optional Home Assistant, Jellyfin, and AdGuard Home connectors.
+    - **iPhone Shortcuts / Action Button (`POST /api/shortcut`):** fail-closed `401 Unauthorized` Bearer-token endpoint + `GET /api/abilities`, `GET /api/reminders`, `GET /api/lists`.
+- **On-demand RAM optimization (`v3.0.2`):** Switched Gracie's Ollama calls and systemd drop-in from `keep_alive=-1` to `5m` idle auto-unload and skipped pre-warming in cloud `Turbo` mode, reclaiming **~3.7 GiB** of idle RAM on an 8 GB Pi 5 without touching 24/7 automations.
+- **19-test strict regression suite (`tests/test_gracie.py`):** Passes **19/19** under `python3 -W error::ResourceWarning` covering mood scrubbing, FTS5 self-healing, ETag/304 & security headers, TTS `206` byte ranges, `index.html` cache-bust parity, DB auto-closing, `pi_metrics` contracts, USB jail, Python sandbox, reminders/lists, audit logging, and fail-closed `/api/shortcut`.
 
 ## What's new in v2.5.0 (Gracie Rebrand, Emotion-Reactive Mood Themes & iPhone 16 Chrome-iOS Precision Fix)
 
