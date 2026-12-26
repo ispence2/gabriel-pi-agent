@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.6.1";
+  var APP_VERSION = "2.7.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -2988,5 +2988,20 @@
   try { savedConv = localStorage.getItem("gabriel.conv"); } catch (e) {}
   loadHistory(savedConv ? Number(savedConv) : null);
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { loadHealth(); if (state.tab === "system") loadSysTab(true); } });
+
+  // ---------- v2.7.0: Resilient PWA Service Worker + Online/Offline Reconnect Banner
+  (function () {
+    var bar = $("#offlineBar");
+    function syncNet() { if (bar) bar.classList.toggle("hidden", navigator.onLine !== false); }
+    window.addEventListener("online", function () { syncNet(); toast("Back online — reconnected to BlackPi2"); });
+    window.addEventListener("offline", syncNet);
+    syncNet();
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("/sw.js").catch(function () {});
+      });
+    }
+  })();
+
 })();
 

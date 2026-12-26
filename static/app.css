@@ -2034,3 +2034,41 @@ body[data-mood-level="3"] .composer-wrap{box-shadow:inset 0 1px 0 var(--accent-l
 .toast{z-index:90!important}
 .sheet-backdrop{z-index:55!important}
 .sheet{z-index:56!important}
+
+
+/* ======================= v2.7.0: Flagship Z-Index Scale, GPU Scroll & Offline Banner ======================= */
+:root{
+  --z-topbar:20;
+  --z-backdrop:45;
+  --z-drawer:50;
+  --z-sheet-bg:55;
+  --z-sheet:56;
+  --z-edge:60;
+  --z-lightbox:70;
+  --z-toast:90;
+}
+.topbar{z-index:var(--z-topbar)}
+.drawer-backdrop{z-index:var(--z-backdrop)!important}
+.drawer{z-index:var(--z-drawer)!important}
+.sheet-backdrop{z-index:var(--z-sheet-bg)!important}
+.sheet{z-index:var(--z-sheet)!important}
+.edge-strip{z-index:var(--z-edge)!important}
+.lightbox{z-index:var(--z-lightbox)!important}
+.toast{z-index:var(--z-toast)!important}
+
+/* Long-chat 60fps virtualized rendering on mobile Chrome */
+.msg{content-visibility:auto;contain-intrinsic-size:auto 96px}
+
+/* Offline / Tailscale reconnect banner */
+.offline-bar{
+  flex:none;display:flex;align-items:center;justify-content:center;gap:8px;
+  padding:6px 12px;font-size:12.5px;font-weight:600;
+  background:rgba(245,158,11,.16);color:#FDE68A;border-bottom:1px solid rgba(245,158,11,.35);
+}
+.offline-bar.hidden{display:none!important}
+
+@media (prefers-reduced-motion:reduce){
+  html,body,#app,.app-main,.topbar,.drawer,.composer-wrap,.composer,.send,.msg.user .bubble,.msg.assistant .bubble,.pill,.engine-pill,.mood-ind,.mood-dot,.drawer-item,.mood-pill,.btn.gold,.card{
+    transition:none!important;
+  }
+}

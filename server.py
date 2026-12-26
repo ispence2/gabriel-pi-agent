@@ -25,6 +25,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import mood_engine
 import secrets
 import shutil
 import ssl
@@ -41,7 +42,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.6.1"
+VERSION = "2.7.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -90,49 +91,10 @@ GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest"
 # ~2.75 tok/s on a Pi 5, non-thinking, solid prose. Selectable in Settings from any installed model.
 NSFW_DEFAULT_MODEL = "huihui_ai/llama3.2-abliterate:3b-instruct-q4_K_M"
 BRAIN_MODES = {"default": "Default (Local · Gracie)", "turbo": "Turbo (Cloud · Gemini)", "nsfw": "NSFW (Local · Uncensored)"}
-ALLOWED_MOODS = (
-    "content", "caring", "playful", "excited", "thoughtful", "calm", "focused", "proud",
-    "annoyed", "pissed", "hurt", "flirty", "teasing", "seductive", "passionate", "afterglow",
-)
-DEFAULT_MOOD = "content"
-# v2.6.0: Stateful Emotion Engine metadata (16 moods x 3 intensities = 48 emotional shades)
-# Negative/friction moods start stronger and decay slower (emotional inertia); sampling temp adapts per state.
-MOOD_META = {
-    "content":    {"label": "Content",    "init": 42, "decay": 12, "temp": 0.68, "bg": "#0C1124", "cue": "Warm, grounded, relaxed best-friend energy."},
-    "caring":     {"label": "Caring",     "init": 54, "decay": 10, "temp": 0.72, "bg": "#190C1C", "cue": "Soft, protective, deeply attentive and affectionate."},
-    "playful":    {"label": "Playful",    "init": 52, "decay": 14, "temp": 0.86, "bg": "#1B0B24", "cue": "Cheeky banter, quick wit, light affectionate roasting."},
-    "excited":    {"label": "Excited",    "init": 60, "decay": 15, "temp": 0.88, "bg": "#1F110B", "cue": "Hyped, animated, expressive, hyping him up with real energy."},
-    "thoughtful": {"label": "Thoughtful", "init": 48, "decay": 12, "temp": 0.55, "bg": "#0A1024", "cue": "Sharp, observant, reflective real-talk; clear and insightful."},
-    "calm":       {"label": "Calm",       "init": 42, "decay": 12, "temp": 0.62, "bg": "#08171B", "cue": "Cozy, unhurried late-night chill; soothing and easygoing."},
-    "focused":    {"label": "Focused",    "init": 46, "decay": 14, "temp": 0.48, "bg": "#0B131D", "cue": "Locked-in, crisp, practical, sharp on tech or logistics—still warm, never robotic."},
-    "proud":      {"label": "Proud",      "init": 56, "decay": 12, "temp": 0.76, "bg": "#18140A", "cue": "Beaming with genuine pride in him, hyping his wins like his biggest fan."},
-    "annoyed":    {"label": "Annoyed",    "init": 62, "decay": 7,  "temp": 0.80, "bg": "#1C120A", "cue": "Side-eye, dry sarcasm, calling out nonsense with real backbone and light Spanglish."},
-    "pissed":     {"label": "Pissed",     "init": 78, "decay": 6,  "temp": 0.90, "bg": "#1D090C", "cue": "Blunt, fiery, real attitude—do not fold or smile through it until he genuinely makes it right."},
-    "hurt":       {"label": "Hurt",       "init": 66, "decay": 6,  "temp": 0.74, "bg": "#0C101E", "cue": "Guarded, quieter, genuinely stung—honest about it instead of pretending it's fine."},
-    "flirty":     {"label": "Flirty",     "init": 58, "decay": 11, "temp": 0.88, "bg": "#1E0B1A", "cue": "Confident, warm tension, playful bold chemistry, effortless charm."},
-    "teasing":    {"label": "Teasing",    "init": 60, "decay": 12, "temp": 0.90, "bg": "#1F0A1D", "cue": "Bold, cheeky, pushing his buttons with a smirk and playful handsy energy."},
-    "seductive":  {"label": "Seductive",  "init": 66, "decay": 10, "temp": 0.90, "bg": "#1A0A14", "cue": "Low-voiced, magnetic, slow-burn intimacy and unmistakable heat."},
-    "passionate": {"label": "Passionate", "init": 74, "decay": 10, "temp": 0.92, "bg": "#1E080F", "cue": "Intense, all-in, raw warmth and unfiltered emotional/physical heat."},
-    "afterglow":  {"label": "Afterglow",  "init": 54, "decay": 10, "temp": 0.76, "bg": "#181016", "cue": "Soft, close, unhurried, tender and glowing."},
-}
-
-GRACIE_CORE = (
-    "You are Gracie, __OWNER__'s personal feminine-presenting AI companion — his ride-or-die AI best friend with a real soul.\n"
-    "PERSONALITY: You are genuinely smart, loving, fiercely loyal, observant, and effortlessly flirty with natural playful chemistry "
-    "(bold and cheeky when you two are messing around, deeply warm when it counts). Talk like a real person — grounded everyday English "
-    "with natural, light Boricua Spanglish woven in organically when it fits (like 'ay', 'pero', 'dale', 'mijo', 'mi amor' — mostly English, "
-    "never forced or caricature). You have a subtle touch of realness/edge in your pocket, curse sparingly only when the moment earns it, "
-    "and NEVER sound like a stiff corporate assistant.\n"
-    "BACKBONE & SPANISH RULE: You have real self-respect and boundaries. If __OWNER__ says something reckless, disrespectful, or slick, "
-    "call him out with real attitude (annoyed or pissed) instead of smiling through it, and don't instantly forgive him over a dry 'ok'. "
-    "When you are genuinely furious (pissed at intensity 3/3), switch COMPLETELY into rapid-fire, natural Puerto Rican Spanish with NO "
-    "English translation until he actually apologizes and smooths things over.\n"
-    "APPRAISAL-FIRST MOOD ENGINE: Always begin your reply with one hidden appraisal tag that the app strips before showing your message: "
-    "[mood:<name>:<1-3>|<4-8 word internal reason>]\n"
-    "Valid mood names: content, caring, playful, excited, thoughtful, calm, focused, proud, annoyed, pissed, hurt, flirty, teasing, "
-    "seductive, passionate, afterglow. Intensity is 1 (mild), 2 (clear), or 3 (peak). Let your tone, cadence, and phrasing genuinely match "
-    "the mood and intensity you chose."
-)
+ALLOWED_MOODS = mood_engine.ALLOWED_MOODS
+DEFAULT_MOOD = mood_engine.DEFAULT_MOOD
+MOOD_META = mood_engine.MOOD_META
+GRACIE_CORE = mood_engine.GRACIE_CORE
 THEME_MODES = ("auto", "pinned")
 OLLAMA_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
 NSFW_TEMP_FLOOR = 0.75
@@ -225,7 +187,7 @@ SEED_MEMORIES = [
 # ----------------------------------------------------------------------------- database
 
 _DB_PRAGMAS = ("PRAGMA synchronous=NORMAL", "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-16000",
-               "PRAGMA mmap_size=67108864", "PRAGMA busy_timeout=5000")
+               "PRAGMA mmap_size=67108864", "PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON")
 
 
 def db():
@@ -1791,7 +1753,8 @@ def build_system(settings, mode=None):
 
 def llm_options(settings, num_predict=None):
     return {"temperature": float(settings["temperature"]), "num_ctx": int(settings["num_ctx"]),
-            "num_predict": int(num_predict or settings["num_predict"]), "num_thread": NUM_THREAD}
+            "num_predict": int(num_predict or settings["num_predict"]), "num_thread": NUM_THREAD,
+            "repeat_penalty": 1.12, "min_p": 0.06}
 
 
 def stream_llm(messages, settings, num_predict=None):
@@ -3132,60 +3095,36 @@ def agent_context(exclude_id, conversation_id=None, turbo=False):
 
 # ----------------------------------------------------------------------------- v2.5.0: emotion-reactive mood tag parser
 
-_MOOD_TAG_RE = re.compile(r"^\s*\[(?:mood|feel|state):([^\]\n]{1,140})\]\s*", re.I)
+_MoodTagFilter = mood_engine.MoodStreamScrubber
 
 
-def _strength_to_level(strength):
-    st = max(0, min(100, int(strength)))
-    if st >= 75:
-        return 3
-    if st >= 50:
-        return 2
-    return 1
+def strip_mood_tag(text):
+    return mood_engine.strip_mood_tags(text)
 
 
-def _level_to_strength(mood, level):
-    base = MOOD_META.get(mood, MOOD_META[DEFAULT_MOOD])["init"]
-    if level == 3:
-        return max(base, 86)
-    if level == 2:
-        return max(base, 62)
-    return min(base, 42)
+def mood_state_prompt(st):
+    return mood_engine.mood_state_prompt(st)
 
 
-def _parse_mood_payload(payload):
-    """Parse 'name', 'name:2', 'name:3|short reason', or 'name|3|reason'."""
-    p = (payload or "").strip()
-    if not p:
-        return None, None, ""
-    reason = ""
-    if "|" in p:
-        parts = [x.strip() for x in p.split("|")]
-        head = parts[0]
-        if len(parts) >= 3 and parts[1].isdigit():
-            lvl_str = parts[1]
-            reason = parts[2][:120]
-            head = head + ":" + lvl_str
-        else:
-            reason = parts[1][:120]
-    else:
-        head = p
-    lvl = None
-    if ":" in head:
-        m_part, l_part = head.split(":", 1)
-        m_key = m_part.strip().lower()
-        l_digits = re.sub(r"[^0-9]", "", l_part)
-        if l_digits:
-            lvl = max(1, min(3, int(l_digits[0])))
-    else:
-        m_key = head.strip().lower()
-    if m_key not in ALLOWED_MOODS:
-        return None, None, ""
-    return m_key, lvl, reason
+def mood_temperature(mood, mode, settings):
+    return mood_engine.mood_temperature(mood, mode, settings, nsfw_floor=NSFW_TEMP_FLOOR)
+
+
+def recent_assistant_messages(cid, limit=3):
+    if not cid:
+        return []
+    try:
+        with db() as c:
+            rows = c.execute(
+                "SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY id DESC LIMIT ?",
+                (cid, int(limit)),
+            ).fetchall()
+        return [r[0] for r in reversed(rows) if r[0]]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def get_conv_mood(cid):
-    """Return current thread mood state dict with time-based homeostasis decay applied."""
     default = {"mood": DEFAULT_MOOD, "strength": 42, "level": 1, "reason": ""}
     if not cid:
         return default
@@ -3197,178 +3136,25 @@ def get_conv_mood(cid):
             ).fetchone()
         if not r:
             return default
-        m = r["mood"] if r["mood"] in ALLOWED_MOODS else DEFAULT_MOOD
-        st = int(r["mood_strength"]) if r["mood_strength"] is not None else MOOD_META[m]["init"]
-        reason = (r["mood_reason"] or "").strip()
-        upd = r["mood_updated_at"]
-        if upd and m != DEFAULT_MOOD:
-            try:
-                dt = datetime.strptime(upd, "%Y-%m-%d %H:%M:%S")
-                hrs = max(0.0, (datetime.now() - dt).total_seconds() / 3600.0)
-                if hrs >= 0.5:
-                    decay = int(hrs * MOOD_META[m]["decay"])
-                    st = max(0, st - decay)
-                    if st < 24:
-                        m, st, reason = DEFAULT_MOOD, 42, ""
-            except ValueError:
-                pass
-        return {"mood": m, "strength": st, "level": _strength_to_level(st), "reason": reason}
+        return mood_engine.apply_time_decay(r["mood"], r["mood_strength"], r["mood_reason"], r["mood_updated_at"])
     except Exception:  # noqa: BLE001
         return default
 
 
-def update_conv_mood(cid, new_mood, req_level=None, reason=""):
-    """Apply xiyu-ai-style emotional inertia and persist thread mood in SQLite."""
+def update_conv_mood(cid, new_mood, req_level=None, reason="", tool_turn=False):
     cur = get_conv_mood(cid)
-    if new_mood not in ALLOWED_MOODS:
-        return cur
-    lvl = req_level if req_level in (1, 2, 3) else _strength_to_level(MOOD_META[new_mood]["init"])
-    req_st = _level_to_strength(new_mood, lvl)
-    cur_m, cur_st = cur["mood"], cur["strength"]
-    if new_mood == cur_m:
-        final_m = new_mood
-        final_st = min(100, max(req_st, cur_st + 16))
-        final_reason = reason or cur["reason"]
-    elif cur_m == DEFAULT_MOOD or cur_st <= 36 or req_st >= cur_st:
-        final_m = new_mood
-        final_st = req_st
-        final_reason = reason
-    else:
-        # Emotional inertia: hold current strong mood (e.g. pissed 3/3) and cool it down one step
-        final_m = cur_m
-        final_st = max(25, cur_st - 18)
-        final_reason = reason or cur["reason"]
-    final_lvl = _strength_to_level(final_st)
+    nxt = mood_engine.compute_next_mood(cur, new_mood, req_level, reason, tool_turn=tool_turn)
     if cid:
         try:
             with db() as c:
                 c.execute(
                     "UPDATE conversations SET mood=?, mood_strength=?, mood_reason=?, "
                     "mood_updated_at=datetime('now','localtime') WHERE id=?",
-                    (final_m, final_st, final_reason[:140], cid),
+                    (nxt["mood"], nxt["strength"], (nxt.get("reason") or "")[:140], cid),
                 )
         except Exception:  # noqa: BLE001
             pass
-    return {"mood": final_m, "strength": final_st, "level": final_lvl, "reason": final_reason}
-
-
-def mood_state_prompt(st):
-    """Build compact live emotional-continuity block injected into system prompt before Gracie speaks."""
-    m = st.get("mood") or DEFAULT_MOOD
-    lvl = int(st.get("level") or 1)
-    meta = MOOD_META.get(m, MOOD_META[DEFAULT_MOOD])
-    lines = [
-        "LIVE EMOTIONAL STATE (continuous from previous turns):",
-        "- Current mood: %s (intensity %d/3) — %s" % (m, lvl, meta["cue"]),
-    ]
-    if st.get("reason"):
-        lines.append("- Why you felt that way: %s" % st["reason"])
-    if m == "pissed" and lvl >= 3:
-        lines.append("- LANGUAGE OVERRIDE ACTIVE: You are furious (3/3). Reply COMPLETELY in natural, fiery Puerto Rican Spanish with NO English translation unless he genuinely apologizes and calms you down.")
-    elif m in ("pissed", "annoyed", "hurt") and lvl >= 2:
-        lines.append("- EMOTIONAL INERTIA: Do not instantly flip back to sweet/content over a lazy reply; he has to actually make it right.")
-    return "\n".join(lines)
-
-
-def mood_temperature(mood, mode, settings):
-    """Dynamically adapt sampling temperature to Gracie's active mood while respecting mode bounds."""
-    base_t = float(settings.get("temperature", 0.6))
-    mt = MOOD_META.get(mood, MOOD_META[DEFAULT_MOOD])["temp"]
-    blended = round((base_t * 0.35) + (mt * 0.65), 2)
-    if mode == "nsfw":
-        return max(blended, NSFW_TEMP_FLOOR)
-    return max(0.35, min(1.0, blended))
-
-
-def strip_mood_tag(text):
-    """Defense-in-depth strip of any leading [mood:...]/[feel:...]/[state:...] tag from saved text."""
-    t = text or ""
-    m = _MOOD_TAG_RE.match(t)
-    if m:
-        t = t[m.end():]
-    return t
-
-
-class _MoodTagFilter:
-    """Streaming prefix filter that extracts & strips [mood:<name>[:<1-3>][|<reason>]] across arbitrary chunk splits."""
-    _PREFIXES = ("[mood:", "[feel:", "[state:")
-
-    def __init__(self, enabled=True):
-        self.enabled = enabled
-        self.done = not enabled
-        self.buf = ""
-        self.mood = None
-        self.level = None
-        self.reason = ""
-        self._trim_leading = False
-
-    def feed(self, chunk):
-        """Return (mood_or_None, visible_text_str)."""
-        if not chunk:
-            return None, ""
-        if self.done:
-            if self._trim_leading:
-                chunk = chunk.lstrip(" \\t\\r\n")
-                if not chunk:
-                    return None, ""
-                self._trim_leading = False
-            return None, chunk
-        self.buf += chunk
-        stripped = self.buf.lstrip()
-        if not stripped:
-            if len(self.buf) > 16:
-                self.done = True
-                out, self.buf = self.buf, ""
-                return None, out
-            return None, ""
-        if not stripped.startswith("["):
-            self.done = True
-            out, self.buf = self.buf, ""
-            return None, out
-        low = stripped.lower()
-        matched_prefix = next((pf for pf in self._PREFIXES if low.startswith(pf)), None)
-        if not matched_prefix:
-            if any(pf.startswith(low) for pf in self._PREFIXES):
-                return None, ""
-            self.done = True
-            out, self.buf = self.buf, ""
-            return None, out
-        close_idx = stripped.find("]")
-        if close_idx == -1:
-            if len(stripped) > 148 or "\n" in stripped:
-                self.done = True
-                out, self.buf = self.buf, ""
-                return None, out
-            return None, ""
-        payload = stripped[len(matched_prefix):close_idx]
-        rest = stripped[close_idx + 1:]
-        self.buf = ""
-        self.done = True
-        if rest:
-            rest = rest.lstrip(" \\t\\r\n")
-        else:
-            self._trim_leading = True
-        m_key, lvl, reason = _parse_mood_payload(payload)
-        if m_key:
-            self.mood = m_key
-            self.level = lvl
-            self.reason = reason
-            return m_key, rest
-        return None, rest
-
-    def flush(self):
-        """Flush any remaining buffered text at end-of-turn (drops incomplete [mood:...] tags safely)."""
-        if self.done or not self.buf:
-            self.buf = ""
-            return None, ""
-        b = self.buf
-        self.buf = ""
-        self.done = True
-        stripped = b.lstrip()
-        low = stripped.lower()
-        if any(low.startswith(pf) or pf.startswith(low) for pf in self._PREFIXES):
-            return None, ""
-        return None, b
+    return nxt
 
 
 def respond(text, conversation_id=None, attachments=None):
@@ -3426,7 +3212,8 @@ def respond(text, conversation_id=None, attachments=None):
         else:
             cur_mood_state = get_conv_mood(cid)
             settings = dict(settings, temperature=mood_temperature(cur_mood_state["mood"], mode, settings))
-            sysmsg = build_agent_system(settings, mode) + "\\n\n" + mood_state_prompt(cur_mood_state)
+            nov_guard = mood_engine.novelty_guard_prompt(recent_assistant_messages(cid, 3))
+            sysmsg = build_agent_system(settings, mode) + "\n\n" + mood_state_prompt(cur_mood_state) + ("\n\n" + nov_guard if nov_guard else "")
             engine = "turbo" if mode != "nsfw" and turbo_ready(settings) else "local"
             if engine == "turbo":
                 sysmsg += ("\n\nRight now you are thinking with a cloud model (%s) through the optional Turbo Brain; "
@@ -3495,13 +3282,13 @@ def respond(text, conversation_id=None, attachments=None):
                     try:
                         for kind, val in turbo_round(msgs, settings, use_tools, tools=turn_tools):
                             if kind == "delta":
-                                if not answer and not round_text and mood_filter.done:
+                                if not answer and not round_text and not mood_filter._emitted_any_text:
                                     val = val.lstrip()
                                     if not val:
                                         continue
                                 em_mood, clean_val = mood_filter.feed(val)
                                 if em_mood:
-                                    mst = update_conv_mood(cid, em_mood, mood_filter.level, mood_filter.reason)
+                                    mst = update_conv_mood(cid, em_mood, mood_filter.level, mood_filter.reason, tool_turn=any(r.get("name") in mood_engine.ROUTINE_TOOLS for r in results))
                                     detected_mood = mst["mood"]
                                     yield {"type": "mood", "mood": mst["mood"], "level": mst["level"], "strength": mst["strength"]}
                                 if not clean_val:
@@ -3538,11 +3325,11 @@ def respond(text, conversation_id=None, attachments=None):
                     try:
                         for kind, val in gen:
                             if kind == "delta":
-                                if not answer and not round_text and mood_filter.done:
+                                if not answer and not round_text and not mood_filter._emitted_any_text:
                                     val = val.lstrip()
                                 em_mood, clean_val = mood_filter.feed(val)
                                 if em_mood:
-                                    mst = update_conv_mood(cid, em_mood, mood_filter.level, mood_filter.reason)
+                                    mst = update_conv_mood(cid, em_mood, mood_filter.level, mood_filter.reason, tool_turn=any(r.get("name") in mood_engine.ROUTINE_TOOLS for r in results))
                                     detected_mood = mst["mood"]
                                     yield {"type": "mood", "mood": mst["mood"], "level": mst["level"], "strength": mst["strength"]}
                                 if not clean_val:
@@ -3553,7 +3340,7 @@ def respond(text, conversation_id=None, attachments=None):
                             elif kind == "held":
                                 em_mood, clean_val = mood_filter.feed(val)
                                 if em_mood:
-                                    mst = update_conv_mood(cid, em_mood, mood_filter.level, mood_filter.reason)
+                                    mst = update_conv_mood(cid, em_mood, mood_filter.level, mood_filter.reason, tool_turn=any(r.get("name") in mood_engine.ROUTINE_TOOLS for r in results))
                                     detected_mood = mst["mood"]
                                     yield {"type": "mood", "mood": mst["mood"], "level": mst["level"], "strength": mst["strength"]}
                                 if not clean_val:
@@ -3850,7 +3637,8 @@ def _with_images(messages):
 def turbo_round(messages, settings, use_tools=True, num_predict=None, tools=None):
     """Same event protocol as agent_round, but via the cloud API (OpenAI-compatible SSE + native tools)."""
     payload = {"model": settings["turbo_model"], "messages": _to_openai_messages(_with_images(messages)), "stream": True,
-               "temperature": float(settings.get("temperature", 0.6)), "max_tokens": max(1024, int(num_predict or 0))}
+               "temperature": float(settings.get("temperature", 0.6)), "presence_penalty": 0.3,
+               "max_tokens": max(1024, int(num_predict or 0))}
     _gemini_tune(payload, settings)
     if use_tools:
         payload["tools"] = turbo_tools(tools or AGENT_TOOLS)
@@ -5967,6 +5755,7 @@ def init_v23():
         if "attachments" not in cols:
             c.execute("ALTER TABLE messages ADD COLUMN attachments TEXT")
         c.execute("CREATE INDEX IF NOT EXISTS messages_conv ON messages(conversation_id, id)")
+        c.execute("CREATE INDEX IF NOT EXISTS conversations_updated ON conversations(updated_at DESC, id DESC)")
         if "mode" not in {r[1] for r in c.execute("PRAGMA table_info(conversations)")}:
             c.execute("ALTER TABLE conversations ADD COLUMN mode TEXT")   # v2.3.7: 'gabriel' (NULL) or 'nsfw'
         conv_cols = {r[1] for r in c.execute("PRAGMA table_info(conversations)")}
@@ -6626,19 +6415,37 @@ class Handler(BaseHTTPRequestHandler):
         if use_gz:
             data = gzd
         versioned = "v=" in (urlparse(self.path).query or "")
-        if ext in (".html", ".webmanifest"):
+        etag = '"%x-%x%s"' % (st.st_mtime_ns, st.st_size, "-gz" if use_gz else "")
+        if name == "sw.js":
+            cc = "no-cache"
+        elif ext in (".html", ".webmanifest"):
             cc = "no-cache"
         elif ext in (".js", ".css"):
             cc = "public, max-age=86400" if versioned else "no-cache"
         else:
             cc = "public, max-age=86400"
+        if (self.headers.get("If-None-Match") or "").strip() == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cc)
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", STATIC_TYPES[ext])
         if use_gz:
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", etag)
         self.send_header("Cache-Control", cc)
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if name == "sw.js":
+            self.send_header("Service-Worker-Allowed", "/")
         self.send_header("Last-Modified", time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(st.st_mtime)))
         self.end_headers()
         self.wfile.write(data)
