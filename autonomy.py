@@ -525,7 +525,7 @@ def run_free_time_session(db_fn, settings, api_key="", ollama_url="http://127.0.
     try:
         raw, engine = call_autonomy_llm(prompt, settings, api_key=api_key, ollama_url=ollama_url, json_mode=True)
         m_js = re.search(r"\{.*\}", raw or "", re.S)
-        d = json.loads(m_js.group(0) if m_js else raw)
+        d = json.loads(m_js.group(0) if m_js else raw, strict=False)
         if not isinstance(d, dict):
             raise ValueError("non-dict free_time json")
     except Exception as e:
