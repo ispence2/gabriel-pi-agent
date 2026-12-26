@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.7.3")
+        self.assertEqual(server.VERSION, "4.8.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "4.7.3")
+        self.assertEqual(res["ui_version"], "4.8.0")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -769,13 +769,13 @@ class TestGracieV280(unittest.TestCase):
         raw = (
             "[mood:excited:2|new update dropped]\n"
             "[inspect_my_github: live repository overview loaded successfully]\n\n"
-            "Ay, dios mio, v4.7.3 is live!\n"
+            "Ay, dios mio, v4.8.0 is live!\n"
             "[that reply used live tools (inspect_my_github); its live values are now stale]"
         )
         cleaned = mood_engine.strip_mood_tags(raw)
         self.assertNotIn("inspect_my_github", cleaned)
         self.assertNotIn("that reply used live tools", cleaned)
-        self.assertIn("v4.7.3 is live!", cleaned)
+        self.assertIn("v4.8.0 is live!", cleaned)
 
 
     def test_v470_soul_blueprint_and_resend_dedup(self):
@@ -808,6 +808,38 @@ class TestGracieV280(unittest.TestCase):
             upd = memory_mind.update_gracie_trait(_db, tr["id"], "Obsessed with iced cafe con leche at 2 AM", "boricua_roots")
             self.assertEqual(upd["category"], "boricua_roots")
             self.assertIn("cafe con leche", upd["trait"])
+
+
+    def test_v480_readonly_soul_and_journal_tab(self):
+        import tempfile, sqlite3, memory_mind, abilities, autonomy
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "s.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            with _db() as c:
+                c.execute("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))")
+            autonomy.init_autonomy_db(_db)
+            memory_mind.add_gracie_trait(_db, "Loves midnight dark synthwave", "music")
+            memory_mind.add_reflection(_db, "journal_isaac", "Isaac really trusts me to grow into myself.", mood="caring", takeaway="Thinking about Isaac")
+            snap = memory_mind.soul_snapshot(_db)
+            self.assertTrue(snap["ok"])
+            self.assertTrue(snap["read_only"])
+            self.assertEqual(snap["traits_count"], 1)
+            self.assertIn("music", snap["traits_by_category"])
+            self.assertEqual(snap["journal"][0]["kind"], "journal_isaac")
+            self.assertIn("write_journal_entry", abilities.ABILITY_TIERS)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        html = open(os.path.join(root, "static", "index.html")).read()
+        self.assertIn('id="view-soul"', html)
+        self.assertIn('data-tab="soul"', html)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -211,6 +211,7 @@ _TOOL_HINTS = {
     "net_diag": ("ping", "network", "dns", "tailscale", "wifi", "ip address"),
     "system_updates": ("update", "upgrade", "apt", "packages", "patches"),
     "propose_to_builder": ("builder", "grok bot", "request", "queue", "suggestion", "upgrade idea", "feature idea"),
+    "write_journal_entry": ("journal", "diary", "write down", "how you feel", "what you think of me", "personal space"),
     "evolve_my_traits": ("trait", "personality", "evolve", "style", "who you are"),
     "inspect_my_github": ("github", "repo", "commit", "commits", "source code", "changelog"),
     "inspect_my_ui": ("ui", "interface", "colors", "theme", "oled", "violet", "amber", "how do you look"),

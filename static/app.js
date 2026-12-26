@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.7.3";
+  var APP_VERSION = "4.8.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -272,7 +272,7 @@
   function focusDialog(el) { if (!el) return; requestAnimationFrame(function () { try { el.focus({ preventScroll: true }); } catch (e) {} }); }
 
   // ---------- navigation: 4 tabs + Settings gear (v1.2.0: one place per job)
-  var TITLES = { chat: "Gracie", files: "Files", schedule: "Schedule", system: "System", memory: "Memory", settings: "Settings" };
+  var TITLES = { chat: "Gracie", soul: "Gracie's Soul", files: "Files", schedule: "Schedule", system: "System", memory: "Memory", settings: "Settings" };
   var MOOD_KEYS = ["content", "caring", "playful", "excited", "thoughtful", "calm", "focused", "proud", "annoyed", "pissed", "hurt", "flirty", "teasing", "seductive", "passionate", "afterglow"];
   var MOOD_LABELS = {
     content: "Content", caring: "Caring", playful: "Playful", excited: "Excited",
@@ -347,6 +347,7 @@
     if (av && prevT !== t) { av.classList.remove("enter"); void av.offsetWidth; av.classList.add("enter"); }
     $("#viewTitle").textContent = TITLES[t];
     if (t === "system") loadMindCard();
+    if (t === "soul") loadSoulTab();
     $("#newChatBtn").classList.toggle("hidden", t !== "chat");
     $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files" && t !== "schedule");
     document.body.classList.toggle("on-chat", t === "chat");
@@ -634,7 +635,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v4.7.3: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v4.8.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3196,5 +3197,73 @@
         .catch(function (err) { toast("Pulse failed: " + ((err && err.message) || "error")); });
     }
   });
+
+  // ---------- v4.8.0: Gracie's Read-Only Soul & Journal Tab
+  function loadSoulTab() {
+    var wrap = $("#soulWrap");
+    if (!wrap) return;
+    api("/api/soul").then(function (d) {
+      var st = d.state || {};
+      var cats = d.traits_by_category || {};
+      var catKeys = Object.keys(cats).sort();
+      var kindLabels = { journal_self: "About Herself", journal_isaac: "About Isaac", journal_life: "Journal", dream: "3 AM Dream", explore: "Web Rabbit-Hole", chat: "Reflection" };
+      var out = [];
+      out.push(
+        '<div class="card" style="margin-bottom:14px;border-color:rgba(139,92,246,.32)">' +
+          '<div class="row"><strong>Gracie&#39;s Personal Space</strong><span class="mind-pill">READ-ONLY</span></div>' +
+          '<div class="muted" style="font-size:12.5px;margin-top:6px">Her own self-built identity, private journal entries, and thoughts—only Gracie writes here.</div>' +
+          (st.active_goal ? '<div style="font-size:13px;margin-top:8px"><strong>Current Focus:</strong> ' + esc(st.active_goal) + '</div>' : '') +
+          '<div class="muted" style="font-size:12px;margin-top:6px">Soul Traits: <strong>' + esc(d.traits_count || 0) + '</strong> · Journal Entries: <strong>' + esc((d.journal || []).length) + '</strong> · State: <strong>' + esc(st.mind_state || "IDLE") + '</strong></div>' +
+        '</div>'
+      );
+      out.push('<div class="sec-h" style="margin:14px 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">Her Soul Matrix</div>');
+      if (!catKeys.length) {
+        out.push('<div class="card muted" style="font-size:13px;margin-bottom:14px">Gracie hasn&#39;t written her first Soul traits yet.</div>');
+      } else {
+        catKeys.forEach(function (ck) {
+          var items = cats[ck] || [];
+          out.push(
+            '<div class="card" style="margin-bottom:10px">' +
+              '<div class="row" style="margin-bottom:6px"><strong style="text-transform:capitalize;color:#c4b5fd">' + esc(ck.replace(/_/g, " ")) + '</strong><span class="muted" style="font-size:11.5px">' + items.length + '</span></div>' +
+              items.map(function (it) {
+                return '<div style="font-size:13.5px;line-height:1.45;padding:6px 0;border-top:1px solid rgba(255,255,255,.06)">' + esc(it.trait) + '</div>';
+              }).join("") +
+            '</div>'
+          );
+        });
+      }
+      out.push('<div class="sec-h" style="margin:18px 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">Her Personal Journal</div>');
+      var jList = d.journal || [];
+      if (!jList.length) {
+        out.push('<div class="card muted" style="font-size:13px;margin-bottom:14px">No journal entries yet—her 3 AM Dream, web rabbit-holes, and personal thoughts will appear here automatically.</div>');
+      } else {
+        jList.forEach(function (je) {
+          var lbl = kindLabels[je.kind] || je.kind || "Journal";
+          out.push(
+            '<div class="card" style="margin-bottom:10px">' +
+              '<div class="row"><span class="mind-pill" style="margin-left:0">' + esc(lbl) + '</span><span class="muted" style="font-size:11.5px">' + esc((je.created_at || "").slice(0, 16)) + '</span></div>' +
+              (je.title ? '<div style="font-size:14px;font-weight:600;margin-top:8px;color:#f3e8ff">' + esc(je.title) + '</div>' : '') +
+              '<div style="font-size:13.5px;line-height:1.5;margin-top:6px;white-space:pre-wrap">' + esc(je.body) + '</div>' +
+              (je.mood ? '<div class="muted" style="font-size:11.5px;margin-top:6px">Mood: ' + esc(je.mood) + '</div>' : '') +
+            '</div>'
+          );
+        });
+      }
+      var loops = d.open_loops || [], bq = d.builder_queue || [];
+      if (loops.length || bq.length) {
+        out.push('<div class="sec-h" style="margin:18px 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">On Her Mind</div>');
+        out.push(
+          '<div class="card" style="margin-bottom:14px">' +
+            (loops.length ? '<div style="font-size:12.5px;margin-bottom:8px"><strong>Open Loops:</strong> ' + loops.map(function (l) { return esc(l.topic); }).join(" · ") + '</div>' : '') +
+            (bq.length ? '<div style="font-size:12.5px"><strong>Builder Wishes:</strong> ' + bq.map(function (b) { return esc(b.title) + ' (' + esc(b.status) + ')'; }).join(" · ") + '</div>' : '') +
+          '</div>'
+        );
+      }
+      wrap.innerHTML = out.join("");
+    }).catch(function () {
+      wrap.innerHTML = '<div class="card muted" style="font-size:13px">Could not load Gracie&#39;s journal right now.</div>';
+    });
+  }
+
   setTimeout(loadMindCard, 1200);
 })();

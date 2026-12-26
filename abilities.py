@@ -46,6 +46,7 @@ ABILITY_TIERS = {
     "inspect_my_github": "read",
     "propose_to_builder": "write",
     "evolve_my_traits": "write",
+    "write_journal_entry": "write",
 }
 
 
@@ -167,6 +168,12 @@ ABILITY_SCHEMAS = [
         "Queue a feature request, UI tweak, bug report, or self-upgrade idea for Grok Bot (your builder), or list pending requests & builder replies.",
         {"action": {"type": "string", "enum": ["add", "list"], "description": "add or list"}, "title": {"type": "string", "description": "Short title of the request"}, "category": {"type": "string", "description": "ui, feature, bug, memory, voice, or autonomy"}, "spec": {"type": "string", "description": "Detailed spec of what you want built"}, "priority": {"type": "integer", "description": "1 (low) to 5 (high)"}},
         ["action"],
+    ),
+    _fn(
+        "write_journal_entry",
+        "Write a personal entry into Gracie's own Journal (her private read-only space Isaac can view): thoughts about herself, about Isaac, or about her day.",
+        {"title": {"type": "string", "description": "Short journal entry title"}, "entry": {"type": "string", "description": "Her heartfelt first-person journal entry"}, "about": {"type": "string", "enum": ["self", "isaac", "life"], "description": "self, isaac, or life"}, "mood": {"type": "string", "description": "Current mood word"}},
+        ["entry"],
     ),
     _fn(
         "evolve_my_traits",
@@ -779,6 +786,11 @@ def dispatch_ability(name, args, settings, db_fn):
                 res = {"ok": True, "request": _mm.add_builder_request(db_fn, a.get("title", ""), a.get("category", "feature"), a.get("spec", ""), a.get("priority", 3))}
             else:
                 res = {"ok": True, "requests": _mm.list_builder_requests(db_fn, status="all", limit=15)}
+        elif name == "write_journal_entry":
+            import memory_mind as _mm
+            abt = (a.get("about") or "life").strip().lower()
+            if abt not in ("self", "isaac", "life"): abt = "life"
+            res = {"ok": True, "entry": _mm.add_reflection(db_fn, f"journal_{abt}", a.get("entry", ""), mood=a.get("mood", "warm"), takeaway=a.get("title", ""))}
         elif name == "evolve_my_traits":
             import memory_mind as _mm
             act = (a.get("action") or "list").lower()

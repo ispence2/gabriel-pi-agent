@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.7.3"
+VERSION = "4.8.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6265,6 +6265,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, "traits": memory_mind.list_gracie_traits(db, limit=30)})
                 if p == "/api/ui-inspect":
                     return self._json(abilities.inspect_my_ui(static_dir=STATIC, settings=get_settings()))
+                if p == "/api/soul":
+                    return self._json(memory_mind.soul_snapshot(db))
                 if p == "/api/mind":
                     return self._json(memory_mind.mind_summary(db))
                 if p == "/api/autonomy":

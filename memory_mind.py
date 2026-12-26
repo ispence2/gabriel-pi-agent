@@ -435,3 +435,57 @@ def update_gracie_trait(db_fn, trait_id, trait, category=None):
         cat = row["category"] if not category else str(category).strip().lower()[:32]
         c.execute("UPDATE gracie_traits SET trait=?, category=? WHERE id=?", (t, cat, int(trait_id)))
         return dict(c.execute("SELECT * FROM gracie_traits WHERE id=?", (int(trait_id),)).fetchone())
+
+
+def soul_snapshot(db_fn):
+    """v4.8.0: Read-only snapshot of Gracie's complete Soul Matrix and Personal Journal."""
+    traits = list_gracie_traits(db_fn, limit=200)
+    grouped = {}
+    for tr in traits:
+        cat = (tr.get("category") or "personality").strip().lower()
+        grouped.setdefault(cat, []).append(tr)
+    with db_fn() as c:
+        refs = [dict(r) for r in c.execute("SELECT id, kind, summary, mood, takeaway, created_at FROM reflections ORDER BY id DESC LIMIT 40").fetchall()]
+        diaries = [dict(r) for r in c.execute("SELECT id, day, summary, mood, created_at FROM diary_entries ORDER BY id DESC LIMIT 20").fetchall()]
+        st_rows = c.execute("SELECT key, value FROM self_state WHERE key IN ('mind_state','active_goal','last_dream_day','last_explore_day','last_heartbeat_at')").fetchall()
+        st = {}
+        for r in st_rows:
+            try:
+                st[r["key"]] = json.loads(r["value"])
+            except Exception:
+                st[r["key"]] = r["value"]
+    journal = []
+    seen_summaries = set()
+    for rf in refs:
+        key = (rf.get("summary") or "").strip()[:120]
+        if key:
+            seen_summaries.add(key)
+        journal.append({
+            "kind": rf.get("kind") or "reflection",
+            "title": rf.get("takeaway") or "",
+            "body": rf.get("summary") or "",
+            "mood": rf.get("mood") or "warm",
+            "created_at": rf.get("created_at") or "",
+        })
+    for d in diaries:
+        key = (d.get("summary") or "").strip()[:120]
+        if key and key in seen_summaries:
+            continue
+        journal.append({
+            "kind": "dream",
+            "title": f"3 AM Dream — {d.get('day') or ''}",
+            "body": d.get("summary") or "",
+            "mood": d.get("mood") or "calm",
+            "created_at": d.get("created_at") or "",
+        })
+    journal.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+    return {
+        "ok": True,
+        "read_only": True,
+        "state": st,
+        "traits_count": len(traits),
+        "traits_by_category": grouped,
+        "journal": journal[:40],
+        "open_loops": list_open_loops(db_fn, status="open", limit=10),
+        "builder_queue": list_builder_requests(db_fn, status="all", limit=10),
+    }
