@@ -159,7 +159,7 @@ def sim_tick(db_fn, mind_state="IDLE", mood="content", quiet=False, now=None):
             cafecito = _clamp(cafecito + 38)
             energy = _clamp(energy + 16)
             _log(c, "gracie", "brew_cafecito", "Brewed herself a fresh cafecito at the bar")
-        elif now.minute % 12 == 0:
+        elif now.minute % 3 == 0:
             # Periodic natural autonomous wander around her loft
             picks = [
                 ("desk", "Tinkering at her Terminal Desk", "Checking my Pi vitals & notes 💻"),
@@ -267,7 +267,10 @@ def interact(db_fn, action, payload=None, actor="isaac"):
             _log(c, actor, "move_to", f"Moved to {ROOMS[room]['label']}")
 
         elif act == "drop_gift":
-            name = str(p.get("name") or "").strip()[:60]
+            raw_nm = p.get("name")
+            if not isinstance(raw_nm, str) or not raw_nm.strip():
+                return {"ok": False, "error": "gift name must be a non-empty string"}, 400
+            name = raw_nm.strip()[:60]
             if not name:
                 return {"ok": False, "error": "gift name is required"}, 400
             icon = str(p.get("icon") or "🎁").strip()[:8] or "🎁"
@@ -290,7 +293,10 @@ def interact(db_fn, action, payload=None, actor="isaac"):
             _log(c, actor, "drop_gift", f"Dropped {icon} {name} in {ROOMS[req_room]['label']}" + (f" ({note})" if note else ""))
 
         elif act == "leave_note":
-            note = str(p.get("note") or "").strip()[:200]
+            raw_nt = p.get("note")
+            if not isinstance(raw_nt, str) or not raw_nt.strip():
+                return {"ok": False, "error": "note must be a non-empty string"}, 400
+            note = raw_nt.strip()[:200]
             if not note:
                 return {"ok": False, "error": "note text is required"}, 400
             c.execute(

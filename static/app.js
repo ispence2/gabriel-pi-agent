@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "5.0.1";
+  var APP_VERSION = "5.1.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -651,7 +651,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v5.0.1: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v5.1.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3214,8 +3214,8 @@
     }
   });
 
-  // ---------- v5.0.1: Gracie's Read-Only Soul & Journal Tab
-  // ---------- v5.0.1: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
+  // ---------- v5.1.0: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v5.1.0: Gracie's Live 2D Cyber-Cozy Sim World (60fps HTML5 Canvas)
   var _wData = null, _wRaf = 0, _wPoll = 0, _wGx = 54, _wGy = 74, _wBound = false, _wActive = false;
   var _wLighting = {
     violet:   { glow: "rgba(139,92,246,0.22)", rim: "#a78bfa", floor: "#121020" },
@@ -3224,11 +3224,17 @@
     cozy:     { glow: "rgba(244,114,182,0.20)", rim: "#f472b6", floor: "#191018" }
   };
 
-  function worldInteract(action, extra) {
+  var _wRipples = [], _wLastWander = 0, _wMicroDx = 0, _wMicroDy = 0;
+  function worldInteract(action, extra, okMsg) {
     var payload = Object.assign({ action: action }, extra || {});
-    api("/api/world/interact", { method: "POST", body: JSON.stringify(payload) }).then(function (d) {
-      if (d && d.ok) { _wData = d; renderWorldCards(); }
-    }).catch(function () {});
+    api("/api/world/interact", { method: "POST", body: payload }).then(function (d) {
+      if (d && d.ok) {
+        _wData = d;
+        _wMicroDx = 0; _wMicroDy = 0;
+        renderWorldCards();
+        if (okMsg) toast(okMsg);
+      }
+    }).catch(function (e) { toast("Loft error: " + (e && e.message ? e.message : "failed")); });
   }
 
   function fetchWorld() {
@@ -3271,8 +3277,8 @@
       var items = _wData.items || [];
       ib.innerHTML = '<div class="sec-h" style="margin:6px 0 8px;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">In Her Loft (' + items.length + ')</div>' +
         '<div class="card">' + (items.length ? items.map(function (it) {
-          return '<div style="padding:6px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13px"><strong>' + esc(it.icon || "✨") + ' ' + esc(it.name) + '</strong> <span class="muted" style="font-size:11px">(' + esc(it.room) + ')</span>' +
-            (it.note ? '<div class="muted" style="font-size:12px;margin-top:2px">' + esc(it.note) + '</div>' : '') + '</div>';
+          return '<div class="row" style="padding:6px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13px;align-items:flex-start"><div style="flex:1"><strong>' + esc(it.icon || "✨") + ' ' + esc(it.name) + '</strong> <span class="muted" style="font-size:11px">(' + esc(it.room) + ')</span>' +
+            (it.note ? '<div class="muted" style="font-size:12px;margin-top:2px">' + esc(it.note) + '</div>' : '') + '</div><button type="button" class="btn sm w-rm-item" data-id="' + esc(it.id) + '" style="padding:2px 7px;font-size:11px" title="Tidy up">×</button></div>';
         }).join("") : '<div class="muted" style="font-size:12.5px">No items yet.</div>') + '</div>';
     }
 
@@ -3296,9 +3302,15 @@
     var pal = _wLighting[st.lighting] || _wLighting.violet;
     var sky = (_wData && _wData.sky) || "night";
 
-    var tx = Number(st.target_x) || 54, ty = Number(st.target_y) || 74;
-    _wGx += (tx - _wGx) * 0.06;
-    _wGy += (ty - _wGy) * 0.06;
+    if (t - _wLastWander > 5.5) {
+      _wLastWander = t;
+      _wMicroDx = (Math.random() - 0.5) * 8;
+      _wMicroDy = (Math.random() - 0.5) * 5;
+    }
+    var tx = Math.max(10, Math.min(90, (Number(st.target_x) || 54) + _wMicroDx));
+    var ty = Math.max(16, Math.min(86, (Number(st.target_y) || 74) + _wMicroDy));
+    _wGx += (tx - _wGx) * 0.045;
+    _wGy += (ty - _wGy) * 0.045;
 
     ctx.fillStyle = pal.floor;
     ctx.fillRect(0, 0, W, H);
@@ -3401,6 +3413,21 @@
     ctx.fillStyle = "#f5f3ff";
     ctx.fillText(th, bx + 12, by + 18);
 
+    if (st.music_on) {
+      ctx.font = "15px system-ui, sans-serif";
+      ctx.fillStyle = "rgba(245,158,11,0.75)";
+      ctx.fillText("♪", 60 + Math.sin(t * 2.2) * 14, 304 - ((t * 18) % 34));
+      ctx.fillStyle = "rgba(167,139,250,0.75)";
+      ctx.fillText("♫", 110 + Math.cos(t * 1.9) * 14, 312 - (((t * 18) + 16) % 34));
+    }
+    for (var ri = _wRipples.length - 1; ri >= 0; ri--) {
+      var rp = _wRipples[ri];
+      var age = t - rp.t;
+      if (age > 0.7) { _wRipples.splice(ri, 1); continue; }
+      ctx.strokeStyle = "rgba(196,181,253," + (1 - age / 0.7).toFixed(2) + ")";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(rp.x, rp.y, 8 + age * 42, 0, Math.PI * 2); ctx.stroke();
+    }
     _wRaf = requestAnimationFrame(drawWorldFrame);
   }
 
@@ -3413,25 +3440,46 @@
         var r = cv.getBoundingClientRect();
         var px = ((ev.clientX - r.left) / r.width) * 100;
         var py = ((ev.clientY - r.top) / r.height) * 100;
+        _wRipples.push({ x: (px / 100) * cv.width, y: (py / 100) * cv.height, t: performance.now() * 0.001 });
         var dist = Math.hypot(px - _wGx, py - _wGy);
-        if (dist < 10) worldInteract("tap_gracie");
+        if (dist < 11) worldInteract("tap_gracie", {}, "Tapped Gracie 💜");
         else worldInteract("move_to", { x: Math.round(px), y: Math.round(py) });
       });
     }
     var bCaf = $("#wBtnCafecito"), bMus = $("#wBtnMusic"), bLit = $("#wBtnLight"), bGft = $("#wBtnGift"), bNot = $("#wBtnNote");
-    if (bCaf) bCaf.addEventListener("click", function () { worldInteract("brew_cafecito"); });
-    if (bMus) bMus.addEventListener("click", function () { worldInteract("toggle_music"); });
-    if (bLit) bLit.addEventListener("click", function () { worldInteract("cycle_lighting"); });
-    if (bGft) bGft.addEventListener("click", function () {
-      var nm = prompt("Drop a gift or keepsake into Gracie's loft (e.g., Vinyl Record, Neon Plant):");
-      if (!nm || !nm.trim()) return;
-      var nt = prompt("Optional little note with it:") || "";
-      worldInteract("drop_gift", { name: nm.trim(), note: nt.trim(), icon: "🎁" });
+    var gPan = $("#worldGiftPanel"), nPan = $("#worldNotePanel");
+    if (bCaf) bCaf.addEventListener("click", function () { worldInteract("brew_cafecito", {}, "Brewed cafecito ☕"); });
+    if (bMus) bMus.addEventListener("click", function () { worldInteract("toggle_music", {}, "Toggled Synth 🎵"); });
+    if (bLit) bLit.addEventListener("click", function () { worldInteract("cycle_lighting", {}, "Switched loft lighting 💡"); });
+    if (bGft && gPan) bGft.addEventListener("click", function () { gPan.classList.toggle("hidden"); if (nPan) nPan.classList.add("hidden"); });
+    if (bNot && nPan) bNot.addEventListener("click", function () { nPan.classList.toggle("hidden"); if (gPan) gPan.classList.add("hidden"); });
+    document.querySelectorAll(".w-qgift").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var nm = btn.getAttribute("data-name"), ic = btn.getAttribute("data-icon") || "🎁", rm = btn.getAttribute("data-room") || "couch";
+        worldInteract("drop_gift", { name: nm, icon: ic, room: rm, note: "Dropped for Gracie" }, "Dropped " + ic + " " + nm + "!");
+        if (gPan) gPan.classList.add("hidden");
+      });
     });
-    if (bNot) bNot.addEventListener("click", function () {
-      var nt = prompt("Leave a sticky note on Gracie's desk:");
-      if (!nt || !nt.trim()) return;
-      worldInteract("leave_note", { note: nt.trim() });
+    var gSend = $("#wGiftSend");
+    if (gSend) gSend.addEventListener("click", function () {
+      var ni = $("#wGiftName"), nti = $("#wGiftNote");
+      var nm = (ni && ni.value || "").trim(), nt = (nti && nti.value || "").trim();
+      if (!nm) return toast("Enter a gift name first");
+      worldInteract("drop_gift", { name: nm, note: nt || "Gifted by Isaac", icon: "🎁" }, "Dropped 🎁 " + nm + "!");
+      if (ni) ni.value = ""; if (nti) nti.value = ""; if (gPan) gPan.classList.add("hidden");
+    });
+    var nSend = $("#wNoteSend");
+    if (nSend) nSend.addEventListener("click", function () {
+      var ni = $("#wNoteText"), nt = (ni && ni.value || "").trim();
+      if (!nt) return toast("Write a note first");
+      worldInteract("leave_note", { note: nt }, "Pinned sticky note 📝");
+      if (ni) ni.value = ""; if (nPan) nPan.classList.add("hidden");
+    });
+    var ib = $("#worldItemsBox");
+    if (ib) ib.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest(".w-rm-item") : null;
+      if (!btn) return;
+      worldInteract("remove_item", { id: Number(btn.getAttribute("data-id")) }, "Tidied up item");
     });
   }
 
