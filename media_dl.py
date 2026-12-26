@@ -20,11 +20,11 @@ import urllib.request
 
 HOME = os.path.expanduser("~")
 YTDLP = os.environ.get("GRACIE_YTDLP") or (os.path.join(HOME, ".local/bin/yt-dlp") if os.path.exists(os.path.join(HOME, ".local/bin/yt-dlp")) else (shutil.which("yt-dlp") or "yt-dlp"))
-DENO = os.environ.get("GABRIEL_DENO") or (os.path.join(HOME, ".local/bin/deno") if os.path.exists(os.path.join(HOME, ".local/bin/deno")) else (shutil.which("deno") or ""))
+DENO = os.environ.get("GRACIE_DENO") or (os.path.join(HOME, ".local/bin/deno") if os.path.exists(os.path.join(HOME, ".local/bin/deno")) else (shutil.which("deno") or ""))
 FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 MUSIC_DIR = os.environ.get("GRACIE_MUSIC_DIR", "/mnt/usbdata/media/music")
 VIDEO_DIR = os.environ.get("GRACIE_VIDEO_DIR", "/mnt/usbdata/media/movies")
-WORK_DIR = os.environ.get("GABRIEL_DL_WORK", os.path.join(HOME, "homelab/gracie/.downloads"))
+WORK_DIR = os.environ.get("GRACIE_DL_WORK", os.path.join(HOME, "homelab/gracie/.downloads"))
 MB_UA = "GraciePiAgent/2.3.8 (https://github.com/ispence2/gracie-pi-agent)"
 MB_BASE = "https://musicbrainz.org/ws/2"
 CAA_BASE = "https://coverartarchive.org"
