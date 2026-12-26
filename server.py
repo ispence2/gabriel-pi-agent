@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.2.0"
+VERSION = "4.2.1"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -2692,7 +2692,7 @@ def _tool_calls_from_text(txt):
 def agent_round(messages, settings, use_tools=True, num_predict=None, tools=None):
     """One streamed /api/chat call. Yields ('delta', text) | ('calls', [..]) | ('stats', {...}) | ('held', text)."""
     guarded_msgs = local_guard.prepare_local_messages(messages, max_turns=10, max_system_chars=3200)
-    payload = {"model": settings["model"], "messages": guarded_msgs, "stream": True, "keep_alive": "5m",
+    payload = {"model": settings["model"], "messages": guarded_msgs, "stream": True, "keep_alive": "5m", "think": False,
                "options": local_guard.tuned_local_options(llm_options(settings, num_predict))}
     if use_tools:
         _last_u = next((m.get("content") or "" for m in reversed(guarded_msgs) if m.get("role") == "user"), "")

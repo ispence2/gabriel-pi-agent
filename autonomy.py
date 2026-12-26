@@ -207,7 +207,7 @@ def call_autonomy_llm(prompt, settings, api_key="", ollama_url="http://127.0.0.1
     payload = {
         "model": o_model,
         "messages": [{"role": "user", "content": prompt}],
-        "stream": False,
+        "stream": False, "think": False,
         "keep_alive": "5m",
         "options": {"temperature": 0.65, "num_predict": 320},
     }
