@@ -15,6 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 import memory_mind
+import world_sim
 import local_guard
 from datetime import datetime, timedelta
 
@@ -54,6 +55,7 @@ def init_autonomy_db(db_fn):
             """
         )
     memory_mind.init_mind_db(db_fn)
+    world_sim.init_world_db(db_fn)
 
 
 def set_state(db_fn, key, value):
@@ -758,6 +760,10 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     somatic["down_containers"] = down
     set_state(db_fn, "somatic", somatic)
     set_state(db_fn, "last_heartbeat_at", now.strftime("%Y-%m-%d %H:%M:%S"))
+    try:
+        world_sim.sim_tick(db_fn, mind_state=get_state_all(db_fn).get("mind_state", "IDLE"), quiet=quiet, now=now)
+    except Exception:
+        pass
     set_state(db_fn, "mind_state", "QUIET" if quiet else "IDLE")
 
     # 2. Check due reminders (instant push via ntfy)
@@ -851,7 +857,7 @@ def run_heartbeat_tick(db_fn, get_settings_fn, vitals_fn, containers_fn=None, ap
     return {"ok": True, "state": "QUIET" if quiet else "IDLE", "somatic": somatic, "fired_reminders": fired_reminders, "actions": actions}
 
 
-def autonomy_status(db_fn, settings, version="4.11.0"):
+def autonomy_status(db_fn, settings, version="5.0.0"):
     st = get_state_all(db_fn)
     cfg = get_autonomy_config(settings)
     with db_fn() as c:

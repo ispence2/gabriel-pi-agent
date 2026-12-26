@@ -28,6 +28,7 @@ import urllib.request
 import mood_engine
 import abilities
 import autonomy
+import world_sim
 import memory_mind
 import local_guard
 import db_layer
@@ -50,7 +51,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "4.11.0"
+VERSION = "5.0.0"
 def _env(key, default=""):
     v = os.environ.get("GRACIE_" + key)
     if v not in (None, ""):
@@ -6267,6 +6268,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, "traits": memory_mind.list_gracie_traits(db, limit=30)})
                 if p == "/api/ui-inspect":
                     return self._json(abilities.inspect_my_ui(static_dir=STATIC, settings=get_settings()))
+                if p == "/api/world":
+                    st_all = autonomy.get_state_all(db)
+                    return self._json(world_sim.get_world_snapshot(db, mood=get_settings().get("mood") or "content", current_activity=st_all.get("current_activity") or "Chilling"))
                 if p == "/api/soul":
                     return self._json(memory_mind.soul_snapshot(db))
                 if p == "/api/mind":
@@ -6559,6 +6563,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json({"error": "limit must be an integer 1..50"}, 400)
                     res = memory_mind.recall_relevant_memories(db, "" if b.get("query") is None else str(b.get("query")), limit=lim, api_key=gkey, bump_recall=False)
                     return self._json({"ok": True, "memories": res})
+                if p == "/api/world/interact":
+                    b = self._body()
+                    if not isinstance(b, dict):
+                        return self._json({"ok": False, "error": "JSON object required"}, 400)
+                    res, code = world_sim.interact(db, b.get("action"), b, actor="isaac")
+                    return self._json(res, code)
                 if p == "/api/autonomy/pulse":
                     b = self._body()
                     act = ("" if b.get("action") is None else str(b.get("action"))).strip().lower() or "heartbeat"

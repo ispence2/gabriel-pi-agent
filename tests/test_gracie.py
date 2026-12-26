@@ -46,7 +46,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "4.11.0")
+        self.assertEqual(server.VERSION, "5.0.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -650,7 +650,7 @@ class TestGracieV280(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         res = abilities.inspect_my_ui(static_dir=os.path.join(root, "static"), settings={"theme_mode": "auto"})
         self.assertTrue(res["ok"])
-        self.assertEqual(res["ui_version"], "4.11.0")
+        self.assertEqual(res["ui_version"], "5.0.0")
         self.assertEqual(res["theme_color"], "#000000")
         self.assertTrue(res["oled_black_active"])
         self.assertTrue(res["glassmorphism_active"])
@@ -769,13 +769,13 @@ class TestGracieV280(unittest.TestCase):
         raw = (
             "[mood:excited:2|new update dropped]\n"
             "[inspect_my_github: live repository overview loaded successfully]\n\n"
-            "Ay, dios mio, v4.11.0 is live!\n"
+            "Ay, dios mio, v5.0.0 is live!\n"
             "[that reply used live tools (inspect_my_github); its live values are now stale]"
         )
         cleaned = mood_engine.strip_mood_tags(raw)
         self.assertNotIn("inspect_my_github", cleaned)
         self.assertNotIn("that reply used live tools", cleaned)
-        self.assertIn("v4.11.0 is live!", cleaned)
+        self.assertIn("v5.0.0 is live!", cleaned)
 
 
     def test_v470_soul_blueprint_and_resend_dedup(self):
@@ -930,6 +930,45 @@ class TestGracieV280(unittest.TestCase):
             js = f.read()
             self.assertIn("Online · Gemini awake", js)
             self.assertEqual(js.count("setInterval(loadHealth, 30000)"), 1)
+
+
+    def test_v500_live_2d_sim_world(self):
+        import tempfile, sqlite3, world_sim, memory_mind
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "w.db")
+            @contextmanager
+            def _db():
+                c = sqlite3.connect(p)
+                c.row_factory = sqlite3.Row
+                try:
+                    yield c
+                    c.commit()
+                finally:
+                    c.close()
+            with _db() as c:
+                c.execute("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))")
+            world_sim.init_world_db(_db)
+            snap = world_sim.get_world_snapshot(_db)
+            self.assertTrue(snap["ok"])
+            self.assertGreaterEqual(len(snap["items"]), 5)
+            # Strict 400 validation on bad action and missing gift name
+            bad, code = world_sim.interact(_db, "invalid_action", {})
+            self.assertEqual(code, 400)
+            bad2, code2 = world_sim.interact(_db, "drop_gift", {"name": ""})
+            self.assertEqual(code2, 400)
+            # Real interactions
+            res, c1 = world_sim.interact(_db, "brew_cafecito", {}, actor="isaac")
+            self.assertEqual(c1, 200)
+            self.assertEqual(res["state"]["room"], "cafecito")
+            res2, c2 = world_sim.interact(_db, "drop_gift", {"name": "Neon Bonsai", "icon": "🪴", "note": "For your desk"}, actor="isaac")
+            self.assertEqual(c2, 200)
+            self.assertTrue(any(it["name"] == "Neon Bonsai" for it in res2["items"]))
+            ctx = world_sim.build_world_context(_db)
+            self.assertIn("Neon Bonsai", ctx)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "static", "index.html")) as f:
+            self.assertIn('id="worldCanvas"', f.read())
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

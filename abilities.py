@@ -47,6 +47,7 @@ ABILITY_TIERS = {
     "propose_to_builder": "write",
     "evolve_my_traits": "write",
     "write_journal_entry": "write",
+    "world_interact": "write",
 }
 
 
@@ -167,6 +168,12 @@ ABILITY_SCHEMAS = [
         "propose_to_builder",
         "Queue a feature request, UI tweak, bug report, or self-upgrade idea for Grok Bot (your builder), or list pending requests & builder replies.",
         {"action": {"type": "string", "enum": ["add", "list"], "description": "add or list"}, "title": {"type": "string", "description": "Short title of the request"}, "category": {"type": "string", "description": "ui, feature, bug, memory, voice, or autonomy"}, "spec": {"type": "string", "description": "Detailed spec of what you want built"}, "priority": {"type": "integer", "description": "1 (low) to 5 (high)"}},
+        ["action"],
+    ),
+    _fn(
+        "world_interact",
+        "Move around or decorate your live 2D Loft World (move_to desk|cafecito|synth|couch|balcony, brew_cafecito, toggle_music, cycle_lighting, drop_gift to place a keepsake you discovered, or leave_note for Isaac).",
+        {"action": {"type": "string", "enum": ["move_to", "brew_cafecito", "toggle_music", "cycle_lighting", "drop_gift", "leave_note"]}, "room": {"type": "string", "enum": ["desk", "cafecito", "synth", "couch", "balcony"]}, "name": {"type": "string"}, "icon": {"type": "string"}, "note": {"type": "string"}, "lighting": {"type": "string", "enum": ["violet", "amber", "midnight", "cozy"]}},
         ["action"],
     ),
     _fn(
@@ -786,6 +793,9 @@ def dispatch_ability(name, args, settings, db_fn):
                 res = {"ok": True, "request": _mm.add_builder_request(db_fn, a.get("title", ""), a.get("category", "feature"), a.get("spec", ""), a.get("priority", 3))}
             else:
                 res = {"ok": True, "requests": _mm.list_builder_requests(db_fn, status="all", limit=15)}
+        elif name == "world_interact":
+            import world_sim as _ws
+            res, _code = _ws.interact(db_fn, a.get("action", ""), a, actor="gracie")
         elif name == "write_journal_entry":
             import memory_mind as _mm
             abt = (a.get("about") or "life").strip().lower()

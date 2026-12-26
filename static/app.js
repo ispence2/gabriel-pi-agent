@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.11.0";
+  var APP_VERSION = "5.0.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -272,7 +272,7 @@
   function focusDialog(el) { if (!el) return; requestAnimationFrame(function () { try { el.focus({ preventScroll: true }); } catch (e) {} }); }
 
   // ---------- navigation: 4 tabs + Settings gear (v1.2.0: one place per job)
-  var TITLES = { chat: "Gracie", soul: "Gracie's Soul", files: "Files", schedule: "Schedule", system: "System", memory: "Memory", settings: "Settings" };
+  var TITLES = { chat: "Gracie", world: "Gracie's World", soul: "Gracie's Soul", files: "Files", schedule: "Schedule", system: "System", memory: "Memory", settings: "Settings" };
   var MOOD_KEYS = ["content", "caring", "playful", "excited", "thoughtful", "calm", "focused", "proud", "annoyed", "pissed", "hurt", "flirty", "teasing", "seductive", "passionate", "afterglow"];
   var MOOD_LABELS = {
     content: "Content", caring: "Caring", playful: "Playful", excited: "Excited",
@@ -348,6 +348,7 @@
     $("#viewTitle").textContent = TITLES[t];
     if (t === "system") loadMindCard();
     if (t === "soul") loadSoulTab();
+    if (t === "world") startWorldSim(); else stopWorldSim();
     $("#newChatBtn").classList.toggle("hidden", t !== "chat");
     $("#refreshBtn").classList.toggle("hidden", t !== "system" && t !== "files" && t !== "schedule");
     document.body.classList.toggle("on-chat", t === "chat");
@@ -650,7 +651,7 @@
     text = (text || input.value).trim();
     if ((!text && !atts.length) || state.busy) return;
     if (!retryAtts && text && text === lastSentText && (Date.now() - lastSentAt) < 2500) return;
-    // v4.11.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
+    // v5.0.0: if user resends the exact same message as the last user bubble, retry in-place instead of duplicating
     if (!retryAtts && text) {
       var uRows = $$(".msg.user", msgs);
       var lastU = uRows.length ? uRows[uRows.length - 1] : null;
@@ -3213,7 +3214,7 @@
     }
   });
 
-  // ---------- v4.11.0: Gracie's Read-Only Soul & Journal Tab
+  // ---------- v5.0.0: Gracie's Read-Only Soul & Journal Tab
   function loadSoulTab() {
     var wrap = $("#soulWrap");
     if (!wrap) return;

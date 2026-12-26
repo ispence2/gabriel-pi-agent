@@ -344,6 +344,14 @@ def build_mind_context(db_fn, query, limit_mem=6, limit_loops=3, compact=False, 
     traits = list_gracie_traits(db_fn, limit=22 if not compact else 8)
     if traits:
         parts.append("Your self-built identity (traits, likes, dislikes & quirks):\n" + "\n".join(f"- [{tr.get('category') or 'personality'}] {tr['trait']}" for tr in traits))
+    if not compact:
+        try:
+            import world_sim as _ws
+            wctx = _ws.build_world_context(db_fn)
+            if wctx:
+                parts.append(wctx)
+        except Exception:
+            pass
     return "\n\n".join(parts)
 
 
