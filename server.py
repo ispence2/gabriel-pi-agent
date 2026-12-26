@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 import mood_engine
+import voice_tts
 import secrets
 import shutil
 import ssl
@@ -42,7 +43,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DB_PATH = os.path.join(BASE, "gabriel.db")
@@ -120,7 +121,8 @@ DEFAULT_SETTINGS = {
     "auto_context": True,
     "temp_unit": "F",                # v2.4.0: F | C for Pi Vitals and System UI
     "theme_mode": "auto",            # v2.5.0: auto | pinned
-    "theme_mood": DEFAULT_MOOD,      # v2.5.0: content | caring | excited | thoughtful | playful | passionate
+    "theme_mood": DEFAULT_MOOD,
+    "auto_speak": False,      # v2.5.0: content | caring | excited | thoughtful | playful | passionate
 }
 for _p in PERMS:
     DEFAULT_SETTINGS["perm_" + _p] = True
@@ -444,7 +446,7 @@ def save_settings(data):
             if md not in ALLOWED_MOODS:
                 raise ValueError("theme_mood must be one of: " + ", ".join(ALLOWED_MOODS))
             clean[k] = md
-        elif k in ("ntfy_enabled", "turbo_enabled", "auto_context") or k.startswith("perm_"):
+        elif k in ("ntfy_enabled", "auto_speak", "turbo_enabled", "auto_context") or k.startswith("perm_"):
             clean[k] = bool(v)
     before = get_settings()
     if "turbo_enabled" in clean and "brain_mode" not in clean:   # legacy clients flipping the old Turbo switch
@@ -3757,6 +3759,8 @@ ROUTINE_KINDS = {
     "kb_reindex": "Re-index USB docs and Lore Bibles into the knowledge base",
     "ai_prompt": "Ask Gracie a prompt and keep/push the answer",
     "lore_sync": "Pull Lore Bibles from Google Drive (rclone) and re-index",
+    "shift_brief": "Gracie morning brief: today's work shift and coworkers from your saved schedule",
+    "app_watchdog": "State-flip watchdog: alerts once when a homelab app or Maid Bot goes down or recovers",
 }
 SCHEDULE_RE = re.compile(r"^\s*(?:daily\s+([01]?\d|2[0-3]):([0-5]\d)|every\s+(\d{1,3})\s*([mh]))\s*$", re.I)
 LORE_SYNC_SCRIPT = os.path.expanduser(os.environ.get("GABRIEL_LORE_SYNC", "~/homelab/scripts/sync_lore_rclone.sh"))
@@ -4011,8 +4015,58 @@ def routine_ai_prompt(r):
     return "ok", text[:3800] + "\n\n_(%s)_" % engine
 
 
+def routine_shift_brief(_r):
+    """Proactive Gracie morning brief: reads today's shift + overlapping coworkers from work_schedules."""
+    today = now_local().strftime("%Y-%m-%d")
+    day_name = now_local().strftime("%A")
+    with db() as c:
+        rows = c.execute("SELECT * FROM work_schedules ORDER BY week_start DESC, id DESC LIMIT 4").fetchall()
+    for row in rows:
+        try:
+            shifts = json.loads(row["shifts_json"] or "[]")
+            roster = json.loads(row["roster_json"] or "[]")
+        except ValueError:
+            continue
+        match = next((sh for sh in shifts if sh.get("date") == today), None)
+        if match:
+            if match.get("is_off") or not match.get("start"):
+                return "ok", f"Good morning! No shift on the board today ({day_name}) — enjoy your day off and take it easy."
+            st, en = match.get("start", ""), match.get("end", "")
+            coworkers = []
+            for emp in roster:
+                if (emp.get("name") or "").strip().lower() == (row["employee_name"] or "").strip().lower():
+                    continue
+                for esh in emp.get("shifts") or []:
+                    if esh.get("date") == today and not esh.get("is_off") and esh.get("start"):
+                        coworkers.append(f"{emp.get('name')} ({esh.get('start')}–{esh.get('end','')})")
+            cw_line = (" Working with: " + ", ".join(coworkers[:6]) + ".") if coworkers else ""
+            return "ok", f"Morning! You're on today ({day_name}) {st}–{en}.{cw_line} Go crush it."
+    return "quiet", f"No saved shift found for {today} ({day_name})."
+
+
+def routine_app_watchdog(_r):
+    """State-flip watchdog: notifies strictly on up->down or down->up transitions (zero spam)."""
+    apps_data = get_apps()
+    apps = apps_data.get("apps") or []
+    maid = get_maid_bot_status()
+    cur = {a.get("name", "app"): ("up" if a.get("ok") else "down") for a in apps}
+    cur["Maid Bot"] = "up" if maid.get("active") else "down"
+    with db() as c:
+        row = c.execute("SELECT value FROM settings WHERE key='_watchdog_state'").fetchone()
+        prev = json.loads(row["value"]) if row else {}
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('_watchdog_state', ?)", (json.dumps(cur),))
+    down_now = [k for k, v in cur.items() if v == "down" and prev.get(k, "up") != "down"]
+    recovered = [k for k, v in cur.items() if v == "up" and prev.get(k) == "down"]
+    if down_now:
+        return "warn", "Heads up — went down on BlackPi2: " + ", ".join(down_now)
+    if recovered:
+        return "ok", "Back online on BlackPi2: " + ", ".join(recovered)
+    return "quiet", "All %d services steady (%d up)" % (len(cur), sum(1 for v in cur.values() if v == "up"))
+
+
 ROUTINE_RUNNERS = {"system_health": routine_system_health, "kb_reindex": routine_kb_reindex,
-                   "ai_prompt": routine_ai_prompt, "lore_sync": routine_lore_sync}
+                   "ai_prompt": routine_ai_prompt, "lore_sync": routine_lore_sync,
+                   "shift_brief": routine_shift_brief, "app_watchdog": routine_app_watchdog}
 
 
 def ntfy_settings():
@@ -4046,7 +4100,7 @@ def _run_routine_now(rid, trigger):
     except Exception as e:  # noqa: BLE001
         status, summary = "error", "failed: %s" % str(e)[:300]
     notified, push_err = False, None
-    if r["notify"]:
+    if r["notify"] and status != "quiet":
         try:
             _, _, enabled = ntfy_settings()
             if enabled:
@@ -6468,6 +6522,43 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(get_container_logs(unquote(m.group(1)), int(q.get("lines", ["30"])[0])))
                 if p == "/api/maidbot":
                     return self._json(get_maid_bot_status())
+                if p.startswith("/api/tts/") and p.endswith(".wav"):
+                    cid_wav = p[len("/api/tts/"):-4]
+                    wp = voice_tts.wav_path_for(cid_wav)
+                    if not wp:
+                        return self._json({"error": "audio clip not found"}, 404)
+                    size = os.path.getsize(wp)
+                    rng = self.headers.get("Range") or ""
+                    start, end = 0, size - 1
+                    status = 200
+                    m_rng = re.match(r"bytes=(\d*)-(\d*)", rng.strip())
+                    if m_rng:
+                        if m_rng.group(1):
+                            start = int(m_rng.group(1))
+                        if m_rng.group(2):
+                            end = min(size - 1, int(m_rng.group(2)))
+                        if start >= size or start > end:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{size}")
+                            self.end_headers()
+                            return
+                        status = 206
+                    length = end - start + 1
+                    self.send_response(status)
+                    self.send_header("Content-Type", "audio/wav")
+                    self.send_header("Accept-Ranges", "bytes")
+                    if status == 206:
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    self.send_header("Content-Length", str(length))
+                    self.send_header("Cache-Control", "private, max-age=3600")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    with open(wp, "rb") as f:
+                        f.seek(start)
+                        self.wfile.write(f.read(length))
+                    return
+                if p == "/api/tts/status":
+                    return self._json({"available": voice_tts.tts_available()})
                 if p == "/api/downloads":
                     return self._json(media_dl.list_jobs(int(q.get("limit", ["20"])[0] or 20)))
                 if p == "/api/usb":
@@ -6632,6 +6723,15 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/chat/stream":
                     b = self._body()
                     return self._stream(b.get("message", ""), b.get("conversation_id"), b.get("attachments"))
+                if p == "/api/tts":
+                    b = self._body()
+                    try:
+                        res = voice_tts.synthesize(b.get("text") or "", mood=b.get("mood"), level=b.get("level", 1))
+                        return self._json(res)
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
+                    except Exception as e:  # noqa: BLE001
+                        return self._json({"error": str(e)[:200]}, 503)
                 if p == "/api/chat":
                     b = self._body()
                     msg = b.get("message", "")

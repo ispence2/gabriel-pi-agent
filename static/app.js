@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "2.7.0";
+  var APP_VERSION = "2.8.0";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -244,6 +244,7 @@
   var ICON_SAVE = svg('<path d="M6 3.5h12v17l-6-4-6 4z"/>');
   var ICON_DOC = svg('<path d="M6 2.5h8l4 4V21.5H6z"/><path d="M14 2.5v4h4M9 12h6M9 16h6"/>');
   var ICON_EDIT = svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>');
+  var ICON_SPEAK = svg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>');
   function flashCopied(b, label) {
     if (!b) return;
     if (b._orig == null) b._orig = b.innerHTML;
@@ -300,6 +301,7 @@
     var s = state.settings; if (!s) return;
     var tm = s.theme_mode === "pinned" ? "pinned" : "auto";
     var pm = validMood(s.theme_mood);
+    var asEl = $("#autoSpeakSwitch"); if (asEl) asEl.checked = !!s.auto_speak;
     var valEl = $("#themeModeVal"); if (valEl) valEl.textContent = tm === "auto" ? "Auto" : "Pinned";
     $$("#themeModeSeg button").forEach(function (b) {
       var on = b.dataset.tm === tm;
@@ -444,7 +446,8 @@
     a.className = "msg-acts";
     a.innerHTML = '<button type="button" class="msg-act" data-act="copy" aria-label="Copy message">' + ICON_COPY + "<span>Copy</span></button>" +
       (role === "user" ? '<button type="button" class="msg-act" data-act="edit" aria-label="Edit and reuse message">' + ICON_EDIT + "<span>Edit</span></button>"
-                       : '<button type="button" class="msg-act" data-act="save" aria-label="Save reply to Knowledge">' + ICON_SAVE + "<span>Save</span></button>" +
+                       : '<button type="button" class="msg-act" data-act="speak" aria-label="Listen to Gracie">' + ICON_SPEAK + "<span>Listen</span></button>" +
+                         '<button type="button" class="msg-act" data-act="save" aria-label="Save reply to Knowledge">' + ICON_SAVE + "<span>Save</span></button>" +
                          '<button type="button" class="msg-act" data-act="retry" aria-label="Regenerate reply">' + ICON_RETRY + "<span>Retry</span></button>");
     return a;
   }
@@ -464,6 +467,8 @@
       var empty = !rawOf(r).trim();
       var sv = r.querySelector('[data-act="save"]');
       if (sv) sv.classList.toggle("hidden", empty || r.classList.contains("streaming"));
+      var sp = r.querySelector('[data-act="speak"]');
+      if (sp) sp.classList.toggle("hidden", empty || r.classList.contains("streaming"));
       var cp = r.querySelector('[data-act="copy"]');
       if (cp) cp.classList.toggle("hidden", empty);
       r.classList.toggle("no-acts", empty && (!retry || retry.classList.contains("hidden")));
@@ -3002,6 +3007,46 @@
       });
     }
   })();
+
+
+  // ---------- v2.8.0: Gracie Voice (Piper TTS) — single shared iOS-Chrome-safe <audio> element
+  var gracieAudio = new Audio();
+  gracieAudio.playsInline = true;
+  gracieAudio.preload = "auto";
+  var speakingBtn = null;
+  function stopSpeaking() {
+    try { gracieAudio.pause(); gracieAudio.currentTime = 0; } catch (e) {}
+    if (speakingBtn) { speakingBtn.classList.remove("speaking"); var sp = speakingBtn.querySelector("span"); if (sp) sp.textContent = "Listen"; speakingBtn = null; }
+  }
+  gracieAudio.addEventListener("ended", stopSpeaking);
+  gracieAudio.addEventListener("error", stopSpeaking);
+  function speakText(text, btn) {
+    if (!text || !text.trim()) return;
+    if (btn && speakingBtn === btn) { stopSpeaking(); return; }
+    stopSpeaking();
+    if (btn) { speakingBtn = btn; btn.classList.add("speaking"); var sp = btn.querySelector("span"); if (sp) sp.textContent = "…"; }
+    api("/api/tts", { method: "POST", body: { text: text, mood: activeMood, level: activeMoodLevel } }).then(function (j) {
+      if (btn && speakingBtn !== btn) return;
+      if (btn) { var sp2 = btn.querySelector("span"); if (sp2) sp2.textContent = "Stop"; }
+      gracieAudio.src = j.url;
+      var pr = gracieAudio.play();
+      if (pr && pr.catch) pr.catch(function () { stopSpeaking(); toast("Tap Listen to play audio on iOS"); });
+    }).catch(function (e) { stopSpeaking(); toast(e.message || "Voice unavailable"); });
+  }
+  var asSw = $("#autoSpeakSwitch");
+  if (asSw) {
+    asSw.addEventListener("change", function () {
+      var on = !!asSw.checked;
+      if (state.settings) state.settings.auto_speak = on;
+      saveSettings({ auto_speak: on }, on ? "Auto-Speak enabled" : "Auto-Speak turned off");
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest('.msg-act[data-act="speak"]');
+    if (!b) return;
+    var row = b.closest(".msg");
+    if (row) speakText(rawOf(row), b);
+  });
 
 })();
 

@@ -24,7 +24,7 @@
   <div class="drawer-backdrop hidden" id="drawerBackdrop" aria-hidden="true"></div>
   <aside class="drawer" id="drawer" aria-label="Navigation menu">
     <div class="drawer-head">
-      <div class="drawer-brand"><img src="/icon-192.png?v=2.5.1b" alt=""><span>Gracie</span><small class="ver-pill">v2.7.0</small></div>
+      <div class="drawer-brand"><img src="/icon-192.png?v=2.5.1b" alt=""><span>Gracie</span><small class="ver-pill">v2.8.0</small></div>
       <button type="button" class="icon-btn drawer-close" id="drawerClose" aria-label="Close menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <button type="button" class="drawer-new" id="drawerNewChat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New Chat</span></button>
@@ -306,6 +306,10 @@
             </div>
             <div class="hint">Tap any swatch to preview live. In Pinned mode it locks your theme; in Auto mode it sets your resting palette.</div>
           </div>
+          <div class="row">
+            <div><div class="row-l">Auto-Speak Replies</div><div class="row-sub">Speak Gracie's replies aloud automatically (Piper TTS, EN &amp; ES)</div></div>
+            <label class="switch"><input type="checkbox" id="autoSpeakSwitch" aria-label="Auto-speak Gracie replies"><span></span></label>
+          </div>
         </div>
 </div>
 <div class="panel">
@@ -393,7 +397,7 @@
 </div>
 </div>
 
-        <div class="foot-note" id="aboutNote">Gracie v2.7.0 runs on the Pi.</div>
+        <div class="foot-note" id="aboutNote">Gracie v2.8.0 runs on the Pi.</div>
         <div class="foot-note" id="displayNote"></div>
       </div>
     </section>

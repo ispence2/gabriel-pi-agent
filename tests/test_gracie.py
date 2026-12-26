@@ -1,4 +1,4 @@
-"""Automated regression test suite for Gracie v2.7.0 (<3s, zero external deps)."""
+"""Automated regression test suite for Gracie v2.8.0 (<3s, zero external deps)."""
 import json
 import os
 import sqlite3
@@ -48,7 +48,7 @@ class TestGracieFlagship(unittest.TestCase):
         return f"http://127.0.0.1:{self._port}{path}"
 
     def test_01_mood_roster_and_unified_soul(self):
-        self.assertEqual(server.VERSION, "2.7.0")
+        self.assertEqual(server.VERSION, "2.8.0")
         self.assertEqual(len(mood_engine.ALLOWED_MOODS), 16)
         self.assertEqual(set(mood_engine.ALLOWED_MOODS), set(mood_engine.MOOD_META.keys()))
         self.assertIn("Gracie", server.AGENT_PERSONA)
@@ -116,14 +116,14 @@ class TestGracieFlagship(unittest.TestCase):
             self.assertEqual(n_msg, n_doc)
 
     def test_07_etag_304_security_headers_and_sw(self):
-        with urllib.request.urlopen(self._url("/app.js?v=2.7.0"), timeout=5) as r:
+        with urllib.request.urlopen(self._url("/app.js?v=2.8.0"), timeout=5) as r:
             self.assertEqual(r.status, 200)
             etag = r.headers.get("ETag")
             self.assertTrue(etag)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
             self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-        req304 = urllib.request.Request(self._url("/app.js?v=2.7.0"), headers={"If-None-Match": etag})
+        req304 = urllib.request.Request(self._url("/app.js?v=2.8.0"), headers={"If-None-Match": etag})
         try:
             urllib.request.urlopen(req304, timeout=5)
             self.fail("Expected HTTP 304")
@@ -141,3 +141,43 @@ class TestGracieFlagship(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestGracieV280(unittest.TestCase):
+    def test_09_voice_tts_clean_and_spanish_routing(self):
+        import voice_tts
+        cleaned = voice_tts.clean_for_speech("[mood:flirty:2|test] **Hey** check [link](https://x.com) ```code``` 😊")
+        self.assertEqual(cleaned, "Hey check link code snippet omitted.")
+        self.assertEqual(voice_tts.choose_voice_lang("All systems normal.", mood="content", level=1), "en")
+        self.assertEqual(voice_tts.choose_voice_lang("Anything here", mood="pissed", level=3), "es")
+        self.assertEqual(voice_tts.choose_voice_lang("¡Mira, estoy harta porque siempre haces esto!", mood="annoyed", level=2), "es")
+
+    def test_10_shift_brief_and_watchdog_routines_registered(self):
+        self.assertIn("shift_brief", server.ROUTINE_KINDS)
+        self.assertIn("app_watchdog", server.ROUTINE_KINDS)
+        self.assertIn("shift_brief", server.ROUTINE_RUNNERS)
+        self.assertIn("app_watchdog", server.ROUTINE_RUNNERS)
+
+    def test_11_tts_wav_range_206_headers(self):
+        import voice_tts
+        os.makedirs(voice_tts.CACHE_DIR, exist_ok=True)
+        cid = "0123456789abcdef"
+        wp = os.path.join(voice_tts.CACHE_DIR, cid + ".wav")
+        with open(wp, "wb") as f:
+            f.write(b"RIFF" + b"\x00" * 100)
+        try:
+            srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/tts/{cid}.wav", headers={"Range": "bytes=0-15"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertEqual(r.status, 206)
+                self.assertEqual(r.headers.get("Content-Type"), "audio/wav")
+                self.assertEqual(r.headers.get("Accept-Ranges"), "bytes")
+                self.assertEqual(len(r.read()), 16)
+            srv.shutdown()
+            srv.server_close()
+        finally:
+            if os.path.exists(wp):
+                os.remove(wp)

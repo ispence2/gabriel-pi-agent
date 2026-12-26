@@ -2072,3 +2072,5 @@ body[data-mood-level="3"] .composer-wrap{box-shadow:inset 0 1px 0 var(--accent-l
     transition:none!important;
   }
 }
+/* v2.8.0: Gracie Voice active speaking indicator */
+.msg-act.speaking{color:var(--accent2)!important;border-color:var(--accent-line)!important;background:var(--accent-soft)!important}
