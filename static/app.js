@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_VERSION = "4.2.4";
+  var APP_VERSION = "4.2.5";
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var BT = "\x60";
@@ -79,7 +79,10 @@
       app.style.display = "none";
       void app.offsetHeight;
       app.style.display = "";
-      if (cs) cs.scrollTop = prevTop;
+      if (cs) {
+        if (stick) { autoScrollUntil = Date.now() + 350; cs.scrollTop = cs.scrollHeight; }
+        else { cs.scrollTop = prevTop; }
+      }
       try { window.scrollTo(0, 0); } catch (e) {}
     }
   }
@@ -376,6 +379,7 @@
 
   // ---------- chat
   var msgs = $("#messages");
+  if (msgs) msgs.addEventListener("load", function (e) { if (stick && e.target && e.target.tagName === "IMG") scrollChat(true); }, true);
   // v2.2.1: follow the stream only while the reader is at the bottom; otherwise show a jump button
   var stick = true, autoScrollUntil = 0;
   function distFromBottom() { var s = $("#chatScroll"); return s.scrollHeight - s.scrollTop - s.clientHeight; }
@@ -551,7 +555,7 @@
       refreshMsgActions();
       $("#chatEmpty").classList.toggle("hidden", j.messages.length > 0);
       updateThreadLabel();
-      if (keepTop !== null) { sc.scrollTop = keepTop; updateJump(); } else scrollChat(true);
+      if (keepTop !== null) { sc.scrollTop = keepTop; updateJump(); } else { scrollChat(true); requestAnimationFrame(function () { if (stick) scrollChat(true); }); }
       if (focusId) {
         var row = msgs.querySelector('.msg[data-id="' + focusId + '"]');
         if (row) { row.scrollIntoView({ block: "center" }); row.classList.add("flash"); setTimeout(function () { row.classList.remove("flash"); }, 1700); }
@@ -3035,6 +3039,8 @@
     if (btn && speakingBtn === btn) { stopSpeaking(); return; }
     stopSpeaking();
     if (btn) { speakingBtn = btn; btn.classList.add("speaking"); var sp = btn.querySelector("span"); if (sp) sp.textContent = "…"; }
+    // v4.2.5: unlock iOS WebKit audio element synchronously inside the user tap gesture before async /api/tts
+    try { gracieAudio.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA"; var _u = gracieAudio.play(); if (_u && _u.catch) _u.catch(function () {}); } catch (e) {}
     api("/api/tts", { method: "POST", body: { text: text, mood: activeMood, level: activeMoodLevel } }).then(function (j) {
       if (btn && speakingBtn !== btn) return;
       if (btn) { var sp2 = btn.querySelector("span"); if (sp2) sp2.textContent = "Stop"; }
