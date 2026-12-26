@@ -48,22 +48,29 @@ from urllib.parse import parse_qs, unquote, urlparse
 import media_dl   # v2.3.8: official-source media downloader (yt-dlp + MusicBrainz + mutagen)
 
 VERSION = "3.0.2"
+def _env(key, default=""):
+    v = os.environ.get("GRACIE_" + key)
+    if v not in (None, ""):
+        return v
+    v = os.environ.get("GABRIEL_" + key)
+    return v if v not in (None, "") else default
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
-DB_PATH = os.environ.get("GRACIE_DB_PATH") or (os.path.join(BASE, "gabriel.db") if os.path.exists(os.path.join(BASE, "gabriel.db")) else os.path.join(BASE, "gracie.db"))
-OLLAMA = os.environ.get("GRACIE_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-HOST = os.environ.get("GRACIE_HOST", "127.0.0.1")
-PORT = int(os.environ.get("GRACIE_PORT", "8888"))
-OWNER = os.environ.get("GRACIE_OWNER", "Owner")
-DEVICE = os.environ.get("GRACIE_DEVICE_NAME", "BlackPi2")
-USB = os.environ.get("GRACIE_USB_DIR", "/mnt/usbdata").rstrip("/")
+DB_PATH = _env("DB_PATH") or (os.path.join(BASE, "gabriel.db") if os.path.exists(os.path.join(BASE, "gabriel.db")) else os.path.join(BASE, "gracie.db"))
+OLLAMA = _env("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+HOST = _env("HOST", "127.0.0.1")
+PORT = int(_env("PORT", "8888"))
+OWNER = _env("OWNER", "Owner")
+DEVICE = _env("DEVICE_NAME", "BlackPi2")
+USB = _env("USB_DIR", "/mnt/usbdata").rstrip("/")
 BROWSE_ROOTS = (USB + "/files", USB + "/media")
 MAID_LOG = USB + "/files/maid-bot.log"
 MAID_STATUS = USB + "/files/.maid-bot-status.json"   # v2.3.6: live status written atomically by Maid Bot
 MAID_STATUS_STALE = 120
 MAID_DIRS = {"inbox": USB + "/files/Inbox", "taildrop": USB + "/files/taildrop",
              "downloads": USB + "/files/Downloads"}   # Downloads = universal hopper
-SERVICES = ["gabriel", "ollama", "maid-bot", "taildrop-usb", "docker", "tailscaled"]
+SERVICES = [("gracie" if os.path.exists("/etc/systemd/system/gracie.service") else "gabriel"), "ollama", "maid-bot", "taildrop-usb", "docker", "tailscaled"]
 NUM_THREAD = 3          # 3 threads benchmarked faster than 4 on this busy Pi (leaves a core for the homelab)
 HISTORY_TURNS = 3       # fewer history turns = shorter prompts = faster first token on the Pi
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -810,7 +817,7 @@ def list_memories():
 
 # ----------------------------------------------------------------------------- hub, tailnet, files (v1.1)
 
-TS_BASE = os.environ.get("GRACIE_TS_BASE", "https://your-pi.your-tailnet.ts.net").rstrip("/")
+TS_BASE = _env("TS_BASE", "https://your-pi.your-tailnet.ts.net").rstrip("/")
 APPS = [
     # (id, name, description, https port, local port, main container, backing containers)
     ("immich", "Immich", "Photo & video backup", 2284, 2283, "immich_server",
@@ -894,7 +901,7 @@ def get_tailnet_status():
             "taildrop": {"path": MAID_DIRS["taildrop"], "waiting": _count_files(MAID_DIRS["taildrop"])}}
 
 
-EXTRA_ROOT = os.environ.get("GRACIE_EXTRA_ROOT", os.path.expanduser("~/lore-bibles"))
+EXTRA_ROOT = _env("EXTRA_ROOT", os.path.expanduser("~/lore-bibles"))
 FILE_ROOTS = {"usb-files": USB + "/files", "media": USB + "/media", "lore-bibles": EXTRA_ROOT}
 INLINE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".pdf", ".txt", ".md", ".log", ".json", ".csv",
               ".mp3", ".m4a", ".aac", ".wav", ".mp4", ".mov", ".m4v", ".yaml", ".yml"}
@@ -943,7 +950,7 @@ def list_files(root, rel=""):
 
 WRITABLE_ROOTS = ("usb-files", "media")   # lore-bibles is strictly read-only
 UPLOAD_MAX = 8 * 1024 ** 3                 # 8 GiB per file
-CHUNK_UPLOAD_TMP = os.environ.get("GRACIE_UPLOAD_TMP") or os.path.join(USB, ".upload-tmp")
+CHUNK_UPLOAD_TMP = _env("UPLOAD_TMP") or os.path.join(USB, ".upload-tmp")
 CHUNK_UPLOAD_MAX = 500 * 1024 ** 2         # 500 MiB max per chunked upload
 CHUNK_SIZE_MAX = 16 * 1024 ** 2            # 16 MiB max per single chunk request
 CHUNK_PART_TTL = 2 * 3600                  # auto-sweep stale .part/.json older than 2 hours
@@ -1739,7 +1746,7 @@ def fetch_page(url, max_chars=5000):
 
 KB_ROOTS = ((USB + "/files", "usb"), (EXTRA_ROOT, "lore-bible"))
 KB_EXT = {".txt", ".md", ".pdf", ".docx", ".csv"}
-KB_EXTRA_EXT_DIRS = (USB + "/files/GracieKB", USB + "/files/GoogleDrive")   # uploads/Drive exports may be .json
+KB_EXTRA_EXT_DIRS = (USB + "/files/GracieKB", USB + "/files/GabrielKB", USB + "/files/GoogleDrive")   # uploads/Drive exports may be .json
 KB_TEXT_CAP = 20000          # chars of text kept in the main row (previews, kb_get); longer docs are also chunked below
 KB_CHUNK_SIZE = 16000        # v2.3.2: long docs are split into overlapping chunks so 100% of the text is searchable
 KB_CHUNK_OVERLAP = 1000
@@ -3488,8 +3495,8 @@ ROUTINE_KINDS = {
     "app_watchdog": "State-flip watchdog: alerts once when a homelab app or Maid Bot goes down or recovers",
 }
 SCHEDULE_RE = re.compile(r"^\s*(?:daily\s+([01]?\d|2[0-3]):([0-5]\d)|every\s+(\d{1,3})\s*([mh]))\s*$", re.I)
-LORE_SYNC_SCRIPT = os.path.expanduser(os.environ.get("GRACIE_LORE_SYNC", "~/homelab/scripts/sync_lore_rclone.sh"))
-BACKUP_DIR = os.path.expanduser(os.environ.get("GRACIE_BACKUP_DIR", "~/homelab/backups/nightly"))
+LORE_SYNC_SCRIPT = os.path.expanduser(_env("LORE_SYNC", "~/homelab/scripts/sync_lore_rclone.sh"))
+BACKUP_DIR = os.path.expanduser(_env("BACKUP_DIR", "~/homelab/backups/nightly"))
 DAILY_CATCHUP = timedelta(hours=6)     # a daily slot missed while Gracie was down still runs if within 6 h
 ROUTINE_POOL = ThreadPoolExecutor(max_workers=1)   # routines run one at a time, never on the chat thread
 ROUTINE_BUSY = set()
@@ -4454,7 +4461,7 @@ UPLOADS_DIR = os.path.join(BASE, "uploads")
 CHAT_UPLOAD_MAX = 15 * 1024 ** 2          # 15 MB per chat/knowledge upload
 CHAT_TEXT_CAP = 8000                     # chars of extracted text kept per attachment (fits qwen2.5:3b's 4K context budget)
 MAX_ATTACHMENTS = 4
-GRACIE_KB_DIR = os.environ.get("GRACIE_KB_DIR", USB + "/files/GracieKB")
+GRACIE_KB_DIR = _env("KB_DIR", USB + "/files/GracieKB")
 GDRIVE_DIR = os.environ.get("GDRIVE_DIR", USB + "/files/GoogleDrive")
 UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 TEXT_DOC_EXT = {".txt", ".md", ".csv", ".json", ".log", ".py", ".js", ".html", ".css", ".sh", ".yaml", ".yml", ".xml", ".ini", ".conf"}
@@ -4480,7 +4487,7 @@ def init_v24():
 
 # ----------------------------------------------------------------------------- v2.4.2: Full-Roster Work Schedule OCR
 
-SCHEDULES_DIR = os.environ.get("GRACIE_SCHEDULES_DIR") or os.path.join(USB, "files", "Work", "schedules")
+SCHEDULES_DIR = _env("SCHEDULES_DIR") or os.path.join(USB, "files", "Work", "schedules")
 SCHEDULE_UPLOAD_MAX = 15 * 1024 ** 2
 SCHEDULE_ALLOWED_MIME = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic"}
 SCHEDULE_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -6090,7 +6097,7 @@ def kb_upload(name, data):
     with os.fdopen(fd, "wb") as f:
         f.write(data)
     mtime = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.stat(dest).st_mtime))
-    r = kb_save(os.path.splitext(os.path.basename(dest))[0], text, "gabrielkb,upload," + ext.lstrip("."), "usb-doc", dest)
+    r = kb_save(os.path.splitext(os.path.basename(dest))[0], text, "graciekb,upload," + ext.lstrip("."), "usb-doc", dest)
     with db() as c:   # same mtime stamp kb_index_usb uses, so the next re-index sees it as unchanged
         c.execute("UPDATE knowledge SET updated_at=? WHERE id=?", (mtime, r["id"]))
     return {"item": {"id": r["id"], "title": r["title"]}, "file": dest.replace(USB + "/files/", "USB/"),
@@ -6445,7 +6452,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p == "/api/shortcut":
                     b = self._body()
                     s_cur = get_settings()
-                    req_tok = (s_cur.get("shortcut_token") or os.environ.get("GRACIE_SHORTCUT_TOKEN", "")).strip()
+                    req_tok = (s_cur.get("shortcut_token") or _env("SHORTCUT_TOKEN", "")).strip()
                     if not req_tok:
                         return self._json({"error": "shortcut_token not configured"}, 401)
                     auth_h = (self.headers.get("Authorization") or "").strip()

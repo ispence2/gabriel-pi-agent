@@ -15,7 +15,7 @@ DRIVE_SRC="${DRIVE_SRC:-gdrive:}"                                  # whole Drive
 DRIVE_DEST="${DRIVE_DEST:-/mnt/usbdata/files/GoogleDrive}"
 DRIVE_EXPORT_FORMATS="${DRIVE_EXPORT_FORMATS:-docx,csv,pdf}"       # Docs->.docx, Sheets->.csv, Slides/Drawings->.pdf (all indexable)
 DRIVE_MAX_SIZE="${DRIVE_MAX_SIZE:-50M}"                            # skip huge videos/archives; docs, PDFs, notes sync
-GABRIEL="${GRACIE_URL:-http://127.0.0.1:8888}"
+GRACIE="${GRACIE_URL:-http://127.0.0.1:8888}"
 DRY=""
 [ "${1:-}" = "--dry-run" ] && DRY="--dry-run"
 log(){ echo "[$(date '+%F %T')] $*"; }
@@ -44,5 +44,5 @@ if ! rclone copy "$DRIVE_SRC" "$DRIVE_DEST" $DRY --update --drive-export-formats
   log "rclone copy failed"; exit 1
 fi
 if [ -n "$DRY" ]; then log "dry run done - knowledge base not re-indexed"; exit 0; fi
-OUT=$(curl -fsS -m 600 -X POST "$GABRIEL/api/knowledge/index") || { log "Gracie re-index failed (is gracie.service up?)"; exit 1; }
+OUT=$(curl -fsS -m 600 -X POST "$GRACIE/api/knowledge/index") || { log "Gracie re-index failed (is gracie.service up?)"; exit 1; }
 log "re-index: $(echo "$OUT" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("indexed %s, updated %s, unchanged %s, removed %s, total %s docs" % (d["indexed"], d["updated"], d["unchanged"], d.get("removed", 0), d["kb"]["total"]))')"
